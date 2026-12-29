@@ -239,15 +239,10 @@ test("Back finds a list on its page, with its search", async ({ page, request })
 test("a registry comes in the menu, and its image on the Overview, with its first push", async ({ page, request, context }) => {
   const { project, web, remove } = await freshProject(page, "pushes", { "README.md": "# Pushes\n" });
   const own = project.path;
-  // on a phone they are among the tabs of Deploy's pages: read on one of those
-  const beside = isMobile(page) ? await context.newPage() : page;
-  const inMenu = (names: string[]) =>
-    isMobile(page)
-      ? expect(beside.locator(".page-tabs a")).toHaveText(["Releases", "Environments", ...names])
-      : expect(page.locator(".sidebar").getByRole("group", { name: "Registries" }).getByRole("link")).toHaveText(names);
+  // on a phone they are among More's pages, there before they show
+  const inMenu = (names: string[]) => expect(page.locator(isMobile(page) ? '.bar-run[aria-label="Registries"] .bottom-bar-label' : '.sidebar [role="group"][aria-label="Registries"] a')).toHaveText(names);
   const overview = await context.newPage();
   try {
-    if (isMobile(page)) await beside.goto(`${web}/-/releases`);
     await overview.goto(web);
     await expect(overview.getByRole("heading", { level: 1 }).first()).toBeVisible();
     // nothing yet: the page itself says how to push one, no window over it
@@ -325,7 +320,8 @@ test("how to push is a window over the list, at its own address, from the menu's
   await expect(window_).toHaveCount(0);
   await here(list);
 
-  await page.locator(isMobile(page) ? ".page-tabs" : ".sidebar").getByRole("button", { name: "Push to a registry" }).click();
+  if (isMobile(page)) await page.locator(".bottom-bar").getByRole("button", { name: "More" }).click();
+  await page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar").getByRole("button", { name: "Push to a registry" }).click();
   const menu = page.getByRole("menu", { name: "Push to a registry" }).or(page.getByRole("menu")).first();
   await expect(menu).toContainText("Push to a registry");
   // those to come are said unavailable

@@ -83,11 +83,8 @@ export type Item = {
   end?: boolean;
   count?: number;
   match?: RegExp;
-  /** the page itself, where `match` also takes what one opens from it (an issue, a release): there a
-   *  phone has its section's pages as tabs (Phone.tsx, PageTabs) */
-  page?: RegExp;
   children?: Item[];
-  /** too many pages for tabs (Settings): on a phone they are a list, at the section's address */
+  /** too many pages for a menu over a phone's bar (Settings): there they are a list, at the section's address */
   listed?: boolean;
   unlisted?: Item[];
   title?: string;
@@ -102,8 +99,11 @@ export type Item = {
    *  and offers. There before the group has a page */
   adds?: { group: string; label: string; items: MenuItem[] };
   /** the project's own management (Members, Settings): under the other sections, at the
-   *  bottom of the menu, and after a rule in More's sheet; listed last all the same */
+   *  bottom of the menu; listed last all the same */
   bottom?: boolean;
+  /** listed first, and yet in a phone's More where its bar has not room for all: the Overview, which leaves
+   *  the bar to the sections one goes to and from */
+  more?: boolean;
 };
 
 // the menus' words, in the language chosen as they are built: what builds them renders again when
@@ -213,9 +213,6 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
   const web = `/${p.full_path}`;
   const esc = p.full_path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const sec = (s: string) => new RegExp(`^/${esc}/-/(${s})(/|$)`);
-  // a list alone, without what one opens from it; `too`: what it shows at an address under its own (a
-  // window over it, a tab)
-  const list = (s: string, too?: string) => new RegExp(`^/${esc}/-/${s}${too ? `(/(${too}))?` : ""}/?$`);
   // a file written, added or deleted alone (Edit.tsx) is one of Files' pages too
   const files = new RegExp(`^/${esc}/-/(tree|blob|blame|raw|edit|new|delete)(/|$)`);
   const code = new RegExp(`${files.source}|${sec("smart_view|commits?|branches|tags|compare|ide").source}`);
@@ -242,27 +239,27 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
   const registries = [
     ...(p.registry
       ? [
-        { held: p.registry_parts.includes("containers"), to: registryLink(web, "containers"), ...named("containers"), icon: <DockerIcon size={16} />, match: sec("container_registry"), page: list("container_registry", "new"), group: t("menu.registries"), words: "container registry docker oci images" },
-        { held: p.registry_parts.includes("helm"), to: registryLink(web, "helm"), ...named("helm"), icon: <ShipWheel size={16} />, match: sec("helm_charts"), page: list("helm_charts", "new"), group: t("menu.registries"), words: "helm registry charts kubernetes" },
+        { held: p.registry_parts.includes("containers"), to: registryLink(web, "containers"), ...named("containers"), icon: <DockerIcon size={16} />, match: sec("container_registry"), group: t("menu.registries"), words: "container registry docker oci images" },
+        { held: p.registry_parts.includes("helm"), to: registryLink(web, "helm"), ...named("helm"), icon: <ShipWheel size={16} />, match: sec("helm_charts"), group: t("menu.registries"), words: "helm registry charts kubernetes" },
         ]
       : []),
     ...(p.packages
-      ? [{ held: p.package_formats.includes("pypi"), to: registryLink(web, "python"), ...named("python"), icon: <PythonIcon size={16} />, match: sec("python_packages"), page: list("python_packages", "new"), group: t("menu.registries"), words: "python pypi packages registry wheels pip uv" }]
+      ? [{ held: p.package_formats.includes("pypi"), to: registryLink(web, "python"), ...named("python"), icon: <PythonIcon size={16} />, match: sec("python_packages"), group: t("menu.registries"), words: "python pypi packages registry wheels pip uv" }]
       : []),
   ];
   return [
     // the project's own address: what it is, how it is doing, what waits for you
-    { to: web, ...named("overview"), icon: <LayoutDashboard size={16} />, match: new RegExp(`^/${esc}/?$`), words: "home summary readme about dashboard", short: t("bar.overview") },
+    { to: web, ...named("overview"), icon: <LayoutDashboard size={16} />, match: new RegExp(`^/${esc}/?$`), words: "home summary readme about dashboard", short: t("bar.overview"), more: true },
     ...ifCode([{
       to: filesLink(web, ref),
       ...named("code"),
       icon: <Code2 size={16} />,
       match: code,
       children: [
-        { to: filesLink(web, ref), ...named("files"), icon: <FolderOpen size={16} />, match: files, page: sec("tree"), words: "repository tree" },
+        { to: filesLink(web, ref), ...named("files"), icon: <FolderOpen size={16} />, match: files, words: "repository tree" },
         // a map of the code: with the ways to read it
         { to: `${web}/-/smart_view`, ...named("smart_view"), icon: <Boxes size={16} />, match: sec("smart_view"), words: "map blocks architecture dependencies people owners experts" },
-        { to: refLink(web, "commits", ref), ...named("commits"), icon: <GitCommitHorizontal size={16} />, match: sec("commits?|compare"), page: sec("commits"), words: "history" },
+        { to: refLink(web, "commits", ref), ...named("commits"), icon: <GitCommitHorizontal size={16} />, match: sec("commits?|compare"), words: "history" },
         { to: `${web}/-/branches`, ...named("branches"), icon: <GitBranch size={16} />, match: sec("branches") },
         { to: `${web}/-/tags`, ...named("tags"), icon: <Tag size={16} />, match: sec("tags") },
       ],
@@ -278,8 +275,8 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       count: issueCount,
       match: sec("issues|milestones|labels"),
       children: [
-        { to: `${web}/-/issues`, ...named("issues"), icon: <CircleDot size={16} />, match: sec("issues"), page: list("issues") },
-        { to: `${web}/-/milestones`, ...named("milestones"), icon: <Milestone size={16} />, match: sec("milestones"), page: list("milestones"), words: "plan" },
+        { to: `${web}/-/issues`, ...named("issues"), icon: <CircleDot size={16} />, match: sec("issues") },
+        { to: `${web}/-/milestones`, ...named("milestones"), icon: <Milestone size={16} />, match: sec("milestones"), words: "plan" },
         { to: `${web}/-/labels`, ...named("labels"), icon: <Tags size={16} />, match: sec("labels") },
       ],
     },
@@ -291,7 +288,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       icon: <Workflow size={16} />,
       match: sec("pipelines|jobs|pipeline_schedules"),
       words: "ci jobs builds",
-      children: [{ to: `${web}/-/pipelines`, ...named("pipelines"), icon: <Workflow size={16} />, match: sec("pipelines|jobs"), page: list("pipelines", "new") }, ...schedules],
+      children: [{ to: `${web}/-/pipelines`, ...named("pipelines"), icon: <Workflow size={16} />, match: sec("pipelines|jobs") }, ...schedules],
       },
     ]),
     // what the project ships, and where: its releases, its environments, what its registry holds;
@@ -303,8 +300,8 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
           icon: <Rocket size={16} />,
           match: sec("releases|container_registry|helm_charts|python_packages|environments"),
           children: [
-            { to: `${web}/-/releases`, ...named("releases"), icon: <Rocket size={16} />, match: sec("releases"), page: list("releases") },
-            { to: `${web}/-/environments`, ...named("environments"), icon: <Globe size={16} />, match: sec("environments"), page: list("environments", "stopped") },
+            { to: `${web}/-/releases`, ...named("releases"), icon: <Rocket size={16} />, match: sec("releases") },
+            { to: `${web}/-/environments`, ...named("environments"), icon: <Globe size={16} />, match: sec("environments") },
             ...registries.filter((r) => r.held),
           ],
           // each comes in the menu with its first push: until then, from the "+" and Ctrl+K
@@ -313,8 +310,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
         }
       : { to: `${web}/-/releases`, ...named("releases"), icon: <Rocket size={16} />, match: sec("releases") },
     ...security,
-    // looked at now and then, at the bottom with Members and Settings (after every section, so
-    // the More sheet on a phone draws its rule once); its pages are tabs on the page itself
+    // looked at now and then, at the bottom with Members and Settings; its pages are tabs on the page itself
     ...ifCode([
       {
         to: `${web}/-/analytics`,

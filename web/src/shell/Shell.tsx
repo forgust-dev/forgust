@@ -49,7 +49,7 @@ import { useRecentProjects, useRememberProject, type RecentProject } from "./rec
 import { AddTo, isCurrent, Named, sectionNote, sectionOf, SideLink, SideVersion, useSideNotes, useUpdateStatus, type SideNote } from "./menu";
 import { adminItems, areaItem, groupItems, hasSubMenu, mainItems, nameOf, newItems, profileItems, projectItems, type Item } from "./navItems";
 import { useMedia, useNarrow } from "./media";
-import { PhoneBar, PhoneHead, placeOf, type Place } from "./Phone";
+import { PhoneBack, PhoneBar, upFrom } from "./Phone";
 import { IS_MAC, MOD } from "./platform";
 import { InboxBell } from "../components/Inbox";
 
@@ -333,19 +333,17 @@ function frameItems(nav: Nav, area: Area | null): Item[] {
 
 /** The page's names the menu shows beside it, for the page's own head (ListHead), which
  *  then leaves its title to assistive tech: the section's pages' heading and the page's entry
- *  in a sub-menu, else the page's entry; on a small screen, its section's and its own where the
- *  tabs over it say them (`place`). None while the menu shows no words, folded. What the menu does on a
- *  page does not show a title in place, which would push the page down under the pointer: a fold
- *  counts from the next page. */
-function useFrameNames(sub: SubMenu, folded: boolean, narrow: boolean, place: Place | null): string[] {
+ *  in a sub-menu, else the page's entry. None while the menu shows no words, folded, nor on a
+ *  small screen, where none is beside the page. What the menu does on a page does not show a title in
+ *  place, which would push the page down under the pointer: a fold counts from the next page. */
+function useFrameNames(sub: SubMenu, folded: boolean, narrow: boolean): string[] {
   const { nav, area } = useShellView();
   const { pathname } = useLocation();
   const [fold, setFold] = useState({ pathname, folded });
   if (fold.pathname !== pathname) setFold({ pathname, folded });
-  const words = !(fold.pathname === pathname ? fold.folded : folded);
+  const words = !narrow && !(fold.pathname === pathname ? fold.folded : folded);
   let said: (Item | undefined)[] = [];
-  if (narrow) said = place && "tabs" in place ? [place.tabs, place.at] : [];
-  else if (words) {
+  if (words) {
     const pages = sub.open;
     if (nav.kind === "project") said = pages ? [pages, pages.children?.find((c) => isCurrent(c, pathname))] : [sub.route];
     else if (nav.kind === "group" && pages) said = [pages, pages.children?.find((c) => isCurrent(c, pathname))];
@@ -1034,8 +1032,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const sub = useSubMenu(nav);
   const notes = useSideNotes(project, sub.ref, sub.items);
   const narrow = useNarrow();
-  const place = narrow ? placeOf(area ? areaItem(area) : sub.route, loc) : null;
-  const names = useFrameNames(sub, collapsed, narrow, place);
+  const names = useFrameNames(sub, collapsed, narrow);
   // the page slides along as the sidebar folds or unfolds (FLIP: its margin changes at
   // once, a transform eases each part of it over from where it was); the sidebar itself
   // is clipped. Each part on its own: the page is centred in what the sidebar leaves, so
@@ -1096,7 +1093,7 @@ export function Shell({ children }: { children: ReactNode }) {
       )}
       <main className="main" ref={mainRef}>
         <Banners />
-        <PhoneHead place={place} notes={notes} />
+        {narrow && <PhoneBack to={upFrom(area ? areaItem(area) : sub.route, loc)} />}
         <FrameNames.Provider value={names}>{children}</FrameNames.Provider>
       </main>
       <HoverCards />

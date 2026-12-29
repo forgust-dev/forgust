@@ -113,7 +113,6 @@
   /* motion: strong curves (the built-in ones are too weak to read) */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --sans: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: "Bricolage Grotesque Variable", "Inter Variable", Inter, system-ui, sans-serif;
@@ -2932,16 +2931,17 @@ details[open] > summary:not(.markdown *)::before {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-/* its picture is as far from the bell as the bell's drawing is from the "+" (18 px, in a button of
-   --control-h), and the whole of that is its button */
+/* the picture alone, as far from the bell as the bell's drawing is from the "+" (18 px, in a button of
+   --control-h) */
 .avatar-btn {
+  position: relative;
   display: inline-flex;
   flex: none;
   margin-left: calc((var(--control-h) - 18px) / 2);
   padding: 0;
   border: 0;
   background: none;
-  border-radius: var(--radius);
+  border-radius: 50%;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
@@ -3527,15 +3527,11 @@ details[open] > summary:not(.markdown *)::before {
     border-radius: 22px;
     background: var(--bg);
     box-shadow: var(--shadow-pop);
-    /* a finger that holds an entry slides to its pages: neither the page nor a word follows it */
+    /* a finger slides from an entry to its pages: neither the page nor a word follows it */
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
   }
-}
-/* in the place of the phone's own menu of a link, its pages */
-.bottom-bar-item[data-holds] {
-  -webkit-touch-callout: none;
 }
 .bottom-bar-item {
   display: flex;
@@ -3551,7 +3547,8 @@ details[open] > summary:not(.markdown *)::before {
   padding: 7px 2px 4px;
   border: 0;
   border-radius: 16px;
-  background: none;
+  /* (--lit: also the ring of its dot) */
+  background: var(--lit, none);
   color: var(--text-muted);
   font: inherit;
   font-size: 11px;
@@ -3565,7 +3562,7 @@ details[open] > summary:not(.markdown *)::before {
 }
 @media (hover: hover) {
   .bottom-bar-item:hover {
-    background: var(--bg-hover);
+    --lit: var(--bg-hover);
     color: var(--text);
   }
 }
@@ -3573,6 +3570,22 @@ details[open] > summary:not(.markdown *)::before {
   flex: none;
   width: 20px;
   height: 20px;
+}
+.bottom-bar-item:is(.active, [aria-expanded="true"]) {
+  --lit: var(--bg-side);
+  color: var(--text);
+  font-weight: 600;
+}
+.bottom-bar-item.active svg {
+  color: var(--accent);
+}
+/* while an entry shows its pages, it is the one lit: the one the page is in keeps its icon's color */
+.bottom-bar:has(> [aria-expanded="true"]) > .active:not([aria-expanded="true"]) {
+  --lit: initial;
+}
+.bottom-bar-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 /* the icon, and a section's note as a dot on its top right corner, ringed in what is behind */
 .bottom-bar-icon {
@@ -3587,65 +3600,9 @@ details[open] > summary:not(.markdown *)::before {
   height: var(--dot);
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 0 2px var(--bg);
+  box-shadow: 0 0 0 2px var(--lit, var(--bg));
 }
-.bottom-bar-item.active .bar-dot {
-  box-shadow: 0 0 0 2px var(--bg-side);
-}
-@media (hover: hover) {
-  .bottom-bar-item:hover .bar-dot {
-    box-shadow: 0 0 0 2px var(--bg-hover);
-  }
-}
-.bottom-bar-item.active {
-  background: var(--bg-side);
-  color: var(--text);
-  font-weight: 600;
-}
-.bottom-bar-item.active svg {
-  color: var(--accent);
-}
-.bottom-bar-item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-/* the top of a page there (PhoneHead): its section's pages as tabs, from edge to edge, in place of its
-   title; or the way back to the list it is one of */
-.page-tabs {
-  box-shadow: inset 0 -1px 0 var(--border);
-}
-.page-tabs > .tabs {
-  margin: 0;
-  padding: 0 20px;
-  box-shadow: none;
-}
-.page-tabs > .tabs a {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 12px 0 10px;
-  font-size: 15px;
-}
-.page-tabs .dot.danger {
-  color: var(--danger);
-}
-.page-tabs .dot.warn {
-  color: var(--warn);
-}
-.page-tabs .dot.info {
-  color: var(--info);
-}
-.page-tabs .side-add {
-  position: static;
-  align-self: center;
-}
-.page-tabs .side-add > .icon-btn {
-  width: 32px;
-  height: 32px;
-}
-.page-tabs ~ .page {
-  padding-top: 14px;
-}
+/* the way back to the list a page is one of (PhoneBack) */
 .phone-back {
   display: inline-flex;
   align-items: center;
@@ -3659,9 +3616,6 @@ details[open] > summary:not(.markdown *)::before {
   padding-top: 4px;
 }
 @media (max-width: 600px) {
-  .page-tabs > .tabs {
-    padding: 0 16px;
-  }
   .phone-back {
     margin: 4px 10px 0;
   }
@@ -3696,20 +3650,21 @@ details[open] > summary:not(.markdown *)::before {
   font-weight: 600;
 }
 
-/* an entry held: its pages over the bar, as its entries, the one under the finger filled. They grow
-   from the entry, as a menu from its button. Three to a line at most where the screen is that narrow */
-.held-pages {
-  position: fixed;
-  right: 12px;
-  bottom: calc(84px + env(safe-area-inset-bottom));
-  left: 12px;
-  z-index: 14;
+/* the pages an entry holds (BarMenu), over the bar and drawn as its entries, the one under the finger
+   filled. They grow from the entry, as a menu from its button */
+.bar-pages {
+  position: absolute;
+  right: -1px;
+  bottom: calc(100% + 8px);
+  left: -1px;
   display: grid;
-  grid-template-columns: repeat(var(--columns), minmax(min-content, 1fr));
-  gap: 2px;
-  max-width: 520px;
-  margin: 0 auto;
+  gap: 6px;
+  /* a phone on its side: they scroll, and not the page with them */
+  max-height: calc(100dvh - var(--topbar-h) - var(--bottom-bar-space));
   padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   border: 1px solid var(--border-strong);
   border-radius: 22px;
   background: var(--bg);
@@ -3723,7 +3678,7 @@ details[open] > summary:not(.markdown *)::before {
     transform 150ms var(--ease-out),
     visibility 0s linear 150ms;
 }
-.held-pages.open {
+.bar-pages.open {
   transform: none;
   opacity: 1;
   visibility: visible;
@@ -3731,107 +3686,60 @@ details[open] > summary:not(.markdown *)::before {
     opacity 150ms var(--ease-out),
     transform 150ms var(--ease-out);
 }
-.held-pages .bottom-bar-item.over,
-.held-pages .bottom-bar-item.over svg {
-  background: var(--text);
+.bar-run {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(min-content, 1fr));
+  gap: 2px;
+}
+/* a section's name over its pages, in More */
+.bar-run-head {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  padding-left: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.bar-run-head .side-add {
+  position: static;
+}
+.bar-run-head .side-add > .icon-btn {
+  width: 32px;
+  height: 32px;
+}
+/* what a page's dot is about */
+.bar-note {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.bar-pages .bottom-bar-item.over,
+.bar-pages .bottom-bar-item.over :is(svg, .bar-note) {
+  --lit: var(--text);
   color: var(--bg);
 }
-.held-pages .bottom-bar-item.over .bar-dot {
-  box-shadow: 0 0 0 2px var(--text);
-}
-@media (max-width: 340px) {
-  .held-pages {
-    grid-template-columns: repeat(min(var(--columns), 3), minmax(min-content, 1fr));
+/* a phone on its side: two sections to a line */
+@media (max-height: 480px) {
+  .bar-pages:has(> .bar-run + .bar-run) {
+    grid-template-columns: 1fr 1fr;
+    column-gap: 12px;
+  }
+  .bar-run:nth-child(2) > .bar-run-head {
+    border-color: transparent;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .held-pages {
+  .bar-pages {
     transform: none;
-  }
-}
-/* More's sheet, under the bar, which stays above it: the other sections. It slides up, and the
-   page under it dims */
-.more-scrim,
-.more-sheet {
-  display: none;
-}
-@media (max-width: 900px) {
-  .more-scrim {
-    display: block;
-    position: fixed;
-    inset: var(--topbar-h) 0 0 0;
-    z-index: 12;
-    background: rgba(0, 0, 0, 0.3);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 320ms var(--ease-drawer);
-  }
-  .more-scrim.open {
-    opacity: 1;
-    pointer-events: auto;
-  }
-  .more-sheet {
-    display: flex;
-    flex-direction: column;
-    position: fixed;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 13;
-    max-height: calc(100dvh - var(--topbar-h) - 24px);
-    overflow-y: auto;
-    padding: 10px 12px calc(var(--bottom-bar-space, 88px) + 8px);
-    border-radius: 20px 20px 0 0;
-    background: var(--bg);
-    box-shadow: var(--shadow-pop);
-    transform: translateY(100%);
-    visibility: hidden;
-    transition:
-      transform 320ms var(--ease-drawer),
-      visibility 0s linear 320ms;
-  }
-  .more-sheet.open {
-    transform: none;
-    visibility: visible;
-    transition: transform 320ms var(--ease-drawer);
-  }
-  .more-sheet-grip {
-    align-self: center;
-    flex: none;
-    width: 40px;
-    height: 5px;
-    margin: 2px 0 10px;
-    border-radius: 3px;
-    background: var(--border-strong);
-  }
-  .more-sheet-title {
-    margin: 0 10px 6px;
-    color: var(--text-faint);
-    font-size: 12px;
-    font-weight: 600;
-  }
-  .more-sheet .side-link {
-    min-height: 48px;
-    font-size: 15px;
-  }
-  /* before the project's own management (Members, Settings) */
-  .more-sheet-rule {
-    flex: none;
-    height: 1px;
-    margin: 6px 10px;
-    background: var(--border);
-  }
-  .bottom-bar-item[aria-expanded="true"] {
-    background: var(--bg-side);
-    color: var(--text);
-    font-weight: 600;
-  }
-}
-@media (max-width: 900px) and (prefers-reduced-motion: reduce) {
-  .more-scrim,
-  .more-sheet,
-  .more-sheet.open {
-    transition: none;
   }
 }
 
@@ -11871,7 +11779,7 @@ a.flow-block:hover {
     align-items: center;
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 760px) {
   .list-toolbar .search-field {
     width: 100%;
     margin-left: 0;
@@ -11884,8 +11792,6 @@ a.flow-block:hover {
     flex: 1 0 100%;
     box-shadow: inset 0 -1px 0 var(--border);
   }
-}
-@media (max-width: 760px) {
   .mr-row-route,
   .row-time:not(.kept) {
     display: none;
@@ -11988,22 +11894,12 @@ a.flow-block:hover {
 .dash-toolbar {
   row-gap: 8px;
 }
-/* which projects: pills, unlike the tabs above them; so are the tabs of a list whose page is one of
-   its section's already (a phone's, .page-tabs) */
+/* which projects: pills, unlike the tabs above them */
 .scope-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-.page-tabs ~ .page .tabs {
-  gap: 6px;
-  margin: 0;
-  box-shadow: none;
-}
-.page-tabs ~ .page .list-toolbar > .tabs {
-  flex: 0 1 auto;
-}
-.page-tabs ~ .page .tabs :is(a, button),
 .scope-chips button {
   display: inline-flex;
   align-items: center;
@@ -12023,12 +11919,10 @@ a.flow-block:hover {
     border-color 120ms ease,
     color 120ms ease;
 }
-.page-tabs ~ .page .tabs :is(a, button):hover,
 .scope-chips button:hover {
   border-color: var(--border-strong);
   color: var(--text);
 }
-.page-tabs ~ .page .tabs .active,
 .scope-chips button[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
   background: var(--accent-soft);
@@ -12900,18 +12794,14 @@ a.label-chip:hover {
   margin-left: auto;
   margin-bottom: 6px;
 }
-/* the search and the main action: one box in a small window alone (below), which takes them to the next line together */
-.toolbar-find {
-  display: contents;
-}
-:is(.toolbar-end, .toolbar-find) > .search-field {
+.toolbar-end > .search-field {
   flex: 0 4 280px;
   min-width: 140px;
 }
 .toolbar-end > .select {
   min-width: 120px;
 }
-:is(.toolbar-end, .toolbar-find) > .btn {
+.toolbar-end > .btn {
   flex: none;
 }
 /* no tabs' rule to stand on */
@@ -13036,7 +12926,7 @@ a.label-chip:hover {
     display: none;
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 760px) {
   .toolbar-end {
     flex-wrap: wrap;
     width: 100%;
@@ -13044,52 +12934,11 @@ a.label-chip:hover {
   }
   /* on a line of its own where the filters leave it no room to read what one types; the filters
      then share theirs whole */
-  .toolbar-end .search-field,
-  .toolbar-find {
+  .toolbar-end .search-field {
     flex: 1 1 160px;
-  }
-  .toolbar-find {
-    display: flex;
-    gap: 8px;
   }
   .toolbar-end > .select {
     flex: 1 1 130px;
-  }
-  /* with no filter in it, the main action stays on the line of the tabs, or of the search */
-  .list-toolbar {
-    column-gap: 8px;
-  }
-  .toolbar-end:not(:has(.search-field, .select)) {
-    width: auto;
-    margin-left: auto;
-  }
-  .list-toolbar.plain > .search-field {
-    flex: 1 1 160px;
-  }
-}
-/* two actions wrap together, at the end of their line */
-.toolbar-acts {
-  display: flex;
-  gap: 8px;
-  margin-left: auto;
-}
-/* where others share its line on a phone, the main action's icon says it alone (its words are kept
-   for assistive tech) */
-@media (max-width: 600px) {
-  :is(.toolbar-end:has(> .select) > .toolbar-find, .toolbar-acts) > .btn.primary {
-    width: var(--control-h);
-    padding: 0;
-  }
-  .toolbar-end:has(> .select) > .toolbar-find {
-    flex-basis: calc(168px + var(--control-h));
-  }
-  :is(.toolbar-end:has(> .select) > .toolbar-find, .toolbar-acts) > .btn.primary > .btn-words {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 }
 

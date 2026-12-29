@@ -21,7 +21,7 @@ import { usePref } from "../../shell/theme";
 import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import { useCiLive } from "../../shell/live";
-import { useNarrow, useOneColumn } from "../../shell/media";
+import { useOneColumn } from "../../shell/media";
 import { PagedDiff, firstOf, lineKey, type Coverage, type LineKey, type NewComment, type Review, type Says } from "./Diff";
 import { CommitList, CommitRow } from "./History";
 import { useSignatures } from "./Signatures";
@@ -58,7 +58,6 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   const milestone = params.get("milestone") ?? "";
   const labels = useLabels(ctx.p.id);
   const milestones = useMilestones(ctx.p.id, "all");
-  const narrow = useNarrow();
   const q = useQuery({
     queryKey: ["mrs", ctx.p.id, state, term, label, milestone],
     queryFn: () => api.get<S["MrListItem"][]>(`/projects/${ctx.p.id}/merge_requests${qs({ state, search: term, label, milestone, per_page: 100 })}`),
@@ -75,16 +74,16 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   const { lines, waiting } = useMrLines(ctx, q.data);
   // the branches you just pushed stand above the list, which waits for their line
   const attention = useQuery({ ...attentionQuery(ctx.p.id), enabled: ctx.p.can_push });
-  // the menu names the page, or, on a phone, as the issues': the button ends the filter row (useNamed)
-  const ending = useNamed(t("title")) || narrow;
+  // the menu names the page: the button ends the filter row (useNamed)
+  const named = useNamed(t("title"));
   const newMr = ctx.p.can_push && (
     <Link className="btn primary" to={`${ctx.web}/-/merge_requests/new`}>
-      <Plus size={14} /> <span className="btn-words">{t("new")}</span>
+      <Plus size={14} /> {t("new")}
     </Link>
   );
   return (
     <div className="stack list-page">
-      <ListHead title={t("title")}>{!ending && newMr}</ListHead>
+      <ListHead title={t("title")}>{!named && newMr}</ListHead>
       <div className="list-toolbar">
         <FilterTabs
           label={t("state")}
@@ -97,6 +96,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
             { value: "all", label: t("tabs.all"), count: c && c.opened + c.merged + c.closed },
           ]}
         />
+        {/* the search and the button keep together as the row wraps */}
         <div className="toolbar-end">
           {(labels.data?.length ?? 0) > 0 && (
             <Select
@@ -117,11 +117,8 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
               style={{ width: 170 }}
             />
           )}
-          {/* the search and the button keep together as the row wraps */}
-          <span className="toolbar-find">
-            <SearchField value={typed} onChange={setTyped} placeholder={t("filter.search")} />
-            {ending && newMr}
-          </span>
+          <SearchField value={typed} onChange={setTyped} placeholder={t("filter.search")} />
+          {named && newMr}
         </div>
       </div>
       {state === "opened" && <RecentBranchBanner ctx={ctx} />}

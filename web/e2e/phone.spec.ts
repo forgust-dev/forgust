@@ -1,16 +1,18 @@
 import type { CDPSession, Locator, Page } from "@playwright/test";
 import { test, expect, P, at, freshProject, isMobile } from "./fixtures";
 
-// The menu of a phone (shell/Phone.tsx): a bar at the bottom, a section's own pages as tabs at the top of each,
-// or as a list for the settings; an entry held shows them over the bar, and the finger slides to one.
+// The menu of a phone (shell/Phone.tsx): a bar at the bottom, whose entries of several pages show them over it
+// as they are touched, for the finger to tap one or to slide to it; the settings' are a list, at an address.
 
 test.beforeEach(({ page }) => test.skip(!isMobile(page), "a phone's menu"));
 
 const bar = (page: Page) => page.locator(".bottom-bar");
-// an entry's name goes on with what it has to say, if anything ("Issues: 1 assigned to you")
-const entry = (page: Page, name: string) => bar(page).getByRole("link", { name: new RegExp(`^${name}( ?:|$)`) });
-const held = (page: Page) => page.locator(".held-pages.open");
-const tabs = (page: Page) => page.locator(".page-tabs a");
+const labels = (page: Page) => page.locator(".bottom-bar > .bottom-bar-item .bottom-bar-label");
+// an entry's name goes on with what it has to say, if anything ("Issues: v1.1 is late"): one that leads to its page is
+// a link, one that holds several a button
+const entry = (page: Page, name: string) => page.locator(".bottom-bar > .bottom-bar-item").filter({ hasText: new RegExp(`^${name}(:|$)`) });
+const shown = (page: Page) => page.locator(".bar-pages.open");
+const pages = (page: Page) => shown(page).locator(".bottom-bar-label");
 
 /** A finger on the screen: `down` on something, `to` something else (or a point), `up`. */
 class Finger {
@@ -44,7 +46,7 @@ class Finger {
   up = () => this.send("touchEnd");
 }
 
-test("the bar has a project's sections, and each of their pages the others as tabs", async ({ page }) => {
+test("the bar has a project's sections: one of several pages shows them as it is touched", async ({ page }) => {
   await page.goto("/dashboard/projects");
   // outside a project, the main ones, and no other menu
   await expect(bar(page).getByRole("link")).toHaveText(["Home", "Projects", "Organizations", "Explore", "Admin"]);
@@ -53,103 +55,90 @@ test("the bar has a project's sections, and each of their pages the others as ta
   await page.locator(".page").getByRole("link", { name: P.slice(1) }).click();
   await at(page, P);
 
-  await expect(bar(page).locator(".bottom-bar-label")).toHaveText(["Overview", "Code", "Issues", "MR", "Pipelines", "More"]);
-  await expect(page.locator(".page-tabs")).toHaveCount(0);
-  await entry(page, "Code").click();
-  await at(page, `${P}/-/tree/main`);
-  await expect(tabs(page).filter({ hasText: "Files" })).toHaveAttribute("aria-current", "page");
-  await tabs(page).filter({ hasText: "Branches" }).click();
+  await expect(labels(page)).toHaveText(["Code", "Issues", "MR", "Pipelines", "More"]);
+  await entry(page, "Code").tap();
+  await expect(pages(page)).toHaveText(["Files", "Smart View", "Commits", "Branches", "Tags"]);
+  await at(page, new RegExp(`^${P}$`));
+  // another one's take their place; touched again, they go
+  await entry(page, "Issues").tap();
+  await expect(pages(page)).toHaveText(["Issues", "Milestones", "Labels"]);
+  await entry(page, "Issues").tap();
+  await expect(shown(page)).toHaveCount(0);
+  await entry(page, "Code").tap();
+  await shown(page).getByRole("link", { name: "Branches" }).tap();
   await at(page, `${P}/-/branches`);
-  await expect(page.locator(".page-tabs a.active")).toHaveText("Branches");
-  await expect(entry(page, "Code")).toHaveAttribute("aria-current", "page");
-  // the tab names the page: its title is for assistive tech
-  await expect(page.getByRole("heading", { level: 1, name: "Branches" })).toHaveClass("visually-hidden");
+  await expect(shown(page)).toHaveCount(0);
+  await expect(entry(page, "Code")).toHaveClass(/active/);
+  await expect(page.getByRole("heading", { level: 1, name: "Branches" })).toBeVisible();
+  // one page alone: its entry leads there
+  await entry(page, "MR").tap();
+  await at(page, `${P}/-/merge_requests`);
+  await expect(entry(page, "MR")).toHaveAttribute("aria-current", "page");
 
-  // what one opens from a page has no tabs, its section still lit; lit, it leads back to the list
-  await page.goto(`${P}/-/tree/main/src`);
-  await page.getByRole("link", { name: "cart.rs", exact: true }).click();
-  await expect(page.locator(".code-line").first()).toBeVisible();
-  await expect(page.locator(".page-tabs")).toHaveCount(0);
-  await entry(page, "Code").click();
-  await at(page, /\/-\/tree\/main$/);
+  // More: the others' pages, under their names, all at once
+  await entry(page, "More").tap();
+  await expect(shown(page).locator(".bar-run").first().locator(".bottom-bar-label")).toHaveText(["Overview", "Analytics", "Members", "Settings"]);
+  await expect(shown(page).getByRole("group", { name: "Deploy" }).getByRole("link")).toHaveText([/^Releases/, /^Environments/]);
+  await expect(shown(page).getByRole("group", { name: "Security" }).getByRole("link")).toHaveText([/^Findings/, /^Audit log/]);
+  await shown(page).getByRole("link", { name: "Overview" }).tap();
+  await at(page, new RegExp(`^${P}$`));
+  await expect(entry(page, "More")).toHaveClass(/active/);
 
-  // on a page already, its entry leads to its top
-  await page.goto(`${P}/-/tree/main`);
-  await expect(tabs(page).first()).toBeVisible();
-  await page.evaluate(() => (document.body.style.minHeight = "4000px"));
-  await page.evaluate(() => window.scrollTo(0, 900));
-  await entry(page, "Code").click();
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-
-  // More: the other sections, in words
-  await bar(page).getByRole("button", { name: /^More/ }).click();
-  const sheet = page.getByRole("dialog", { name: "More in Shop" });
-  await expect(sheet.getByRole("link", { name: "Settings" })).toBeInViewport();
+  // the same with a keyboard
+  await entry(page, "Issues").focus();
+  await page.keyboard.press("Enter");
+  await expect(entry(page, "Issues")).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(shown(page).getByRole("link", { name: "Milestones" })).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(sheet.getByRole("link", { name: "Settings" })).not.toBeInViewport();
+  await expect(shown(page)).toHaveCount(0);
+  await expect(entry(page, "Issues")).toBeFocused();
 });
 
-test("an entry held shows its pages: the finger slides to one, and lifts there", async ({ page }) => {
+test("a finger slides from an entry to one of its pages, and lifts there", async ({ page }) => {
   await page.goto(P);
   await expect(page.locator(".page-head h1")).toBeVisible();
   const finger = await Finger.of(page);
-  const issues = entry(page, "Issues");
 
-  await finger.down(issues);
-  await expect(held(page).getByRole("link")).toHaveText([/^Issues/, /^Milestones/, /^Labels/]);
-  await finger.to(held(page).getByRole("link", { name: "Labels" }));
-  await expect(held(page).locator(".over")).toHaveText("Labels");
-  await finger.to(held(page).getByRole("link", { name: "Milestones" }));
-  await expect(held(page).locator(".over")).toHaveText(/^Milestones/);
+  await finger.down(entry(page, "Issues"));
+  await expect(shown(page)).toHaveCSS("opacity", "1");
+  await finger.to(shown(page).getByRole("link", { name: "Labels" }));
+  await expect(shown(page).locator(".over")).toHaveText("Labels");
+  await finger.to(shown(page).getByRole("link", { name: "Milestones" }));
+  await expect(shown(page).locator(".over")).toHaveText(/^Milestones/);
   await finger.up();
   await at(page, `${P}/-/milestones`);
-  await expect(held(page)).toHaveCount(0);
-  await expect(page.locator(".page-tabs a.active")).toHaveText(/^Milestones/);
+  await expect(shown(page)).toHaveCount(0);
 
-  // lifted elsewhere, or after going nowhere: nothing is opened
-  await finger.down(issues);
-  await expect(held(page)).toBeVisible();
+  // lifted elsewhere: nothing is opened
+  await finger.down(entry(page, "Issues"));
+  await expect(shown(page)).toBeVisible();
   await finger.to({ x: 200, y: 300 });
   await expect(page.locator(".over")).toHaveCount(0);
   await finger.up();
-  await expect(held(page)).toHaveCount(0);
-  await finger.down(entry(page, "Code"));
-  await expect(held(page).getByRole("link", { name: "Files" })).toBeVisible();
-  await finger.up();
-  await page.waitForTimeout(300);
+  await expect(shown(page)).toHaveCount(0);
   await at(page, `${P}/-/milestones`);
-  // they stay then, to be tapped; a tap beside them closes them, and only that
-  await expect(held(page)).toBeVisible();
-  await page.touchscreen.tap(200, 300);
-  await expect(held(page)).toHaveCount(0);
-  await finger.down(entry(page, "Code"));
-  await expect(held(page)).toBeVisible();
-  await finger.up();
-  await held(page).getByRole("link", { name: "Tags" }).tap();
-  await at(page, `${P}/-/tags`);
-  await expect(held(page)).toHaveCount(0);
 
-  // a tap goes to the section, as ever; a finger that slides before the time holds nothing
-  await issues.tap();
-  await at(page, `${P}/-/issues`);
+  // lifted where it was, they stay: a tap beside them closes them, and only that
   await finger.down(entry(page, "Code"));
-  await finger.to({ x: 200, y: 700 });
   await page.waitForTimeout(500);
-  await expect(held(page)).toHaveCount(0);
   await finger.up();
-  await at(page, `${P}/-/issues`);
+  await expect(shown(page)).toBeVisible();
+  const create = page.getByRole("link", { name: "New milestone" });
+  await create.tap();
+  await expect(shown(page)).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await at(page, new RegExp(`^${P}/-/milestones$`));
+  await create.tap();
+  await at(page, `${P}/-/milestones/new`);
 
-  // More holds the other sections; one without pages holds nothing
-  await finger.down(bar(page).getByRole("button", { name: /^More/ }));
-  await expect(held(page).getByRole("link", { name: "Settings" })).toBeVisible();
-  await finger.to(held(page).getByRole("link", { name: "Members" }));
+  // More's, wherever they are
+  await finger.down(entry(page, "More"));
+  await expect(shown(page)).toHaveCSS("opacity", "1");
+  await finger.to(shown(page).getByRole("link", { name: "Environments" }));
   await finger.up();
-  await at(page, `${P}/-/members`);
-  await expect(page.getByRole("dialog", { name: "More in Shop" })).toHaveCount(0);
-  await finger.down(entry(page, "Overview"));
-  await page.waitForTimeout(500);
-  await expect(held(page)).toHaveCount(0);
-  await finger.up();
+  await at(page, `${P}/-/environments`);
 });
 
 test("the settings open on the list of their pages, and each of those leads back to it", async ({ page }) => {
@@ -175,7 +164,7 @@ test("the settings open on the list of their pages, and each of those leads back
   await expect(page.locator(".phone-back")).toHaveText("Your settings");
 });
 
-test("what is typed in the settings is not lost: sliding to a page asks, holding does not, a narrower window keeps it", async ({ page }) => {
+test("what is typed in the settings is not lost: sliding to a page asks, opening its menu does not, a narrower window keeps it", async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto(`${P}/-/settings`);
   const about = page.getByRole("textbox", { name: "Description" });
@@ -192,19 +181,20 @@ test("what is typed in the settings is not lost: sliding to a page asks, holding
     const b = (await on.boundingBox())!;
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 });
   };
-  await over(entry(page, "Issues"));
-  await page.mouse.down();
-  await expect(held(page)).toBeVisible();
-  await page.mouse.up();
+  await entry(page, "Issues").click();
+  await expect(shown(page)).toBeVisible();
   await page.waitForTimeout(200);
   await expect(leaves).toHaveCount(0);
+  await entry(page, "Issues").click();
+  await expect(shown(page)).toHaveCount(0);
+  await over(entry(page, "Issues"));
   await page.mouse.down();
-  await expect(held(page)).toBeVisible();
-  await over(held(page).getByRole("link", { name: "Labels" }));
-  await expect(held(page).locator(".over")).toHaveText("Labels");
+  await expect(shown(page)).toHaveCSS("opacity", "1");
+  await over(shown(page).getByRole("link", { name: "Labels" }));
+  await expect(shown(page).locator(".over")).toHaveText("Labels");
   await page.mouse.up();
   await expect(leaves).toBeVisible();
-  await expect(held(page)).toHaveCount(0);
+  await expect(shown(page)).toHaveCount(0);
   await leaves.getByRole("button", { name: "Cancel" }).click();
   await at(page, `${P}/-/settings/general`);
   await expect(about).toHaveValue("not saved yet");
@@ -214,44 +204,37 @@ test("what is typed in the settings is not lost: sliding to a page asks, holding
   await expect(page.locator(".menu-page")).toBeVisible();
 });
 
-test("the page on screen, chosen again: its top, More closed, nothing more to go back through", async ({ page }) => {
+test("the page on screen, chosen again: its top, nothing more to go back through", async ({ page }) => {
   await page.goto(`${P}/-/issues`);
-  await expect(tabs(page).first()).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Issues" })).toBeVisible();
   const steps = () => page.evaluate(() => window.history.length);
   const before = await steps();
-  const sheet = page.getByRole("dialog", { name: "More in Shop" });
-  await bar(page).getByRole("button", { name: /^More/ }).click();
-  await expect(sheet.getByRole("link", { name: "Settings" })).toBeInViewport();
-  await entry(page, "Issues").click();
-  await expect(sheet.getByRole("link", { name: "Settings" })).not.toBeInViewport();
   await page.evaluate(() => (document.body.style.minHeight = "4000px"));
   await page.evaluate(() => window.scrollTo(0, 900));
-  const finger = await Finger.of(page);
-  await finger.down(entry(page, "Issues"));
-  await finger.to(held(page).getByRole("link", { name: "Issues" }));
-  await finger.up();
+  await entry(page, "Issues").tap();
+  await shown(page).getByRole("link", { name: "Issues" }).tap();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-  await expect(held(page)).toHaveCount(0);
+  await expect(shown(page)).toHaveCount(0);
   await at(page, `${P}/-/issues`);
   expect(await steps()).toBe(before);
 });
 
-test("a list under its section's tabs: its states are chips, its main action ends the row of its filters", async ({ page }) => {
-  const { project, web, api, remove } = await freshProject(page, "chips", { "README.md": "# Chips\n" });
+test("nothing sticks out of a phone's screen, in any of a project's pages", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "narrow", { "README.md": "# Narrow\n" });
   try {
     await api("post", `/projects/${project.id}/labels`, { name: "bug", color: "#d73a4a", description: "" });
-    await page.goto(`${web}/-/issues`);
-    const add = page.getByRole("link", { name: "New issue", exact: true });
-    const search = page.getByRole("searchbox", { name: "Filter by title or #number" });
-    const [a, s] = [(await add.boundingBox())!, (await search.boundingBox())!];
-    expect(a.y).toBeCloseTo(s.y, 0);
-    expect(a.x + a.width).toBeGreaterThan(s.x + s.width);
-    expect(a.width).toBe(a.height);
-    // nothing sticks out of the screen, in any of the pages
     for (const path of ["issues", "milestones", "labels", "merge_requests", "pipelines", "pipeline_schedules", "releases", "environments", "branches", "tags", "settings"]) {
       await page.goto(`${web}/-/${path}`);
-      await expect(page.locator("main h1").first()).toBeAttached();
+      await expect(page.locator("main h1").first()).toBeVisible();
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth), path).toBe(390);
+    }
+    // all that More holds in reach on the smallest one, and on its side
+    for (const [width, height] of [[320, 568], [844, 390]]) {
+      await page.setViewportSize({ width, height });
+      await entry(page, "More").tap();
+      await expect(shown(page)).toHaveCSS("opacity", "1");
+      for (const it of await shown(page).getByRole("link").all()) await expect(it).toBeInViewport({ ratio: 1 });
+      await entry(page, "More").tap();
     }
   } finally {
     await remove();

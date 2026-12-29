@@ -1,11 +1,11 @@
-import { test, expect, P, at, isMobile, freshProject } from "./fixtures";
+import { test, expect, P, at, byMenu, isMobile, freshProject } from "./fixtures";
 
 // A project opens on its Overview: what it is and where it is; its files are Code's Files page.
 
 test("a project opens on its Overview, and Code holds only its code", async ({ page }) => {
   await page.goto(P);
-  const menu = page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar");
-  await expect(menu.locator(".active")).toHaveText(/Overview/);
+  // (on a phone, one of More's pages)
+  await expect(page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar").locator(".active").last()).toHaveText(/Overview/);
   // the README, and what the project holds
   await expect(page.locator("#readme")).toContainText("A fixture project");
   await expect(page.getByRole("complementary", { name: "About this project" })).toBeVisible();
@@ -22,7 +22,7 @@ test("a project opens on its Overview, and Code holds only its code", async ({ p
   await expect(page.locator(".tree-row")).toHaveCount(0);
 
   // Code: the files and the README, at an address of their own, without the project's head
-  await menu.getByRole("link", { name: "Code" }).click();
+  await byMenu(page, "Code", "Files");
   await at(page, `${P}/-/tree/main`);
   await expect(page.getByRole("link", { name: "src", exact: true }).first()).toBeVisible();
   // its README is the Overview's: not here again

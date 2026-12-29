@@ -129,7 +129,7 @@ test("the frame says nothing outside the catalogs, on a project, a group, the ad
     { default_branch_failed: false, production: null, findings: null, milestones: [{ title: "v1", due_date: due(5), left: 0, done: 3 }], assigned_issues: 1, review_requests: 2, failed_schedules: [] },
   ];
   await page.route(/\/projects\/\d+\/attention/, (r) => r.fulfill({ json: { pushed_branches: [], ...rounds[round] } }));
-  const frame = ".sidebar, .bottom-bar, .page-tabs, .phone-back, .menu-page, header.topbar";
+  const frame = ".sidebar, .bottom-bar, .phone-back, .menu-page, header.topbar";
   for (; round < rounds.length; round++) {
     await page.goto(P);
     await expect(page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar .side-note").first()).toBeVisible();

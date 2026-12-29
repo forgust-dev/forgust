@@ -90,7 +90,7 @@ function placeOf(at: Location, how: NavigationType, from: string | null): number
   if (from === null) return again && !at.hash ? places.get(entryOf(at)) : undefined;
   if (how === "POP") return places.get(entryOf(at)) ?? (at.hash ? undefined : 0);
   if (from === at.pathname || at.hash || samePage(OWN_PLACE, from, at.pathname)) return undefined;
-  const tabs = samePage(TABBED, from, at.pathname) ? document.querySelector("main .page .tabs:not(.filter-tabs)") : null;
+  const tabs = samePage(TABBED, from, at.pathname) ? document.querySelector("main .tabs") : null;
   return tabs ? window.scrollY + Math.min(0, tabs.getBoundingClientRect().top - topbarHeight()) : 0;
 }
 

@@ -1,34 +1,36 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, Ellipsis } from "lucide-react";
-import { ListHead, Tabs } from "../components/ui";
+import { ListHead } from "../components/ui";
 import { usePrefetch } from "../prefetch";
 import { useHeading } from "./heading";
 import { useNarrow } from "./media";
-import { AddTo, isCurrent, mostPressing, sectionNote, SideLink, type SideNote } from "./menu";
-import { hasSubMenu, type Item } from "./navItems";
+import { AddTo, isCurrent, mostPressing, sectionNote, type SideNote } from "./menu";
+import { hasSubMenu, nameOf, type Item } from "./navItems";
 import { glideTo } from "./scroll";
 
 /*
  * On a small screen (useNarrow) there is no menu at the side. A bar at the bottom has what it lists: a
- * project's sections, an organization's pages, else the main ones (PhoneBar). A section's own pages are
- * tabs at the top of each of them (PageTabs), or a list where there are too many for tabs, the settings
- * and the admin area (MenuPage). A section held in the bar shows its pages over it, to slide to one (Held).
+ * project's sections, an organization's pages, else the main ones (PhoneBar). An entry of several pages
+ * shows them over the bar as it is touched (BarMenu): the finger lifts and taps one, or slides to it. So
+ * does More, which holds what the bar has no room for. The settings and the admin area have too many pages
+ * for that: theirs are a list, at an address of its own (MenuPage).
  */
 
 /** The bar has all the entries up to this many, else the first ones and More for the rest. */
-const BAR_SIZE = 6;
+const BAR_SIZE = 5;
 
-/** An entry's note: a dot on its icon, in the note's tone (More's sheet says it in words); assistive tech
- *  reads it after the entry's name (Said). */
+/** An entry's note: a dot on its icon, in the note's tone; assistive tech reads it after the entry's name
+ *  (Said). */
 function BarDot({ note }: { note?: SideNote }) {
   return note ? <span className={`bar-dot ${note.tone ?? "info"}`} aria-hidden="true" /> : null;
 }
 const Said = ({ note }: { note?: SideNote }) => (note ? <span className="visually-hidden">: {note.text}</span> : null);
 
-/** An entry of the bar, or a page of the one held (`strip`, `over`: under the finger). */
-function BarLink({ item, note, strip, over, holds, onChosen }: { item: Item; note?: SideNote; strip?: boolean; over?: boolean; holds?: boolean; onChosen: () => void }) {
+/** An entry of the bar that leads to a page, or one of the pages a menu of it shows (`page`, which says its note in
+ *  words; `over`: under the finger). */
+function BarLink({ item, note, page, over }: { item: Item; note?: SideNote; page?: boolean; over?: boolean }) {
   const { pathname, search } = useLocation();
   const on = isCurrent(item, useHeading());
   const pf = usePrefetch(item.prefetch ?? null, item.to);
@@ -37,13 +39,11 @@ function BarLink({ item, note, strip, over, holds, onChosen }: { item: Item; not
       to={item.to}
       {...pf}
       draggable={false}
-      data-to={strip ? item.to : undefined}
-      data-holds={holds ? item.to : undefined}
+      data-to={page ? item.to : undefined}
       className={`bottom-bar-item${on ? " active" : ""}${over ? " over" : ""}`}
       aria-current={on ? "page" : undefined}
       title={item.short && item.short !== item.label ? item.label : undefined}
       onClick={(e) => {
-        onChosen();
         // the page on screen, asked for again: its top
         if (new URL(item.to, window.location.origin).pathname !== new URL(pathname, window.location.origin).pathname) return;
         if (!search) e.preventDefault();
@@ -54,293 +54,209 @@ function BarLink({ item, note, strip, over, holds, onChosen }: { item: Item; not
         {item.icon}
         <BarDot note={note} />
       </span>
-      <span className="bottom-bar-label">{(!strip && item.short) || item.label}</span>
-      <Said note={note} />
+      <span className="bottom-bar-label">{item.short ?? item.label}</span>
+      {page && note ? <span className={`bar-note ${note.tone ?? "info"}`}>{note.text}</span> : <Said note={note} />}
     </Link>
   );
 }
 
-/** How long a finger stays on an entry before its pages show, as long as a phone's own long press or a little less. */
-const HOLD_MS = 350;
-/** How far it may go meanwhile, and still be holding it: further, it slides (px). */
-const HOLD_SLOP = 10;
+/** Pages listed together, under their heading if they have one. */
+type Run = { label?: string; pages: Item[]; adds?: Item["adds"] };
 
-type Held = { key: string; label: string; pages: Item[]; from: number };
+/** Some pages (a section's, the admin area's): first those without a heading of their own, under `label`, then the
+ *  others under theirs; one that is added to (`adds`) is there before it has a page. */
+function runsOf(pages: Item[], label?: string, adds?: Item["adds"]): Run[] {
+  const headings = new Set(pages.flatMap((it) => it.group ?? []).concat(adds?.group ?? []));
+  return [{ label, pages: pages.filter((it) => !it.group) }, ...Array.from(headings, (of) => ({ label: of, pages: pages.filter((it) => it.group === of), adds: adds?.group === of ? adds : undefined }))];
+}
+
+/** Whether an entry shows its pages over the bar: when it has several, and no page that lists them. */
+const opensMenu = (it: Item) => hasSubMenu(it) && !it.listed;
+
+/** A finger that comes and goes faster than this did not choose the page it left the screen on (ms). */
+const FLICK_MS = 150;
+/** The click of a press comes this long after it at most (ms). */
+const CLICK_MS = 400;
 
 /**
- * An entry held: its pages show over the bar, and the finger slides to the one it wants. Lifted there, it is
- * a tap on it; lifted without having slid, they stay, to be tapped; anywhere else, they go. `find`: what an
- * entry holds, by its key (`data-holds`). The handlers are the bar's, for all its entries.
+ * Which of the bar's menus is open, by its entry's `data-menu`. A press on an entry opens its menu at once: the
+ * finger lifts there and the menu stays, to be tapped, or goes on to a page (`over`) and lifts on it, which is a
+ * tap on it. Lifted elsewhere, pressed again, or a press anywhere else closes it, and that press does nothing
+ * more. Followed on the window: a finger, or a mouse, goes out of the bar, and its click is known before the
+ * page hears it (a form with changes not saved stops it to ask first, UnsavedGuard).
  */
-function useHold(find: (key: string) => Pick<Held, "label" | "pages"> | undefined) {
-  const { pathname } = useLocation();
-  const [held, setHeld] = useState<Held | null>(null);
+function useBarMenu(bar: RefObject<HTMLElement | null>) {
+  // (where one is going, not the page on screen: opened while that one comes, a menu stays)
+  const heading = useHeading();
+  const [open, setOpen] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
-  const press = useRef<{ id: number; x: number; y: number; wait: number; open: boolean; slid: boolean } | null>(null);
-  // the click a lift ends with, once it held the entry: not a tap on it
-  const swallow = useRef(false);
-  const strip = useRef<HTMLElement>(null);
-  const close = () => setHeld(null);
-  const letGo = () => {
-    if (press.current) clearTimeout(press.current.wait);
-    press.current = null;
-    setOver(null);
-  };
-  useEffect(close, [pathname]);
-  // left open: a press anywhere else closes them, and so does Escape
+  const shown = useRef(open);
+  shown.current = open;
+  const press = useRef<{ id: number; key: string; again: boolean; since: number } | null>(null);
+  // until when a click is that of a press already answered
+  const swallow = useRef(0);
+  useEffect(() => setOpen(null), [heading]);
   useEffect(() => {
-    if (!held) return;
-    const away = (e: globalThis.PointerEvent) => !strip.current?.contains(e.target as Node) && close();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("pointerdown", away);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("pointerdown", away);
-      window.removeEventListener("keydown", key);
+    const menuOf = (at: Element | null) => at?.closest<HTMLElement>("[data-menu]")?.dataset.menu;
+    const under = (e: PointerEvent) => document.elementFromPoint(e.clientX, e.clientY);
+    const pageOf = (at: Element | null) => (bar.current?.contains(at) ? at?.closest<HTMLElement>("[data-to]") : null);
+    /** its press over, if it is one on an entry */
+    const letGo = (e: PointerEvent) => {
+      const p = press.current;
+      if (p?.id !== e.pointerId) return null;
+      press.current = null;
+      setOver(null);
+      return p;
     };
-  }, [held]);
-  // followed on the window: a mouse goes out of the bar, and that click is stopped before the page hears it
-  // (a form with changes not saved asks before it is left, UnsavedGuard)
-  useEffect(() => {
-    const mine = (e: globalThis.PointerEvent) => (press.current?.id === e.pointerId ? press.current : null);
-    const under = (e: globalThis.PointerEvent) => document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-to]");
     const on = {
-      pointerdown: () => {
-        swallow.current = false;
-      },
-      pointermove: (e: globalThis.PointerEvent) => {
-        const p = mine(e);
-        if (!p) return;
-        const far = Math.hypot(e.clientX - p.x, e.clientY - p.y) > HOLD_SLOP;
-        if (!p.open) {
-          if (far) letGo();
-          return;
+      pointerdown: (e: PointerEvent) => {
+        swallow.current = 0;
+        if (!e.isPrimary || e.button !== 0) return;
+        const at = e.target as Element;
+        const key = menuOf(at);
+        if (key) {
+          press.current = { id: e.pointerId, key, again: shown.current === key, since: e.timeStamp };
+          if (shown.current === key) return;
+          setOpen(key);
+          // felt where the phone can
+          if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(8);
+        } else if (shown.current && !bar.current?.contains(at) && !at.closest(".positioner")) {
+          // (no mouse's events after a finger's: a select opens on one, a field takes the focus)
+          e.preventDefault();
+          setOpen(null);
+          // however long the finger stays
+          swallow.current = Infinity;
         }
-        if (far) p.slid = true;
-        setOver(under(e)?.dataset.to ?? null);
       },
-      pointerup: (e: globalThis.PointerEvent) => {
-        const p = mine(e);
-        if (!p) return;
-        letGo();
-        if (!p.open) return;
-        if (p.slid) {
-          under(e)?.click();
-          close();
-        }
-        swallow.current = true;
+      pointermove: (e: PointerEvent) => {
+        if (press.current?.id === e.pointerId) setOver(pageOf(under(e))?.dataset.to ?? null);
       },
-      pointercancel: (e: globalThis.PointerEvent) => {
-        const p = mine(e);
+      pointerup: (e: PointerEvent) => {
+        const p = letGo(e);
         if (!p) return;
-        if (p.open) close();
-        letGo();
+        const at = under(e);
+        const page = pageOf(at);
+        if (page && e.timeStamp - p.since > FLICK_MS) page.click();
+        else if (menuOf(at) === p.key ? p.again : !bar.current?.contains(at)) setOpen(null);
+        swallow.current = e.timeStamp + CLICK_MS;
+      },
+      pointercancel: (e: PointerEvent) => {
+        const p = letGo(e);
+        if (p && !p.again) setOpen(null);
       },
       click: (e: globalThis.MouseEvent) => {
-        // (a key's own click has no detail)
-        if (!swallow.current || e.detail === 0) return;
-        swallow.current = false;
-        e.preventDefault();
-        e.stopPropagation();
+        // (a key's own click, or assistive tech's, has no detail)
+        if (e.timeStamp <= swallow.current && e.detail > 0) {
+          swallow.current = 0;
+          e.preventDefault();
+          e.stopPropagation();
+        } else if (bar.current?.contains((e.target as Element).closest("a"))) setOpen(null);
+      },
+      keydown: (e: KeyboardEvent) => {
+        if (e.key !== "Escape" || !shown.current) return;
+        bar.current?.querySelector<HTMLElement>(`[data-menu="${CSS.escape(shown.current)}"]`)?.focus();
+        setOpen(null);
       },
     };
     const each = (what: "addEventListener" | "removeEventListener") => Object.entries(on).forEach(([type, does]) => window[what](type, does as EventListener, true));
     each("addEventListener");
-    return () => {
-      each("removeEventListener");
-      letGo();
-    };
+    return () => each("removeEventListener");
   }, []);
-  return {
-    held,
-    over,
-    strip,
-    close,
-    handlers: {
-      onPointerDown: (e: PointerEvent<HTMLElement>) => {
-        const entry = (e.target as Element).closest<HTMLElement>("[data-holds]");
-        if (!entry || !e.isPrimary || e.button !== 0) return;
-        const { x, width } = entry.getBoundingClientRect();
-        const bar = e.currentTarget.getBoundingClientRect();
-        const key = entry.dataset.holds!;
-        const wait = window.setTimeout(() => {
-          const what = find(key);
-          if (!what || !press.current) return;
-          press.current.open = true;
-          setHeld({ key, ...what, from: ((x + width / 2 - bar.x) / bar.width) * 100 });
-          // felt where the phone can (its own long press is), as the pages come
-          if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(8);
-        }, HOLD_MS);
-        letGo();
-        press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, wait, open: false, slid: false };
-      },
-      // the phone's own menu of a link, in the place of ours
-      onContextMenu: (e: MouseEvent) => {
-        if (press.current || swallow.current) e.preventDefault();
-      },
-    },
-  };
+  return { open, over, toggle: (key: string) => setOpen(shown.current === key ? null : key) };
 }
 
-/** The pages of the entry held, over the bar and drawn as its entries: five on a line, else two lines. */
-function HeldPages({ ref, held, over, notes, onChosen }: { ref: Ref<HTMLElement>; held: Held | null; over: string | null; notes: Record<string, SideNote>; onChosen: () => void }) {
-  // the last ones stay as they fade
-  const [last, setLast] = useState(held);
-  if (held && held !== last) setLast(held);
-  if (!last) return null;
-  const n = last.pages.length;
-  return (
-    <nav ref={ref} className={`held-pages${held ? " open" : ""}`} aria-label={last.label} inert={!held} style={{ "--columns": n > 5 ? Math.ceil(n / 2) : n, "--from": `${last.from}%` } as CSSProperties}>
-      {last.pages.map((it) => (
-        <BarLink key={it.to} item={it} strip over={over === it.to} note={sectionNote(it, notes)} onChosen={onChosen} />
-      ))}
-    </nav>
-  );
-}
-
-/** More, what holds the entries the bar has no room for. */
-const MORE = "more";
-
-/** The bar at the bottom, once there is somewhere to go. More slides up a sheet with the other entries, under the bar, which stays:
- *  tapped again, More closes it, and so do the dimmed page, Escape and a page chosen. */
-export function PhoneBar({ items, notes, label }: { items: Item[]; notes: Record<string, SideNote>; label: string }) {
-  const { t } = useTranslation("nav");
-  const { pathname } = useLocation();
-  const [more, setMore] = useState(false);
-  const moreBtn = useRef<HTMLButtonElement>(null);
-  const sheet = useRef<HTMLDivElement>(null);
-  const fits = items.length <= BAR_SIZE;
-  const shown = fits ? items : items.slice(0, BAR_SIZE - 1);
-  const rest = items.slice(shown.length);
-  const others = t("more_in", { name: label });
-  const { held, over, strip, close, handlers } = useHold((key) => {
-    if (key === MORE) return { label: others, pages: rest };
-    const it = shown.find((it) => it.to === key);
-    return it && { label: it.label, pages: it.children ?? [] };
-  });
-  useEffect(() => setMore(false), [pathname]);
-  useEffect(() => {
-    if (held) setMore(false);
-  }, [held]);
-  useEffect(() => {
-    if (!more) return;
-    sheet.current?.querySelector<HTMLElement>(".side-link")?.focus();
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setMore(false);
-      moreBtn.current?.focus();
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [more]);
-  if (items.length < 2) return null;
-  // More's dot: the most pressing note of the sections it holds
-  const restNote = mostPressing(rest.map((it) => sectionNote(it, notes)));
+/** An entry that holds several pages, lit while the page is one of them or while its menu is open, and that menu, over
+ *  the bar and drawn as it is: its pages in columns, the runs one under the other. `from`: where the entry is along the
+ *  bar, for the menu to grow from it. */
+function BarMenu({ id, item, label, holds, runs, notes, from, menu }: { id: string; item: Pick<Item, "label" | "short" | "icon">; label: string; holds: Item[]; runs: Run[]; notes: Record<string, SideNote>; from: number; menu: ReturnType<typeof useBarMenu> }) {
+  const heading = useHeading();
+  const open = menu.open === id;
+  const note = mostPressing(holds.map((it) => sectionNote(it, notes)));
+  const most = Math.max(...runs.map((run) => run.pages.length));
+  const columns = most > 5 ? Math.ceil(most / 2) : runs.length > 1 ? Math.min(most, 4) : most;
   return (
     <>
-      {rest.length > 0 && (
-        <>
-          <div className={`more-scrim${more ? " open" : ""}`} onClick={() => setMore(false)} aria-hidden="true" />
-          <div ref={sheet} id="more-sheet" className={`more-sheet${more ? " open" : ""}`} role="dialog" aria-label={others} inert={!more}>
-            <span className="more-sheet-grip" aria-hidden="true" />
-            <h2 className="more-sheet-title">{others}</h2>
-            <nav className="side-items" aria-label={others}>
-              {rest.map((it, i) => (
-                <Fragment key={it.to + it.label}>
-                  {/* the project's own management (Members, Settings) after a rule */}
-                  {it.bottom && i > 0 && !rest[i - 1].bottom && <span className="more-sheet-rule" aria-hidden="true" />}
-                  <SideLink item={it} collapsed={false} onNavigate={() => setMore(false)} note={sectionNote(it, notes)} />
-                </Fragment>
-              ))}
-            </nav>
+      <button type="button" data-menu={id} className={`bottom-bar-item${holds.some((it) => isCurrent(it, heading)) ? " active" : ""}`} aria-expanded={open} onClick={() => menu.toggle(id)}>
+        <span className="bottom-bar-icon">
+          {item.icon}
+          <BarDot note={note} />
+        </span>
+        <span className="bottom-bar-label">{item.short ?? item.label}</span>
+        <Said note={note} />
+      </button>
+      <div className={`bar-pages${open ? " open" : ""}`} role="group" aria-label={label} inert={!open} style={{ "--columns": columns, "--from": `${from}%` } as CSSProperties}>
+        {runs.map((run) => (
+          <div key={run.label ?? ""} className="bar-run" role={run.label ? "group" : undefined} aria-label={run.label}>
+            {run.label && (
+              <div className="bar-run-head">
+                <span aria-hidden="true">{run.label}</span>
+                {run.adds && <AddTo label={run.adds.label} items={run.adds.items} hidden={!open} />}
+              </div>
+            )}
+            {run.pages.map((it) => (
+              <BarLink key={it.to} item={it} page over={menu.over === it.to} note={sectionNote(it, notes)} />
+            ))}
           </div>
-        </>
-      )}
-      <HeldPages ref={strip} held={held} over={over} notes={notes} onChosen={close} />
-      <nav className="bottom-bar" aria-label={label} {...handlers}>
-        {shown.map((it) => (
-          <BarLink key={it.to + it.label} item={it} note={sectionNote(it, notes)} holds={hasSubMenu(it)} onChosen={() => setMore(false)} />
         ))}
-        {rest.length > 0 && <MoreButton ref={moreBtn} rest={rest} note={restNote} open={more} onClick={() => setMore(!more)} />}
-      </nav>
+      </div>
     </>
   );
 }
 
-/** The bar's More, lit while the page is one of the sections it holds, or its sheet is open. */
-function MoreButton({ ref, rest, note, open, onClick }: { ref: Ref<HTMLButtonElement>; rest: Item[]; note?: SideNote; open: boolean; onClick: () => void }) {
+/** The bar at the bottom, once there is somewhere to go: an entry leads to its page, or shows those it holds. */
+export function PhoneBar({ items, notes, label }: { items: Item[]; notes: Record<string, SideNote>; label: string }) {
   const { t } = useTranslation("nav");
-  const heading = useHeading();
-  const on = open || rest.some((it) => isCurrent(it, heading));
+  const bar = useRef<HTMLElement>(null);
+  const menu = useBarMenu(bar);
+  if (items.length < 2) return null;
+  const shown = items.length <= BAR_SIZE ? items : items.filter((it) => !it.more).slice(0, BAR_SIZE - 1);
+  const rest = items.filter((it) => !shown.includes(it));
+  const count = shown.length + (rest.length ? 1 : 0);
+  const from = (i: number) => ((i + 0.5) / count) * 100;
   return (
-    <button ref={ref} type="button" data-holds={MORE} className={`bottom-bar-item${on ? " active" : ""}`} aria-expanded={open} aria-controls="more-sheet" onClick={onClick}>
-      <span className="bottom-bar-icon">
-        <Ellipsis size={16} aria-hidden />
-        <BarDot note={note} />
-      </span>
-      <span className="bottom-bar-label">{t("more")}</span>
-      <Said note={note} />
-    </button>
+    <nav ref={bar} className="bottom-bar" aria-label={label}>
+      {shown.map((it, i) =>
+        opensMenu(it) ? (
+          <BarMenu key={nameOf(it)} id={nameOf(it)} item={it} label={it.label} holds={[it]} runs={runsOf(it.children!, undefined, it.adds)} notes={notes} from={from(i)} menu={menu} />
+        ) : (
+          <BarLink key={nameOf(it)} item={it} note={sectionNote(it, notes)} />
+        ),
+      )}
+      {rest.length > 0 && (
+        <BarMenu
+          id="more"
+          item={{ label: t("more"), icon: <Ellipsis size={16} aria-hidden /> }}
+          label={t("more_in", { name: label })}
+          holds={rest}
+          // the sections of one page together, then each of the others' under its name
+          runs={[{ pages: rest.filter((it) => !opensMenu(it)) }, ...rest.filter(opensMenu).flatMap((it) => runsOf(it.children!, it.label, it.adds))]}
+          notes={notes}
+          from={from(count - 1)}
+          menu={menu}
+        />
+      )}
+    </nav>
   );
 }
 
-/** Where a page is among its section's: `tabs`, one of them, which the others stand beside; else `up`, what
- *  leads back to them (one of the settings' pages, to their list; what one opened from it, to that page).
- *  Nothing on what is opened from a list one goes through (an issue, a pipeline), nor on a page alone. */
-export type Place = { tabs: Item; at: Item } | { up: { to: string; label: string } };
-export function placeOf(section: Item | undefined, { pathname, hash }: { pathname: string; hash: string }): Place | null {
-  if (!section || !hasSubMenu(section)) return null;
+/** Where a page of a listed section (`Item.listed`: the settings, the admin area) leads back to: from one of its pages,
+ *  their list; from what one opened there, that page. */
+export function upFrom(section: Item | undefined, { pathname, hash }: { pathname: string; hash: string }): Item | undefined {
+  if (!section?.listed || !hasSubMenu(section)) return;
   const at = section.children!.find((it) => isCurrent(it, pathname));
-  if (!section.listed) return at && (at.page ?? /./).test(pathname) ? { tabs: section, at } : null;
   const here = pathname.replace(/\/$/, "");
   // their list itself, but for an address that says a section of the first of them (useMenuPage)
-  if (!at || (here === section.to && !hash)) return null;
-  return { up: here === at.to || here === section.to ? section : at };
+  if (!at || (here === section.to && !hash)) return;
+  return here === at.to || here === section.to ? section : at;
 }
 
-/** The top of a page on a phone (placeOf): its section's pages as tabs, in place of its title, which the one lit
- *  says, or the way back to their list. */
-export function PhoneHead({ place, notes }: { place: Place | null; notes: Record<string, SideNote> }) {
-  if (!place) return null;
-  if ("tabs" in place) return <PageTabs section={place.tabs} at={place.at} notes={notes} />;
+/** That way back, at the top of the page on a phone. */
+export function PhoneBack({ to }: { to: Item | undefined }) {
+  if (!to) return null;
   return (
-    <Link to={place.up.to} className="phone-back">
-      <ChevronLeft size={16} aria-hidden /> {place.up.label}
+    <Link to={to.to} className="phone-back">
+      <ChevronLeft size={16} aria-hidden /> {to.label}
     </Link>
-  );
-}
-
-function PageTabs({ section, at, notes }: { section: Item; at: Item; notes: Record<string, SideNote> }) {
-  const { i18n } = useTranslation();
-  const box = useRef<HTMLDivElement>(null);
-  // the one lit in view, what is on its sides too, where they are wider than the screen
-  useLayoutEffect(() => {
-    const tabs = box.current?.querySelector(".tabs");
-    const lit = tabs?.querySelector(".active");
-    if (!tabs || !lit) return;
-    const [a, b] = [tabs.getBoundingClientRect(), lit.getBoundingClientRect()];
-    tabs.scrollLeft += b.left - a.left - (a.width - b.width) / 2;
-  }, [at.to, i18n.language]);
-  const { adds } = section;
-  return (
-    <div className="page-tabs" ref={box}>
-      <Tabs
-        label={section.label}
-        items={section.children!.map((it) => ({
-          to: it.to,
-          on: it === at,
-          label: (
-            <>
-              {it.label}
-              {notes[it.to] && <span className={`dot ${notes[it.to].tone ?? "info"}`} aria-hidden="true" />}
-              <Said note={notes[it.to]} />
-            </>
-          ),
-        }))}
-      >
-        {adds && <AddTo label={adds.label} items={adds.items} hidden={false} />}
-      </Tabs>
-    </div>
   );
 }
 
@@ -364,17 +280,10 @@ export function useMenuPage(at: string, first: string) {
 
 /** That list: each page, and what it holds. */
 export function MenuPage({ title, pages }: { title: string; pages: Item[] }) {
-  // in runs under their heading (the admin area's), as the menu has them
-  const runs = pages.reduce<{ label?: string; pages: Item[] }[]>((runs, it) => {
-    const last = runs.at(-1);
-    if (last && last.label === it.group) last.pages.push(it);
-    else runs.push({ label: it.group, pages: [it] });
-    return runs;
-  }, []);
   return (
     <div className="stack menu-page">
       <ListHead title={title} />
-      {runs.map((run) => (
+      {runsOf(pages).map((run) => (
         <MenuRun key={run.label ?? ""} label={run.label}>
           {run.pages.map((it) => (
             <Link key={it.to} to={it.to} className="item menu-page-row">

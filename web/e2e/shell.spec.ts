@@ -317,19 +317,20 @@ test("a branch you push offers its merge request, on one line", async ({ page })
 test("moving to another project forgets the previous project's branch", async ({ page }) => {
   await page.goto(`${P}/-/blob/${"feature/checkout"}/src/checkout.rs`);
   await expect(page.locator(".code-line").first()).toBeVisible();
-  // a file opened from its address: the menu is Code's pages, on the file's branch (on a phone, the bar's Code)
-  if (isMobile(page)) await expect(page.locator(".bottom-bar").getByRole("link", { name: "Code" })).toHaveAttribute("href", `${P}/-/tree/feature/checkout`);
-  else await expect(page.locator(".sidebar").getByRole("link", { name: "Commits" })).toHaveAttribute("href", `${P}/-/commits/feature/checkout`);
+  // a file opened from its address: the menu is Code's pages, on the file's branch (on a phone, once Code is touched)
+  const menu = page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar");
+  const code = menu.getByRole(isMobile(page) ? "button" : "link", { name: "Code" });
+  const commits = menu.getByRole("link", { name: "Commits" });
+  if (isMobile(page)) await code.click();
+  await expect(commits).toHaveAttribute("href", `${P}/-/commits/feature/checkout`);
   await page.keyboard.press("Control+k");
   await page.getByRole("dialog", { name: "Search" }).locator("input").fill("e2e/blog");
   await expect(page.getByRole("dialog", { name: "Search" }).getByRole("option", { selected: true })).toContainText("e2e/blog");
   await page.keyboard.press("Enter");
   await at(page, "/e2e/blog");
   // a project opened shows its menu; Code shows its pages, on the default branch
-  const code = page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar").getByRole("link", { name: "Code" });
-  await expect(code).toHaveAttribute("href", "/e2e/blog/-/tree/main");
   await code.click();
-  await expect(page.locator(isMobile(page) ? ".page-tabs" : ".sidebar").getByRole("link", { name: "Commits" })).toHaveAttribute("href", "/e2e/blog/-/commits/main");
+  await expect(commits).toHaveAttribute("href", "/e2e/blog/-/commits/main");
 });
 
 test("Enter on a focused link is not taken by the tree shortcut", async ({ page }) => {
