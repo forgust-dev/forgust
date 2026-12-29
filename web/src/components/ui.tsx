@@ -806,7 +806,7 @@ export function Avatar({ name, ok, title, username, src, className }: { name: st
   const url = src !== undefined ? src : !own || known === undefined ? null : known === null ? own : known[username!] ? `${own}?v=${known[username!]}` : null;
   return (
     <span className={`avatar ${ok ? "ok" : ""} ${className ?? ""}`} title={title} style={{ "--h": hue(username || name) } as React.CSSProperties} aria-hidden={title ? undefined : true}>
-      {([...name][0] ?? "?").toUpperCase()}
+      <span className="letter">{([...name][0] ?? "?").toUpperCase()}</span>
       <Photo key={url ?? ""} src={url} />
     </span>
   );
@@ -852,7 +852,7 @@ export function PlacePath({ path, term }: { path: string; term?: string }) {
 export function Tile({ name, src, group, big }: { name: string; src?: string | null; group?: boolean; big?: boolean }) {
   return (
     <span className={`tile${group ? " group" : ""}${big ? " big" : ""}`}>
-      {name[0]?.toUpperCase()}
+      <span className="letter">{name[0]?.toUpperCase()}</span>
       <Photo key={src ?? ""} src={src} />
     </span>
   );

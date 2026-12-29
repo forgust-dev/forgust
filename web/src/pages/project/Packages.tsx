@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Ban, BookOpen, CalendarDays, Code2, KeyRound, Package, Plus, Scale, UserRound, Weight } from "lucide-react";
+import { Ban, BookOpen, CalendarDays, Code2, KeyRound, Plus, Scale, UserRound, Weight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "../../api/query";
@@ -10,6 +10,7 @@ import { Segmented } from "../../components/controls";
 import { DetailHead } from "../../components/DetailHead";
 import { FormActions, FormDialog } from "../../components/FormDialog";
 import { Markdown } from "../../components/Markdown";
+import { PythonIcon } from "../../components/brands";
 import { registryLink } from "../../components/registry";
 import { pipInstall, twineUpload, uvAdd, uvPublish, uvSignIn, type PythonIndex } from "../../components/packages";
 import { giveAccessLink } from "../../machineAccessLink";
@@ -75,7 +76,7 @@ function Packages({ ctx, publish }: { ctx: Ctx; publish: boolean }) {
                 </div>
               ) : (
                 <Empty>
-                  <Package size={28} />
+                  <PythonIcon size={28} />
                   <p>{t(can ? "packages.empty" : "packages.none")}</p>
                 </Empty>
               )}
@@ -125,7 +126,7 @@ function PackageRow({ ctx, at, k }: { ctx: Ctx; at: PythonIndex; k: S["PackageSu
   return (
     <section className="item" aria-label={t("packages.one", { name: k.display_name })}>
       <span className="row-icon faint">
-        <Package size={16} />
+        <PythonIcon size={16} />
       </span>
       <div className="grow" style={{ minWidth: 0 }}>
         <div className="row-title">
@@ -342,16 +343,18 @@ function Contents({ ctx, k, d }: { ctx: Ctx; k: S["PackageDetail"]; d: Detail })
   const [tab, setTab] = useState<Tab>("readme");
   return (
     <section className="stack">
-      <FilterTabs
-        label={t("packages.contents")}
-        value={tab}
-        onChange={setTab}
-        options={[
-          { value: "readme", label: t("packages.readme") },
-          { value: "versions", label: t("packages.versions"), count: k.versions.length },
-          { value: "files", label: t("packages.files"), count: d.files.length },
-        ]}
-      />
+      <div className="list-toolbar">
+        <FilterTabs
+          label={t("packages.contents")}
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "readme", label: t("packages.readme") },
+            { value: "versions", label: t("packages.versions"), count: k.versions.length },
+            { value: "files", label: t("packages.files"), count: d.files.length },
+          ]}
+        />
+      </div>
       {tab === "readme" && (d.readme_html ? <Markdown className="markdown" html={d.readme_html} /> : <Empty>{t("packages.no_readme")}</Empty>)}
       {tab === "versions" && (
         <div className="list rows">

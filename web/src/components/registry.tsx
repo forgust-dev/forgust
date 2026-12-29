@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Container, GitCommitHorizontal, Package, ShipWheel, Tag } from "lucide-react";
+import { GitCommitHorizontal, Package, ShipWheel, Tag } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { enc, type S } from "../api/client";
+import { DockerIcon } from "./brands";
 
 /** What the container registry holds: images (and what goes with them: build caches, signatures), Helm charts. */
 export type ImagePart = S["RegistryPart"];
@@ -25,9 +26,9 @@ export const takeCommand = (part: ImagePart, location: string, tag: string) =>
     ? `helm install ${location.split("/").at(-1)} oci://${location} --version ${tag.replaceAll("_", "+")}` // not words: a command
     : `docker pull ${location}:${tag}`; // not words: a command
 
-/** What was pushed, by its picture: a chart's is the menu's for Helm, a build cache or a signature is a parcel. */
+/** What was pushed, by its picture: an image's and a chart's are the menu's, a build cache or a signature is a parcel. */
 export function KindIcon({ kind, size }: { kind: S["ManifestKind"]; size: number }) {
-  const Icon = kind === "image" ? Container : kind === "chart" ? ShipWheel : Package;
+  const Icon = kind === "image" ? DockerIcon : kind === "chart" ? ShipWheel : Package;
   return <Icon size={size} />;
 }
 
