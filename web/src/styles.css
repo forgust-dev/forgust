@@ -12680,13 +12680,16 @@ a.label-chip:hover {
   .item.whole-title {
     align-items: flex-start;
   }
-  /* the lines after the first start under "Draft", not after it */
-  .item:is(.mr-row, .whole-title) .row-title {
+  /* the lines after the first start under "Draft", not after it; the labels are under the title, never after it */
+  .item:is(.issue-row, .mr-row, .whole-title) .row-title {
     display: block;
   }
   .item:is(.mr-row, .whole-title) .draft-tag {
     margin-right: 8px;
     vertical-align: 1px;
+  }
+  .issue-row .confidential-mark {
+    margin-right: 6px;
   }
   .item:is(.issue-row, .mr-row) > .grow > .row-meta {
     grid-column: 2;
