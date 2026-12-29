@@ -21,8 +21,8 @@ function answers(page: Page) {
     // what Forgust writes in an activity is said in the page's language (noteWords)
     else if (v && typeof v === "object" && "system" in v && v.system) keep({ ...v, system: false, body: "", body_html: "" });
     else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) keep(x, k);
-    // with code in backticks, shown as code (Ticked), it is read in pieces
-    else if (typeof v === "string" && !/state|status|kind|type|role|visibility|action/.test(key)) for (const x of [v, ...v.split("`")]) if (/[a-z]{2}/i.test(x)) said.add(x);
+    // with code in backticks, shown as code (Ticked), it is read in pieces; a description's first lines may be shown as plain words
+    else if (typeof v === "string" && !/state|status|kind|type|role|visibility|action/.test(key)) for (const x of [v, v.replaceAll("*", ""), ...v.split("`")]) if (/[a-z]{2}/i.test(x)) said.add(x);
   };
   const reading: Promise<void>[] = [];
   page.on("response", (r) => {

@@ -6,6 +6,7 @@ import { useWaiting } from "../../components/ui";
 import { useProjectEvents } from "../../shell/live";
 import { useAct } from "../../shell/toast";
 import { preloadLogos, withLogos } from "./blockMark";
+import { recount } from "./milestones/stands";
 import { readSmart, type MrSmart } from "./mrSmart";
 import type { Ctx } from "./Project";
 
@@ -17,6 +18,7 @@ export function useLiveUpdates(projectId: number) {
     if (ev.type === "merge_request") {
       qc.invalidateQueries({ queryKey: ["mr", projectId, ev.iid] });
       qc.invalidateQueries({ queryKey: ["mrs", projectId] });
+      recount(qc, projectId);
       // another one's version, or its end, is one less or more to conflict with
       only("clashes");
     }
@@ -34,6 +36,7 @@ export function useMrAct(ctx: Ctx, iid: number) {
     qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, iid] });
     qc.invalidateQueries({ queryKey: ["mrs", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["work"] });
+    recount(qc, ctx.p.id);
   });
 }
 

@@ -6,6 +6,7 @@ use serde::Serialize;
 use sqlx::PgExecutor;
 
 use crate::Result;
+use crate::people::UserBrief;
 use crate::search::Viewer;
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -68,6 +69,44 @@ pub async fn find(e: impl PgExecutor<'_>, project_id: i64, id: i64, v: Viewer) -
     )
     .fetch_optional(e)
     .await
+}
+
+/// Someone with things left to do in a milestone, and how many.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct Holder {
+    #[serde(flatten)]
+    pub user: UserBrief,
+    pub left: i64,
+}
+
+/// Who has what is left of a milestone, those with the most first, and how much of it nobody has. An open
+/// issue is its assignees'; an open merge request too, or else its author's: one given to two people counts
+/// for each. Issues are those `v` may see; merge requests count for whoever reads the `code`.
+pub async fn holders(e: impl PgExecutor<'_>, id: i64, v: Viewer, code: bool) -> Result<(Vec<Holder>, i64)> {
+    let rows = sqlx::query!(
+        r#"SELECT u.id AS "id?", u.username AS "username?", u.name AS "name?", count(*) AS "left!"
+           FROM (SELECT a.user_id FROM issues i LEFT JOIN issue_assignees a ON a.issue_id = i.id
+                  WHERE i.milestone_id = $1 AND i.state = 'opened' AND issue_visible(i, $2, $3)
+                 UNION ALL
+                 SELECT coalesce(a.user_id, r.author_id) FROM merge_requests r LEFT JOIN merge_request_assignees a ON a.merge_request_id = r.id
+                  WHERE r.milestone_id = $1 AND r.state = 'opened' AND $4) w
+           LEFT JOIN users u ON u.id = w.user_id
+           GROUP BY u.id ORDER BY count(*) DESC, lower(u.name)"#,
+        id,
+        v.user_id,
+        v.admin,
+        code
+    )
+    .fetch_all(e)
+    .await?;
+    let (mut people, mut nobody) = (Vec::new(), 0);
+    for r in rows {
+        match (r.id, r.username, r.name) {
+            (Some(id), Some(username), Some(name)) => people.push(Holder { user: UserBrief { id, username, name }, left: r.left }),
+            _ => nobody = r.left,
+        }
+    }
+    Ok((people, nobody))
 }
 
 pub struct MilestoneFields<'a> {

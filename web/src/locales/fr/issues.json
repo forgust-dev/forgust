@@ -96,7 +96,8 @@
     "filter": "Filtrer les labels",
     "no_match": "Aucun label ne correspond.",
     "none": "Aucun label pour l’instant.",
-    "none_create": "Aucun label pour l’instant. Créez-en un pour classer les tickets et les merge requests.",
+    "others": "Autres",
+    "nothing_open": "Rien d’ouvert",
     "open_issues_one": "{{count}} ticket ouvert",
     "open_issues_many": "{{count}} de tickets ouverts",
     "open_issues_other": "{{count}} tickets ouverts",
@@ -110,9 +111,23 @@
     "delete_action": "Supprimer le label",
     "name": "Nom",
     "name_example": "bug",
+    "name_hint": "Les labels qui ont le même mot avant :: sont listés ensemble : priority::high, priority::low.",
     "description": "Description",
     "description_example": "Quelque chose ne fonctionne pas",
     "color": "Couleur",
-    "hex": "Couleur hexadécimale"
+    "hex": "Couleur hexadécimale",
+    "usual": {
+      "title": "Commencer par les plus courants",
+      "sub": "Décochez ceux dont vous ne voulez pas. Vous pourrez les modifier ensuite.",
+      "bug": "Quelque chose ne marche pas comme prévu",
+      "feature": "Une nouveauté",
+      "documentation": "Ce qui explique le projet",
+      "first": "Une petite tâche, pour commencer",
+      "high": "Avant les autres",
+      "low": "Quand il y a le temps",
+      "add_one": "Ajouter ce label",
+      "add_many": "Ajouter ces {{count}} de labels",
+      "add_other": "Ajouter ces {{count}} labels"
+    }
   }
 }

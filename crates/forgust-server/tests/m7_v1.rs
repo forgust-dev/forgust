@@ -528,8 +528,24 @@ async fn milestones_and_due_dates(pool: sqlx::PgPool) {
         .await;
     assert_eq!(m["milestone_title"], "v1");
     assert_eq!(dev.ok_get(&format!("/api/v1/projects/{proj}/merge_requests?milestone=v1")).await.as_array().unwrap().len(), 1);
-    // changes show in the timeline, as on issues
+    // who has what is left: an issue its assignees, a merge request too, else its author; and what nobody has
+    let who = async |c: &Client| {
+        let m = c.ok_get(&format!("{ms}/{v1id}")).await;
+        let people: Vec<String> =
+            m["holders"].as_array().unwrap().iter().map(|h| format!("{} {}", h["username"].as_str().unwrap(), h["left"])).collect();
+        (people, m["unassigned"].as_i64().unwrap())
+    };
+    assert_eq!(who(&rep).await, (vec!["dave 1".to_string()], 0), "the closed issue is nobody's any more");
+    let (rita, dave) = (srv.user_id("rita").await, srv.user_id("dave").await);
+    for (title, people) in [("C", vec![rita, dave]), ("D", vec![rita]), ("E", vec![])] {
+        dev.ok_post(&issues, json!({ "title": title, "milestone_id": v1id, "assignee_ids": people })).await;
+    }
+    assert_eq!(who(&rep).await, (vec!["dave 2".to_string(), "rita 2".to_string()], 1));
     let mr = format!("/api/v1/projects/{proj}/merge_requests/{}", m["iid"]);
+    dev.ok_put(&mr, json!({ "assignee_ids": [rita] })).await;
+    assert_eq!(who(&rep).await, (vec!["rita 3".to_string(), "dave 1".to_string()], 1));
+    dev.ok_put(&mr, json!({ "assignee_ids": [] })).await;
+    // changes show in the timeline, as on issues
     assert_eq!(dev.put(&mr, json!({ "milestone_id": 0 })).await.0, 200);
     let notes = dev.ok_get(&format!("{mr}/notes")).await.to_string();
     assert!(notes.contains("removed milestone %\\\"v1\\\""), "{notes}");

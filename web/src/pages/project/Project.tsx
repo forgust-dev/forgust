@@ -40,8 +40,9 @@ const MergeRequestPage = mrs.page((m) => m.MergeRequestPage);
 const NewMergeRequest = mrs.page((m) => m.NewMergeRequest);
 const IssueList = issues.page((m) => m.IssueList);
 const IssuePage = issues.page((m) => m.IssuePage);
-const LabelsPage = issues.page((m) => m.LabelsPage);
 const NewIssue = issues.page((m) => m.NewIssue);
+const labels = chunk(withWords(["issues"], () => import("./Labels")));
+const LabelsPage = labels.page((m) => m.LabelsPage);
 const lint = chunk(withWords(["ci", "code"], () => import("./ci/Lint")));
 const LintPage = lint.page((m) => m.LintPage);
 const PipelineList = pipelines.page((m) => m.PipelineList);
@@ -94,8 +95,9 @@ export function sectionCode(rest: string): Promise<unknown> | undefined {
     case "merge_requests":
       return mrs.preload();
     case "issues":
-    case "labels":
       return issues.preload();
+    case "labels":
+      return labels.preload();
     case "pipelines":
       return more[0] === "lint" ? lint.preload() : pipelines.preload();
     case "releases":

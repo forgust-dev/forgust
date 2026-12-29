@@ -12843,15 +12843,94 @@ a.label-chip:hover {
   color: var(--text-muted);
   font-size: 12.5px;
 }
+/* a project's labels, a list for each thing they are about */
+.label-group {
+  gap: 8px;
+}
+.label-group + .label-group {
+  margin-top: 8px;
+}
+.list.rows > .label-row {
+  padding-block: 7px;
+}
 .label-row-name {
+  display: flex;
   flex: none;
   width: 220px;
+  min-width: 0;
+}
+.label-row-name > .label-chip {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.label-row-says {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .label-row-counts {
-  display: inline-flex;
-  gap: 6px;
+  display: grid;
   flex: none;
+  grid-template-columns: 44px 44px;
+  gap: 12px;
+  margin-right: 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.label-row-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: inherit;
+}
+a.label-row-count:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+.label-row-count.mrs {
+  grid-column: 2;
+}
+.label-row-unused {
+  grid-column: 1 / -1;
   font-size: 12.5px;
+  white-space: nowrap;
+}
+.usual-labels {
+  gap: 16px;
+  padding: 6px;
+}
+.usual-labels > .btn {
+  align-self: flex-start;
+}
+.usual-labels h2 {
+  margin: 0 0 4px;
+  font-size: 17px;
+}
+.usual-labels p {
+  margin: 0;
+}
+.usual-labels-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 10px 28px;
+}
+.usual-labels-list > .check {
+  align-items: center;
+}
+.usual-labels-list > .check > input {
+  margin: 0;
+}
+/* on a phone, what a label is for goes under it */
+@media (max-width: 600px) {
+  .usual-labels-list > .check {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    justify-items: start;
+    gap: 2px 10px;
+  }
+  .usual-labels-list > .check > :last-child {
+    grid-column: 2;
+  }
 }
 .swatches {
   display: flex;
@@ -12878,31 +12957,33 @@ a.label-chip:hover {
   font-size: 12px;
   font-variant-ligatures: none;
 }
-@media (max-width: 900px) {
-  .label-row-name {
-    width: auto;
-  }
-  .label-row-counts {
-    display: none;
-  }
-}
-/* on a phone a label's description goes under it, the whole width; its buttons stay beside it */
+/* on a phone a label's description goes under it, the whole width; its counts and its buttons stay beside it */
 @media (max-width: 600px) {
   .list.rows > .label-row {
-    flex-wrap: wrap;
-    row-gap: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    gap: 0 4px;
   }
   .label-row > .label-row-name {
-    margin-right: auto;
+    width: auto;
+  }
+  .label-row > .label-row-counts {
+    display: flex;
+    gap: 4px;
+    margin-right: 0;
+  }
+  .label-row-count {
+    justify-content: center;
+    min-width: 32px;
+    min-height: 32px;
   }
   /* close to its label: the buttons beside that are taller */
-  .label-row > .grow {
-    order: 1;
-    flex-basis: 100%;
-    margin-top: -4px;
-    white-space: normal;
+  .label-row > .label-row-says {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    margin-top: -2px;
   }
-  .label-row > .grow:empty {
+  .label-row > .label-row-says:empty {
     display: none;
   }
 }
@@ -14374,12 +14455,6 @@ span.ide-deleted {
 }
 
 /* ---------------------------------------------------------------- milestones (M7) */
-.ms-progress {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 160px;
-}
 .ms-bar {
   flex: 1;
   height: 6px;
@@ -14394,20 +14469,646 @@ span.ide-deleted {
   height: 100%;
   background: var(--ok);
 }
-.ms-row .ms-progress {
-  width: 220px;
+/* what its date asks for */
+.ms-when {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
 }
-/* the percentage in a column of one width: every row's bar ends at the same place */
-.ms-pct {
-  flex: none;
-  width: 7.5em;
-  text-align: right;
+.ms-when.ok {
+  color: var(--ok);
+}
+.ms-when.warn {
+  color: var(--warn);
+}
+.ms-when.danger {
+  color: var(--danger);
+}
+.ms-when.muted {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.ms-when.big {
+  font-size: 21px;
+  letter-spacing: -0.01em;
+  white-space: normal;
+}
+/* what is done, on its way and to do: one bar, then its key */
+.ms-parts {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.ms-parts.none {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+/* "3 of 3 done" is said over it */
+.ms-card .ms-parts-key > :only-child:not(:has(.doing)) {
+  display: none;
+}
+.ms-parts-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+.ms-parts-bar > span {
+  min-width: 6px;
+}
+.ms-parts-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 640px) {
-  .ms-row .ms-progress {
+.ms-parts-key > li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.ms-parts .done {
+  background: var(--ok);
+}
+.ms-parts .doing {
+  background: var(--info);
+}
+.ms-parts .todo {
+  background: var(--border-strong);
+}
+/* what is left in one, or done */
+.ms-items .row-title {
+  font-size: 14px;
+  font-weight: 400;
+}
+.ms-items > .item > .row-icon {
+  align-self: center;
+  margin: 0;
+}
+/* on a phone a title may take several lines: what is beside it stands on the first, a face's height */
+@media (max-width: 600px) {
+  .ms-items > .item > :is(.row-icon, .ms-ref) {
+    align-self: flex-start;
+    height: 24px;
+    line-height: 24px;
+  }
+  .ms-items > .item > .row-title {
+    padding-block: 1px;
+    line-height: 22px;
+  }
+}
+.ms-items .avatars {
+  flex: none;
+}
+.ms-ref {
+  flex: none;
+  min-width: 30px;
+  color: var(--text-muted);
+  font: 12px/1 var(--mono);
+  text-align: right;
+}
+.list.rows > .ms-more {
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-size: 13px;
+}
+
+/* on a phone, how they are shown and what makes one take the two ends of their line */
+@media (max-width: 600px) {
+  .list-toolbar > .toolbar-end:has(> .segmented) {
+    flex: 1 1 auto;
+    justify-content: space-between;
+    width: auto;
+  }
+}
+/* the path: one after the other down a line, as time goes; its columns are the same on every row */
+.road-box {
+  container: road / inline-size;
+}
+.road {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px auto;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  list-style: none;
+  --line: 31px;
+}
+.road > li {
+  position: relative;
+  grid-column: 1 / -1;
+  padding: 18px 18px 18px calc(var(--line) * 2);
+}
+.stop {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-template-areas:
+    "head parts end"
+    "items items items";
+  align-items: start;
+  column-gap: 20px;
+}
+.road > .past {
+  padding-block: 12px;
+}
+.stop > .ms-parts {
+  grid-area: parts;
+  padding-top: 8px;
+}
+.stop > .ms-parts:not(:has(.ms-parts-bar)) {
+  padding-top: 3px;
+}
+.road > li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--line);
+  margin-left: -1px;
+  border-left: 2px solid var(--border-strong);
+}
+.road > li:first-child::before {
+  top: 24px;
+}
+.road > li:last-child::before {
+  bottom: auto;
+  height: 24px;
+}
+.road > li:only-child::before {
+  display: none;
+}
+/* what is to come, or has no date */
+.road-today ~ li::before,
+.road > .undated::before {
+  border-left-style: dashed;
+}
+.stop-node {
+  position: absolute;
+  top: 18px;
+  left: var(--line);
+  display: grid;
+  margin-left: -14px;
+  border-radius: 50%;
+  background: var(--bg);
+}
+.past > .stop-node {
+  top: 12px;
+}
+.stop-head {
+  grid-area: head;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+  line-height: 24px;
+}
+.stop-name {
+  min-width: 0;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.stop-name > a {
+  color: var(--text);
+}
+.stop-name > a:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+.stop.past .stop-name {
+  font-size: 15px;
+}
+.stop.past .stop-name > a:not(:hover) {
+  color: var(--text-muted);
+}
+.stop-says {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stop-end {
+  grid-area: end;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+.stop-end > .btn {
+  margin-block: -1px;
+}
+.stop-end > .flow-fold {
+  min-width: 76px;
+}
+.stop-items {
+  grid-area: items;
+  margin-top: 14px;
+}
+.stop-items > .list {
+  box-shadow: none;
+}
+.road > .road-today {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 0;
+  height: 26px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.road-today > strong {
+  color: var(--text);
+  font-weight: 650;
+}
+.road > .road-today::before {
+  top: auto;
+  bottom: auto;
+  left: calc(var(--line) - 8px);
+  width: 16px;
+  height: 0;
+  margin: 0;
+  border: 0;
+  border-top: 2.5px solid var(--text);
+}
+.road-today::after {
+  content: "";
+  flex: 1;
+  margin-left: 4px;
+  border-top: 1px solid var(--border-strong);
+}
+.road > .road-earlier {
+  padding-block: 12px 4px;
+}
+.road > .road-earlier::before {
+  top: 14px;
+  border-left-style: dotted;
+}
+@container road (width < 720px) {
+  .stop {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "head end"
+      "parts parts"
+      "items items";
+    align-items: start;
+    gap: 0 12px;
+  }
+  .stop > .ms-parts {
+    max-width: 420px;
+    padding-top: 6px;
+  }
+}
+@media (max-width: 760px) {
+  .road {
+    --line: 25px;
+  }
+  .road > li {
+    padding: 14px 14px 14px calc(var(--line) * 2);
+  }
+  .stop-node {
+    top: 14px;
+  }
+  .stop > .ms-parts {
+    max-width: none;
+  }
+  .stop-says {
+    white-space: normal;
+  }
+  /* the whole width, over the line */
+  .stop-items {
+    position: relative;
+    margin-left: -36px;
+    background: var(--bg);
+  }
+}
+
+/* the calendar: a line each, from the day it starts to the day it is due */
+.ms-cal {
+  --names: 232px;
+  --month: 64px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+}
+.ms-cal.years {
+  --month: 76px;
+}
+.ms-cal ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ms-cal-earlier {
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.ms-cal-box {
+  overflow-x: auto;
+}
+.ms-cal-box > * {
+  min-width: calc(var(--names) + var(--months) * var(--month));
+}
+.ms-cal-head,
+.ms-cal li {
+  display: grid;
+  grid-template-columns: var(--names) minmax(0, 1fr);
+}
+.ms-cal-head {
+  height: 48px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.ms-cal li {
+  min-height: 60px;
+  border-top: 1px solid var(--border);
+}
+.ms-cal-name,
+.ms-cal-head > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--bg);
+}
+.ms-cal-box .ms-cal-name,
+.ms-cal-head > :first-child {
+  border-right: 1px solid var(--border);
+}
+.ms-cal-name {
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  min-width: 0;
+  padding: 8px 12px 8px 18px;
+}
+.ms-cal-name > a {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ms-cal-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+.ms-cal-name > a:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+.past > .ms-cal-name > a:not(:hover) {
+  color: var(--text-muted);
+}
+.ms-cal-track {
+  container-type: inline-size;
+  position: relative;
+  grid-row: 1;
+  grid-column: 2;
+}
+.ms-cal-month,
+.ms-cal-today {
+  position: absolute;
+  white-space: nowrap;
+}
+.ms-cal-month {
+  top: 6px;
+  padding-left: 8px;
+}
+.ms-cal-today {
+  bottom: 4px;
+  color: var(--text);
+  font-weight: 650;
+  transform: translateX(-50%);
+}
+.ms-cal-track > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--border);
+}
+.ms-cal-track > i.now {
+  z-index: 1;
+  margin-left: -1px;
+  border-left: 2px solid var(--text);
+}
+.ms-cal-bar {
+  position: absolute;
+  top: 50%;
+  height: 26px;
+  min-width: 10px;
+  margin-top: -13px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg-hover);
+}
+.ms-cal-bar:hover {
+  border-color: var(--text-muted);
+}
+.ms-cal-bar.late {
+  border-color: var(--danger);
+}
+.ms-cal-bar > i {
+  container-type: inline-size;
+  position: relative;
+  display: block;
+  height: 100%;
+  background: var(--ok-soft);
+}
+.ms-cal-bar > i::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 2px;
+  background: var(--ok);
+}
+.ms-cal-bar.whole > i::after {
+  display: none;
+}
+/* too short for the line not to cross the words */
+@container (width < 120px) {
+  .ms-cal-bar > i::after {
     display: none;
   }
+}
+/* how much is done: in the bar, after it when it has no room for the words; where today's line would cross
+   them, after the line, or after the bar when what is left of it is too short; before the bar when the
+   calendar ends too soon after it.
+   Moved from the calendar's left (`cqw`), a percentage being the words' own width; a clamp() holds each
+   "when": its middle is far above its end, or under 0 */
+.ms-cal-says {
+  --pad: 9px;
+  --words: 100%;
+  --bar: calc(var(--to) - var(--from));
+  --at: calc(var(--from) + var(--pad) + clamp(0px, (var(--words) + 2 * var(--pad) - var(--bar)) * 9999, var(--bar) + 8px - var(--pad)));
+  --crossed: min(var(--now) - var(--at) + 4px, var(--at) + var(--words) + 4px - var(--now));
+  --rest: calc(var(--to) - var(--now));
+  --past: calc(var(--now) + 8px + clamp(0px, min(var(--rest), var(--words) + 8px + var(--pad) - var(--rest)) * 9999, var(--rest)));
+  --there: calc(var(--at) + clamp(0px, var(--crossed) * 9999, var(--past) - var(--at)));
+  /* before the bar, and before today's line when that is in their way */
+  --ahead: calc(var(--from) - var(--words) - 8px);
+  --before: calc(var(--ahead) - clamp(0px, min(var(--now) - var(--ahead) + 4px, var(--from) - var(--now)) * 9999, var(--from) - var(--now)));
+  position: absolute;
+  top: 50%;
+  left: 0;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 26px;
+  white-space: nowrap;
+  transform: translate(calc(var(--there) - clamp(0px, (var(--there) + var(--words) + 4px - 100cqw) * 9999, var(--there) - var(--before))), -50%);
+  pointer-events: none;
+}
+/* the bar is out of the box: when it is, at the edge it is beyond */
+.ms-cal-away {
+  position: sticky;
+  right: 8px;
+  left: calc(var(--names) + 6px);
+  z-index: 1;
+  display: none;
+  grid-row: 1;
+  grid-column: 2;
+  align-items: center;
+  align-self: center;
+  justify-self: start;
+  gap: 2px;
+  height: 26px;
+  padding: 0 6px 0 2px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.ms-cal-away:hover {
+  color: var(--text);
+}
+li:is([data-away="before"], [data-away="after"]) > .ms-cal-away {
+  display: inline-flex;
+}
+li[data-away="after"] > .ms-cal-away {
+  justify-self: end;
+  padding: 0 2px 0 6px;
+}
+li[data-away="before"] > .ms-cal-away > :last-child,
+li[data-away="after"] > .ms-cal-away > :first-child,
+li:is([data-away="before"], [data-away="after"]) .ms-cal-says {
+  display: none;
+}
+/* the day it starts is not said, or is before the calendar */
+.ms-cal-bar.nostart {
+  min-width: 44px;
+  border-left-style: dashed;
+}
+.ms-cal-bar.before {
+  border-left: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.ms-cal .ms-cal-rest > li {
+  align-items: center;
+  border-top: 1px dashed var(--border-strong);
+}
+.ms-cal > .ms-cal-rest:first-child > li:first-child {
+  border-top: 0;
+}
+@media (max-width: 760px) {
+  .ms-cal {
+    --names: 0px;
+  }
+  .ms-cal:not(.years) {
+    --month: 58px;
+  }
+  .ms-cal-earlier {
+    padding-inline: 14px;
+  }
+  .ms-cal-head,
+  .ms-cal li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ms-cal-head > :first-child {
+    display: none;
+  }
+  .ms-cal-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 10px;
+    justify-self: start;
+    max-width: calc(100vw - 34px);
+    padding: 10px 14px 2px;
+  }
+  .ms-cal-box .ms-cal-name {
+    border: 0;
+  }
+  .ms-cal-track,
+  .ms-cal-away {
+    grid-column: 1;
+  }
+  .ms-cal li > :is(.ms-cal-track, .ms-cal-away) {
+    grid-row: 2;
+  }
+  .ms-cal li > .ms-cal-track {
+    height: 42px;
+  }
+  .ms-cal-says {
+    --pad: 5px;
+  }
+  .ms-cal-away {
+    left: 8px;
+    height: 32px;
+  }
+  .ms-cal-rest > li > span {
+    padding: 0 14px 10px;
+  }
+}
+
+/* one milestone: beside what is left and what is done, how it stands */
+.ms-card {
+  padding: 18px;
+  gap: 20px;
+}
+.ms-card :is(p, h3) {
+  margin: 0;
+}
+.ms-card h3 {
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.ms-who {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+.ms-who > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 /* ---------------------------------------------------------------- reactions (M7) */

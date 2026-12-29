@@ -127,6 +127,7 @@ Then open **http://localhost:8080**. To run it on a server:
 
 ### 🗂️ Planning
 - Issues with labels, milestones and templates
+- Milestones as a path or a calendar: what is late, what comes next, who has what is left
 - Confidential issues and internal comments
 - Mentions, to-dos and a live inbox
 - Analytics per project and group

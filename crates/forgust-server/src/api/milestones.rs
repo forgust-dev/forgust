@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use forgust_db::milestones::Milestone;
+use forgust_db::milestones::{Holder, Milestone};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -43,9 +43,14 @@ pub struct MilestoneDetail {
     #[serde(flatten)]
     pub milestone: Milestone,
     pub description_html: String,
+    /// Who has what is left of it, those with the most first: its open issues by who they are assigned to,
+    /// its open merge requests too, or else by their author.
+    pub holders: Vec<Holder>,
+    /// How much of what is left nobody has.
+    pub unassigned: i64,
 }
 
-/// One milestone of a project, its description rendered too.
+/// One milestone of a project, its description rendered too, and who has what is left of it.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/milestones/{milestone_id}", responses((status = 200, body = MilestoneDetail)), tag = "issues")]
 pub async fn show(
     State(state): State<AppState>,
@@ -55,7 +60,9 @@ pub async fn show(
     let p = project_for(&state, &v, &id, ProjectAction::Read).await?;
     let milestone = svc::find(&state, &v, &p, mid).await?;
     let description_html = super::issues::render_for(&state, &v, &p, &[&milestone.description]).await.pop().unwrap_or_default();
-    Ok(Json(MilestoneDetail { milestone, description_html }))
+    let code = crate::services::releases::sees_code(&state, &v, &p).await;
+    let (holders, unassigned) = forgust_db::milestones::holders(&state.db, milestone.id, v.search_viewer(), code).await?;
+    Ok(Json(MilestoneDetail { milestone, description_html, holders, unassigned }))
 }
 
 /// Create a milestone (Developers and above).
