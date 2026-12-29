@@ -2937,13 +2937,26 @@ details[open] > summary:not(.markdown *)::before {
 .avatar-btn {
   display: inline-flex;
   flex: none;
-  align-items: center;
-  height: var(--control-h);
-  padding: 0 0 0 calc((var(--control-h) - 18px) / 2);
+  margin-left: calc((var(--control-h) - 18px) / 2);
+  padding: 0;
   border: 0;
   background: none;
   border-radius: var(--radius);
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+/* what a finger takes of it (32 px), and what it darkens: the picture alone, round, where a phone draws a
+   square */
+.avatar-btn::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  padding: 4px;
+  border-radius: 50%;
+  background-clip: content-box;
+}
+.avatar-btn:active::after {
+  background-color: color-mix(in srgb, var(--text) 9%, transparent);
 }
 /* the user's menu and the "+" one, under their buttons */
 .topbar-menu {
