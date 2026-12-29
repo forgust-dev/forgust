@@ -111,7 +111,7 @@
     "delete_action": "Eliminar etiqueta",
     "name": "Nombre",
     "name_example": "error",
-    "name_hint": "Las etiquetas que empiezan igual aparecen juntas: priority::high, priority::low.",
+    "name_hint": "Las etiquetas con la misma palabra antes de :: aparecen juntas: priority::high, priority::low.",
     "description": "Descripción",
     "description_example": "Algo no funciona",
     "color": "Color",

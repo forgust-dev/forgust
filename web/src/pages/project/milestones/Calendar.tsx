@@ -6,7 +6,7 @@ import { localIso } from "../../../dates";
 import { glideTo } from "../../../shell/scroll";
 import { day, inLocale } from "../../../words";
 import type { Ctx } from "../Project";
-import { datesOf, doneOf, leftOf, overdue, progressOf, When, type M } from "./stands";
+import { datesOf, leftOf, overdue, progressOf, shareOf, When, type M } from "./stands";
 
 /** A day as a number, the same from one day to the next all year long (the clocks change). */
 const at = (iso: string) => {
@@ -34,12 +34,12 @@ export function Calendar({ ctx, list, brief, earlier }: { ctx: Ctx; list: M[]; b
   const drawn = list.filter(inReach).sort((a, b) => a.due_date!.localeCompare(b.due_date!));
   const rest = list.filter((m) => !inReach(m));
 
-  const starts = (m: M) => (m.start_date && m.start_date < m.due_date! ? m.start_date : null);
+  const starts = (m: M) => (m.start_date && m.start_date <= m.due_date! ? m.start_date : null);
   const days = [today, ...drawn.flatMap((m) => [(!(brief && m.state === "closed") && starts(m)) || m.due_date!, m.due_date!])].map((d) => (d < from ? from : d)).sort();
   const months: Date[] = [];
   for (let d = month(days[0]); d <= month(days.at(-1)!, 1); d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) months.push(d);
   const [first, end] = [months[0], month(localIso(months.at(-1)), 1)].map((d) => at(localIso(d)));
-  const share = (n: number) => ((n - first) / (end - first)) * 100;
+  const place = (n: number) => ((n - first) / (end - first)) * 100;
   // past a year, a month's name comes back: it says which year
   const years = months.length > 12;
 
@@ -75,8 +75,23 @@ export function Calendar({ ctx, list, brief, earlier }: { ctx: Ctx; list: M[]; b
   });
   const toBar = (e: MouseEvent) => glideTo(e.currentTarget.closest("li")!.querySelector(".ms-cal-bar"), "nearest", "center");
 
-  const ticks = months.slice(1).map((d) => <i key={d.getTime()} style={{ left: `${share(at(localIso(d)))}%` }} />);
+  const ticks = months.slice(1).map((d) => <i key={d.getTime()} style={{ left: `${place(at(localIso(d)))}%` }} />);
   const page = (m: M) => `${ctx.web}/-/milestones/${m.id}`;
+  /** What the bar draws, in words: nothing where all is done. */
+  const doneIn = (m: M) => {
+    const { done, total } = progressOf(m);
+    return leftOf(m) > 0 ? t("done_of", { count: done, total }) : null;
+  };
+  // the day it is due in full: where it falls on the calendar only tells the week
+  const name = (m: M) => (
+    <div className="ms-cal-name">
+      <Link to={page(m)}>{m.title}</Link>
+      <span className="ms-cal-when">
+        <When m={m} />
+        {m.due_date && <span className="muted small nowrap">{datesOf({ ...m, start_date: null })}</span>}
+      </span>
+    </div>
+  );
   return (
     <div className={`ms-cal${years ? " years" : ""}`} style={{ "--months": months.length } as CSSProperties}>
       {earlier && (
@@ -92,11 +107,11 @@ export function Calendar({ ctx, list, brief, earlier }: { ctx: Ctx; list: M[]; b
             <span />
             <div className="ms-cal-track">
               {months.map((d) => (
-                <span key={d.getTime()} className="ms-cal-month" style={{ left: `${share(at(localIso(d)))}%` }}>
+                <span key={d.getTime()} className="ms-cal-month" style={{ left: `${place(at(localIso(d)))}%` }}>
                   {inLocale(d, years ? { month: "short", year: "numeric" } : { month: "short" })}
                 </span>
               ))}
-              <span className="ms-cal-today" ref={line} style={{ left: `clamp(24px, ${share(at(today))}%, calc(100% - 24px))` }}>
+              <span className="ms-cal-today" ref={line} style={{ left: `clamp(24px, ${place(at(today))}%, calc(100% - 24px))` }}>
                 {t("today")}
               </span>
             </div>
@@ -104,36 +119,32 @@ export function Calendar({ ctx, list, brief, earlier }: { ctx: Ctx; list: M[]; b
           <ul>
             {drawn.map((m) => {
               const begins = starts(m);
-              const due = share(at(m.due_date!) + 1);
+              const due = place(at(m.due_date!) + 1);
               // without a first day: from today, for one still to come
-              const since = Math.max(0, share(at(begins ?? (m.state === "active" && m.due_date! > today ? today : m.due_date!))));
-              const { total, title } = progressOf(m);
+              const since = Math.max(0, place(at(begins ?? (m.state === "active" && m.due_date! > today ? today : m.due_date!))));
               const closed = m.state === "closed";
-              const left = closed || leftOf(m) === 0 ? null : t("n_left", { count: leftOf(m) });
-              const done = closed ? 100 : total ? (doneOf(m) / total) * 100 : 0;
-              const looks = [left && overdue(m.due_date) && "late", !begins && "nostart", begins && at(begins) < first && "before", done === 100 && "whole"].filter(Boolean);
+              const says = doneIn(m);
+              const share = shareOf(m);
+              const looks = [!closed && says && overdue(m.due_date) && "late", !begins && "nostart", begins && at(begins) < first && "before", share === 1 && "whole"].filter(Boolean);
               return (
                 <li key={m.id} className={closed ? "past" : undefined}>
-                  <div className="ms-cal-name">
-                    <Link to={page(m)}>{m.title}</Link>
-                    <When m={m} />
-                  </div>
+                  {name(m)}
                   <div className="ms-cal-track">
                     {ticks}
-                    <i className="now" style={{ left: `${share(at(today))}%` }} />
+                    <i className="now" style={{ left: `${place(at(today))}%` }} />
                     <Link
                       to={page(m)}
                       tabIndex={-1}
                       aria-hidden
-                      title={[datesOf(m), title].join("\n")}
+                      title={[datesOf(m), progressOf(m).title].join("\n")}
                       className={["ms-cal-bar", ...looks].join(" ")}
                       style={{ right: `${100 - due}%`, width: `${due - since}%` }}
                     >
-                      {done > 0 && <i style={{ width: `${done}%` }} />}
+                      {share > 0 && <i style={{ width: `${share * 100}%` }} />}
                     </Link>
-                    {left && (
-                      <span className="ms-cal-left" style={{ "--from": `${since}%`, "--to": `${due}%`, "--now": `${share(at(today))}%`, "--chars": left.length } as CSSProperties}>
-                        {left}
+                    {says && (
+                      <span className="ms-cal-says" style={{ "--from": `${since}cqw`, "--to": `${due}cqw`, "--now": `${place(at(today))}cqw` } as CSSProperties}>
+                        {says}
                       </span>
                     )}
                   </div>
@@ -152,11 +163,8 @@ export function Calendar({ ctx, list, brief, earlier }: { ctx: Ctx; list: M[]; b
         <ul className="ms-cal-rest">
           {rest.map((m) => (
             <li key={m.id} className={m.state === "closed" ? "past" : undefined}>
-              <div className="ms-cal-name">
-                <Link to={page(m)}>{m.title}</Link>
-                <When m={m} />
-              </div>
-              <span className="muted small">{[m.due_date && t("due", { date: day(m.due_date) }), m.state === "active" && (leftOf(m) > 0 ? t("n_left", { count: leftOf(m) }) : progressOf(m).total === 0 && t("empty"))].filter(Boolean).join(" · ")}</span>
+              {name(m)}
+              <span className="muted small">{doneIn(m) ?? (m.state === "active" && progressOf(m).total === 0 && t("empty"))}</span>
             </li>
           ))}
         </ul>

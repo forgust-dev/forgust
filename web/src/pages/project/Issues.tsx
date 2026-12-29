@@ -20,6 +20,7 @@ import { usePref } from "../../shell/theme";
 import { useOneColumn } from "../../shell/media";
 import type { Ctx } from "./Project";
 import { DueDateFact, MilestoneFact, overdue, useMilestones } from "./Milestones";
+import { recount } from "./milestones/stands";
 import { ReachOf } from "./reach";
 import { reactionsOf, ReactionBar } from "../../components/Reactions";
 import { Markdown } from "../../components/Markdown";
@@ -191,7 +192,8 @@ export function NewIssue({ ctx }: { ctx: Ctx }) {
       confidential,
     });
     // its list, and what counts the issues of a label or of a milestone
-    for (const key of ["issues", "labels", "milestones"]) qc.invalidateQueries({ queryKey: [key, ctx.p.id] });
+    for (const key of ["issues", "labels"]) qc.invalidateQueries({ queryKey: [key, ctx.p.id] });
+    recount(qc, ctx.p.id);
     nav(`${ctx.web}/-/issues/${i.iid}`);
   };
   return (
@@ -257,6 +259,7 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["issues", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["labels", ctx.p.id] });
+    recount(qc, ctx.p.id);
     return qc.invalidateQueries({ queryKey: ["issue", ctx.p.id, iid] });
   };
   const update = async (body: object, done?: string) => {

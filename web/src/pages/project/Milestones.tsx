@@ -20,7 +20,7 @@ import { usePageTitle } from "../../shell/title";
 import { useToast } from "../../shell/toast";
 import { Calendar } from "./milestones/Calendar";
 import { Road } from "./milestones/Road";
-import { canClose, datesOf, doneOf, Items, lateBy, leftOf, overdue, Parts, progressOf, useMilestones, When, type M } from "./milestones/stands";
+import { canClose, datesOf, doneOf, Items, lateBy, leftOf, overdue, Parts, progressOf, recount, useMilestones, When, type M } from "./milestones/stands";
 import type { Ctx } from "./Project";
 
 export { canClose, nextMilestone, overdue, progressOf, useMilestones } from "./milestones/stands";
@@ -41,13 +41,15 @@ export function MilestonesPage({ ctx }: { ctx: Ctx }) {
   const [whole, setWhole] = useState(false);
   // one list for the three tabs, as an issue's filters have it
   const q = useMilestones(ctx.p.id, "all");
+  // the same page, its closed ones: how it shows them stays
+  const closedOnes = new URLSearchParams(params);
+  closedOnes.set("state", "closed");
   const qc = useQueryClient();
   const toast = useToast();
   const close = async (m: M) => {
     try {
       await api.put(`/projects/${ctx.p.id}/milestones/${m.id}`, { state: "closed" });
-      qc.invalidateQueries({ queryKey: ["milestones", ctx.p.id] });
-      qc.invalidateQueries({ queryKey: ["milestone", ctx.p.id, m.id] });
+      recount(qc, ctx.p.id);
       toast.ok(t("closed_done", { title: m.title }));
     } catch (e) {
       toast.error(e);
@@ -99,7 +101,9 @@ export function MilestonesPage({ ctx }: { ctx: Ctx }) {
           const when = (m: M) => m.due_date ?? m.updated_at.slice(0, 10);
           const closed = all.filter((m) => m.state === "closed").sort((a, b) => when(a).localeCompare(when(b)));
           if ((state === "active" ? open : state === "closed" ? closed : all).length === 0) return <Empty>{t(state === "active" ? "none_open" : "none")}</Empty>;
-          const past = state === "active" ? closed.slice(-1) : state === "closed" || whole ? closed : closed.slice(-RECENT);
+          // before the open ones, the one that was closed last: not always the one that was due last
+          const latest = closed.reduce<M | undefined>((a, m) => (a && a.updated_at > m.updated_at ? a : m), undefined);
+          const past = state === "active" ? closed.filter((m) => m === latest) : state === "closed" || whole ? closed : closed.slice(-RECENT);
           const more = closed.length - past.length;
           const earlier = more > 0 && state === "all" ? { count: more, show: () => setWhole(true) } : undefined;
           if (view === "calendar") return <Calendar ctx={ctx} list={state === "closed" ? closed : [...past, ...open]} brief={state === "active"} earlier={earlier} />;
@@ -108,7 +112,7 @@ export function MilestonesPage({ ctx }: { ctx: Ctx }) {
               ctx={ctx}
               closed={state === "closed" ? [...closed].reverse() : past}
               open={state === "closed" ? [] : open}
-              earlier={state === "active" && more > 0 ? { count: closed.length, to: "?state=closed" } : earlier}
+              earlier={state === "active" && more > 0 ? { count: closed.length, to: `?${closedOnes}` } : earlier}
               brief={state === "active"}
               onClose={close}
             />
@@ -133,14 +137,10 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
   const path = `/projects/${ctx.p.id}/milestones/${id}`;
   const q = useQuery({ queryKey: ["milestone", ctx.p.id, id], queryFn: () => api.get<S["MilestoneDetail"]>(path) });
   usePageTitle(q.data && t("page_title", { title: q.data.title }));
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["milestone", ctx.p.id, id] });
-    qc.invalidateQueries({ queryKey: ["milestones", ctx.p.id] });
-  };
   const setState = async (state: string) => {
     try {
       await api.put(path, { state });
-      refresh();
+      recount(qc, ctx.p.id);
     } catch (e) {
       toast.error(e);
     }
@@ -318,8 +318,7 @@ function Form({ ctx, m }: { ctx: Ctx; m?: M }) {
   const save = async () => {
     const body = { title: title.trim(), description, start_date: start, due_date: due };
     const saved = m ? await api.put<M>(`/projects/${ctx.p.id}/milestones/${m.id}`, body) : await api.post<M>(`/projects/${ctx.p.id}/milestones`, body);
-    qc.invalidateQueries({ queryKey: ["milestones", ctx.p.id] });
-    qc.invalidateQueries({ queryKey: ["milestone", ctx.p.id, saved.id] });
+    recount(qc, ctx.p.id);
     nav(`${ctx.web}/-/milestones/${saved.id}`);
   };
   return (

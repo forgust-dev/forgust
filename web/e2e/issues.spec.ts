@@ -77,11 +77,10 @@ test("milestones: create, plan an issue with a due date, follow progress, close"
   // its page lists the issue; closing the issue completes it
   await page.locator(".issue-row").first().locator(".milestone-chip").click();
   await expect(page.getByText("0 of 1 done")).toBeVisible();
-  await page.getByRole("region", { name: "Left to do" }).getByRole("link", { name: issue }).click();
+  await page.getByRole("region", { name: "Still open" }).getByRole("link", { name: issue }).click();
   await page.getByRole("button", { name: "Close issue" }).last().click();
   await expect(page.locator(".mr-state.closed")).toBeVisible();
   await page.goBack();
-  await page.reload();
   await expect(page.getByText("1 of 1 done")).toBeVisible();
   await expect(page.getByRole("region", { name: "Done", exact: true }).getByRole("link", { name: issue })).toBeVisible();
   await page.getByRole("button", { name: "Close milestone" }).click();
@@ -178,7 +177,20 @@ test("a project without labels starts with the usual ones; they are listed by wh
     const usual = page.getByRole("checkbox");
     await expect(usual).toHaveCount(6);
     await page.getByRole("checkbox", { name: "good first issue" }).uncheck();
-    await page.getByRole("button", { name: "Add these 5 labels" }).click();
+    // sent once: the button waits for the list that takes its place
+    const list = new RegExp(`/projects/${project.id}/labels(\\?|$)`);
+    let show = () => {};
+    const held = new Promise<void>((done) => (show = done));
+    await page.route(list, async (route) => {
+      if (route.request().method() === "GET") await held;
+      await route.continue();
+    });
+    const asked = page.waitForRequest((r) => r.method() === "GET" && list.test(r.url()));
+    const add = page.getByRole("button", { name: "Add these 5 labels" });
+    await add.click();
+    await asked;
+    await expect(add).toBeDisabled();
+    show();
     const group = (name: string) => page.getByRole("region", { name, exact: true }).locator(".label-row");
     await expect(group("priority").locator(".label-chip")).toHaveText(["priority::high", "priority::low"]);
     await expect(group("Others").locator(".label-chip")).toHaveText(["bug", "documentation", "feature"]);

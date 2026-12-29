@@ -31,7 +31,9 @@ export function Road({
   onClose: (m: M) => void;
 }) {
   const { t } = useTranslation("milestones");
-  const first = nextMilestone(open) ?? open.find((m) => leftOf(m) > 0);
+  const next = nextMilestone(open);
+  // the one due first may be all done, and another, without a date, still have work
+  const first = next && leftOf(next) > 0 ? next : open.find((m) => leftOf(m) > 0);
   const [folds, setFolds] = useState<Record<number, boolean>>({});
   const late = open.filter((m) => m.due_date && daysUntil(m.due_date) < 0);
   const coming = open.filter((m) => !late.includes(m));
@@ -78,7 +80,7 @@ function Stop({ ctx, m, brief, unfolded, onFold, onClose, children }: { ctx: Ctx
   return (
     <li className={`stop${closed ? " past" : ""}${!closed && !m.due_date ? " undated" : ""}`}>
       <span className="stop-node">
-        <Ring mini done={closed ? 1 : doneOf(m)} total={closed ? 1 : p.total} title={p.title} />
+        <Ring mini done={closed && p.total === 0 ? 1 : doneOf(m)} total={closed && p.total === 0 ? 1 : p.total} title={p.title} />
       </span>
       <div className="stop-head">
         <h2 className="stop-name">

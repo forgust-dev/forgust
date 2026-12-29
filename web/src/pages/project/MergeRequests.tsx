@@ -27,6 +27,7 @@ import { CommitList, CommitRow } from "./History";
 import { useSignatures } from "./Signatures";
 import type { Ctx } from "./Project";
 import { MilestoneFact, useMilestones } from "./Milestones";
+import { recount } from "./milestones/stands";
 import { ReactionBar, reactionsOf } from "../../components/Reactions";
 import { MrCoverage, MrTestSummary, mrCoverage, mrTests } from "./ci/Tests";
 import { MrSecurity, mrSecurity } from "./Security";
@@ -264,7 +265,8 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
     });
     // the lists of open ones, the menu's count and what the Smart View's map says they may break;
     // and what its milestone counts
-    for (const key of ["mrs", "milestones"]) qc.invalidateQueries({ queryKey: [key, ctx.p.id] });
+    qc.invalidateQueries({ queryKey: ["mrs", ctx.p.id] });
+    recount(qc, ctx.p.id);
     nav(`${ctx.web}/-/merge_requests/${m.iid}`);
   };
   useAhead(templatesOf(ctx.p.id, "merge_request"));

@@ -38,9 +38,9 @@ export function LabelsPage({ ctx }: { ctx: Ctx }) {
   const [editing, setEditing] = useState<number | "new" | null>(null);
   const fresh = useJustAdded();
   const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["labels", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["issues", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["issue", ctx.p.id] });
+    return qc.invalidateQueries({ queryKey: ["labels", ctx.p.id] });
   };
   const target = typeof editing === "number" ? labels.data?.find((l) => l.id === editing) : undefined;
   const close = () => setEditing(null);
@@ -171,7 +171,7 @@ const USUAL = [
 ] as const;
 
 /** A project without labels is offered the usual ones, to take as they are or without some. */
-function UsualLabels({ ctx, onAdded }: { ctx: Ctx; onAdded: () => void }) {
+function UsualLabels({ ctx, onAdded }: { ctx: Ctx; onAdded: () => Promise<unknown> }) {
   const { t } = useTranslation("issues");
   const toast = useToast();
   const [left, setLeft] = useState<string[]>([]);
@@ -185,9 +185,9 @@ function UsualLabels({ ctx, onAdded }: { ctx: Ctx; onAdded: () => void }) {
     } catch (err) {
       toast.error(err);
     }
+    // those that went through, if not all: the list takes this one's place, the button never waits for a second press
+    await onAdded();
     setBusy(false);
-    // those that went through, if not all
-    onAdded();
   };
   return (
     <Card>

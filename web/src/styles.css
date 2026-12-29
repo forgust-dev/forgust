@@ -12859,6 +12859,14 @@ a.label-chip:hover {
   width: 220px;
   min-width: 0;
 }
+.label-row-name > .label-chip {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.label-row-says {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .label-row-counts {
   display: grid;
   flex: none;
@@ -14794,7 +14802,7 @@ span.ide-deleted {
 
 /* the calendar: a line each, from the day it starts to the day it is due */
 .ms-cal {
-  --names: 210px;
+  --names: 232px;
   --month: 64px;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -14858,6 +14866,12 @@ span.ide-deleted {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ms-cal-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
 .ms-cal-name > a:hover {
   color: var(--accent);
   text-decoration: none;
@@ -14866,6 +14880,7 @@ span.ide-deleted {
   color: var(--text-muted);
 }
 .ms-cal-track {
+  container-type: inline-size;
   position: relative;
   grid-row: 1;
   grid-column: 2;
@@ -14936,22 +14951,32 @@ span.ide-deleted {
     display: none;
   }
 }
-/* what is left: in the bar, after it when it has no room for the words, and after today's line where
-   that one would cross them. A clamp() holds each "when": its middle is far above its end, or under 0 */
-.ms-cal-left {
+/* how much is done: in the bar, after it when it has no room for the words; where today's line would cross
+   them, after the line, or after the bar when what is left of it is too short; before the bar when the
+   calendar ends too soon after it.
+   Moved from the calendar's left (`cqw`), a percentage being the words' own width; a clamp() holds each
+   "when": its middle is far above its end, or under 0 */
+.ms-cal-says {
+  --pad: 9px;
+  --words: 100%;
   --bar: calc(var(--to) - var(--from));
-  --words: calc(var(--chars) * 6.6px);
-  --at: calc(var(--from) + 9px + clamp(0px, (var(--words) + 18px - var(--bar)) * 9999, var(--bar) - 1px));
+  --at: calc(var(--from) + var(--pad) + clamp(0px, (var(--words) + 2 * var(--pad) - var(--bar)) * 9999, var(--bar) + 8px - var(--pad)));
   --crossed: min(var(--now) - var(--at) + 4px, var(--at) + var(--words) + 4px - var(--now));
+  --rest: calc(var(--to) - var(--now));
+  --past: calc(var(--now) + 8px + clamp(0px, min(var(--rest), var(--words) + 8px + var(--pad) - var(--rest)) * 9999, var(--rest)));
+  --there: calc(var(--at) + clamp(0px, var(--crossed) * 9999, var(--past) - var(--at)));
+  /* before the bar, and before today's line when that is in their way */
+  --ahead: calc(var(--from) - var(--words) - 8px);
+  --before: calc(var(--ahead) - clamp(0px, min(var(--now) - var(--ahead) + 4px, var(--from) - var(--now)) * 9999, var(--from) - var(--now)));
   position: absolute;
   top: 50%;
-  left: calc(var(--at) + clamp(0px, var(--crossed) * 9999, var(--now) - var(--at) + 8px));
+  left: 0;
   color: var(--text);
   font-size: 12.5px;
   font-weight: 550;
   line-height: 26px;
   white-space: nowrap;
-  transform: translateY(-50%);
+  transform: translate(calc(var(--there) - clamp(0px, (var(--there) + var(--words) + 4px - 100cqw) * 9999, var(--there) - var(--before))), -50%);
   pointer-events: none;
 }
 /* the bar is out of the box: when it is, at the edge it is beyond */
@@ -14988,7 +15013,7 @@ li[data-away="after"] > .ms-cal-away {
 }
 li[data-away="before"] > .ms-cal-away > :last-child,
 li[data-away="after"] > .ms-cal-away > :first-child,
-li:is([data-away="before"], [data-away="after"]) .ms-cal-left {
+li:is([data-away="before"], [data-away="after"]) .ms-cal-says {
   display: none;
 }
 /* the day it starts is not said, or is before the calendar */
@@ -15046,6 +15071,9 @@ li:is([data-away="before"], [data-away="after"]) .ms-cal-left {
   }
   .ms-cal li > .ms-cal-track {
     height: 42px;
+  }
+  .ms-cal-says {
+    --pad: 5px;
   }
   .ms-cal-away {
     left: 8px;

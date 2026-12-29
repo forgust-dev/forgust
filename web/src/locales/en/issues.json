@@ -89,7 +89,7 @@
   },
   "labels": {
     "title": "Labels",
-    "sub": "Sort issues and merge requests by topic, priority or team.",
+    "sub": "Group issues and merge requests by topic, priority or team.",
     "add_a": "Add a label",
     "add": "Add label",
     "edit_title": "Edit the label",
@@ -111,7 +111,7 @@
     "delete_action": "Delete label",
     "name": "Name",
     "name_example": "bug",
-    "name_hint": "Labels that start the same way are listed together: priority::high, priority::low.",
+    "name_hint": "Labels with the same word before :: are listed together: priority::high, priority::low.",
     "description": "Description",
     "description_example": "Something does not work",
     "color": "Color",

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
-import { keepPreviousData, useQuery } from "../../../api/query";
+import { keepPreviousData, useQuery, type QueryClient } from "../../../api/query";
 import { CircleCheck, CircleDot, GitMerge } from "lucide-react";
 import { api, qs, type S } from "../../../api/client";
 import { closable, daysUntil, localIso, nextDue } from "../../../dates";
@@ -27,6 +27,12 @@ export function useMilestones(projectId: number, state: "active" | "closed" | "a
   return useQuery({ queryKey: ["milestones", projectId, state], queryFn: () => api.get<M[]>(`/projects/${projectId}/milestones${qs({ state })}`), placeholderData: keepPreviousData, meta: { later } });
 }
 
+/** An issue closed, a merge request merged, one moved to another milestone: what they hold is counted again,
+ *  in the lists and on their pages. */
+export function recount(qc: QueryClient, projectId: number) {
+  for (const key of ["milestones", "milestone"]) qc.invalidateQueries({ queryKey: [key, projectId] });
+}
+
 /** Past due (and still open). */
 export function overdue(d?: string | null) {
   if (!d) return false;
@@ -47,6 +53,12 @@ export function progressOf(m: M) {
   const title = [issues > 0 && say("issues_closed", { done: m.closed_issues, count: issues }), mrs > 0 && say("mrs_merged", { done: m.merged_merge_requests, count: mrs })].filter(Boolean).join(", ");
   return { done: doneOf(m), total: issues + mrs, title: title || say("empty") };
 }
+
+/** How much of it is done, from 0 to 1: what was left in one that was closed stays to be seen. */
+export const shareOf = (m: M) => {
+  const total = doneOf(m) + leftOf(m);
+  return total > 0 ? doneOf(m) / total : m.state === "closed" ? 1 : 0;
+};
 
 /** Nothing left in it, and something done or its date past: it can be closed, it is not late. */
 export const canClose = (m: M) => m.state === "active" && closable(m.due_date, leftOf(m), doneOf(m));

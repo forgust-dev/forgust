@@ -95,8 +95,9 @@ export function sectionCode(rest: string): Promise<unknown> | undefined {
     case "merge_requests":
       return mrs.preload();
     case "issues":
-    case "labels":
       return issues.preload();
+    case "labels":
+      return labels.preload();
     case "pipelines":
       return more[0] === "lint" ? lint.preload() : pipelines.preload();
     case "releases":

@@ -40,7 +40,7 @@ test("milestones, as a path then as a calendar: what is closed, late, to come, a
     // the path: the last closed one, what is late, today, what comes by its date, what has none
     await page.goto(`${web}/-/milestones`);
     const stops = page.locator(".road > li");
-    await expect(stops).toHaveText([/^v1\.0Closed/, /^v1\.112 days late/, /^Today/, /^DocsEverything is done/, /^v1\.2In 30 days/, /^v2\.0In 45 days/, /^SomedayNo due date/]);
+    await expect(stops).toHaveText([/^v1\.0Closed/, /^v1\.112 days late/, /^Today/, /^DocsEverything is done/, /^v1\.2Due in 30 days/, /^v2\.0Due in 45 days/, /^SomedayNo due date/]);
     const late = stops.filter({ hasText: "v1.1" });
     await expect(late.locator(".stop-says")).toHaveText("Discounts and search, at last");
     await expect(late.locator(".ms-parts-key li")).toHaveText(["1 done", "1 in progress", "1 to do"]);
@@ -55,8 +55,8 @@ test("milestones, as a path then as a calendar: what is closed, late, to come, a
     await fits(page);
     // one with everything done closes from there, and is then where the path comes from
     await page.getByRole("button", { name: "Close Docs" }).click();
-    await expect(stops).toHaveText([/^DocsClosed.*All 2 closed$/, /^v1\.1/, /^Today/, /^v1\.2/, /^v2\.0/, /^Someday/]);
-    await page.getByRole("link", { name: "All 2 closed" }).click();
+    await expect(stops).toHaveText([/^DocsClosed.*See all 2 closed milestones$/, /^v1\.1/, /^Today/, /^v1\.2/, /^v2\.0/, /^Someday/]);
+    await page.getByRole("link", { name: "See all 2 closed milestones" }).click();
     await expect(stops).toHaveText([/^DocsClosed/, /^v1\.0Closed/]);
 
     // the same on a calendar, chosen once: each from the day it starts to the day it is due, by that day
@@ -64,7 +64,7 @@ test("milestones, as a path then as a calendar: what is closed, late, to come, a
     await expect(page).toHaveURL(/state=closed&view=calendar$/);
     await page.goto(`${web}/-/milestones`);
     const calendar = page.locator(".ms-cal");
-    await expect(calendar.locator(".ms-cal-box li")).toHaveText([/^v1\.1.*2 left$/s, /^Docs\s*Closed$/, /^v1\.2.*8 left$/s, /^v2\.0/], { useInnerText: true });
+    await expect(calendar.locator(".ms-cal-box li")).toHaveText([/^v1\.1\s*12 days late.*1 of 3 done$/s, /^Docs\s*Closed\s*Due /, /^v1\.2\s*Due in 30 days.*0 of 8 done$/s, /^v2\.0/], { useInnerText: true });
     await expect(calendar.locator(".ms-cal-rest li")).toHaveText([/^SomedayNo due date/]);
     const now = (await calendar.locator(".now").first().boundingBox())!.x;
     const bar = async (title: string) => (await calendar.locator("li", { hasText: title }).locator(".ms-cal-bar").boundingBox())!;
@@ -74,12 +74,45 @@ test("milestones, as a path then as a calendar: what is closed, late, to come, a
     expect(v12.x + v12.width).toBeGreaterThan(now);
     expect(v20.x + v20.width).toBeGreaterThan(v12.x + v12.width);
     await expect(calendar.locator("li", { hasText: "v1.1" }).locator(".ms-cal-bar")).toHaveClass(/late/);
-    // today's line never crosses the words
-    for (const words of await calendar.locator(".ms-cal-left").all()) {
-      const box = (await words.boundingBox())!;
-      expect(box.x > now || box.x + box.width < now, await words.textContent().then(String)).toBe(true);
-    }
+    // neither today's line nor the end of its bar ever crosses the words: they are in the bar, or beside it
+    const wordsStand = async () => {
+      const today = (await calendar.locator(".now").first().boundingBox())!.x;
+      for (const words of await calendar.locator(".ms-cal-says").all()) {
+        const says = await words.textContent().then(String);
+        const box = (await words.boundingBox())!;
+        const drawn = (await words.locator("xpath=preceding-sibling::a[contains(@class, 'ms-cal-bar')]").boundingBox())!;
+        const [from, to] = [box.x, box.x + box.width];
+        expect(from > today || to < today, says).toBe(true);
+        expect((from >= drawn.x && to <= drawn.x + drawn.width) || from >= drawn.x + drawn.width || to <= drawn.x, says).toBe(true);
+      }
+    };
+    await wordsStand();
+    // one due on the last day of a month, its bar too short for them: on a phone they have no room after it, and stand before it
+    const end = await page.evaluate(() => {
+      const d = new Date();
+      return Math.round((Date.UTC(d.getFullYear(), d.getMonth() + 3, 0) - Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5);
+    });
+    const last = await made("Month end", end - 20, end);
+    await issue("At the very end", last.id);
+    await page.reload();
+    await expect(calendar.locator("li", { hasText: "Month end" })).toContainText("0 of 1 done");
+    await wordsStand();
     await fits(page);
+    await api("delete", `${p}/milestones/${last.id}`);
+
+    // one closed with work left is drawn as it was left, and one of a single day is that day
+    await api("put", `${p}/milestones/${v2.id}`, { state: "closed" });
+    const release = await made("Release day", 20, 20);
+    await page.reload();
+    const drawn = (title: string) => calendar.locator("li", { hasText: title }).locator(".ms-cal-bar");
+    await expect(drawn("Release day")).not.toHaveClass(/nostart/);
+    await expect(drawn("v1.1").locator("i")).toHaveAttribute("style", /width: 33\.3/);
+    await expect(calendar.locator("li", { hasText: "v1.1" })).toContainText("1 of 3 done");
+    await expect(drawn("v1.1")).not.toHaveClass(/late/);
+    // it comes before the open ones as the last one that was closed, not as the last that was due
+    await expect(calendar.locator("li.past")).toHaveCount(1);
+    await api("put", `${p}/milestones/${v2.id}`, { state: "active" });
+    await api("delete", `${p}/milestones/${release.id}`);
 
     // one whose bar is out of the box says when it is, on the side it is on, and leads to it
     await made("v3.0", 650, 720);
@@ -117,11 +150,11 @@ test("a milestone's page: what is left, what is done, and who has what is left",
     const mr = await api("post", `${p}/merge_requests`, { source_branch: "vat", title: "Fix VAT rounding" });
     await api("put", `${p}/merge_requests/${mr.iid}`, { milestone_id: m.id });
     await page.reload();
-    const left = page.getByRole("region", { name: "Left to do" });
+    const left = page.getByRole("region", { name: "Still open" });
     const stands = page.getByRole("complementary", { name: "Where it stands" });
     await expect(left.locator(".item")).toHaveCount(4);
     await expect(left.locator(".item").first()).toHaveText(/Fix VAT rounding.*!1$/);
-    await expect(stands).toContainText("In 3 days");
+    await expect(stands).toContainText("Due in 3 days");
     await expect(stands).toContainText("0 of 4 done");
     // a merge request counts for whoever opened it, when nobody is assigned to it
     await expect(stands.locator(".ms-who li")).toHaveText([new RegExp(`${me.name}3$`), /Nobody yet\s*1$/]);
@@ -130,6 +163,15 @@ test("a milestone's page: what is left, what is done, and who has what is left",
     if (isMobile(page)) expect(card.y + card.height).toBeLessThan(list.y);
     else expect(card.x).toBeGreaterThan(list.x + list.width);
     await fits(page);
+
+    // one closed from its own page is counted here as one comes back
+    await left.getByRole("link", { name: "Gift cards" }).click();
+    await page.getByRole("button", { name: "Close issue" }).first().click();
+    await expect(page.locator(".mr-state")).toHaveText("Closed");
+    await page.goBack();
+    await expect(left.locator(".item")).toHaveCount(3);
+    await expect(stands).toContainText("1 of 4 done");
+    await api("put", `${p}/issues/3`, { state_event: "reopen" });
 
     // someone whose role does not show the code reads how many merge requests there are, no more
     const noCode = /\/api\/v1\/(resolve\?|projects\/\d+$)/;
@@ -149,7 +191,7 @@ test("a milestone's page: what is left, what is done, and who has what is left",
     await expect(page.getByRole("region", { name: "Done", exact: true }).locator(".item")).toHaveCount(3);
     await expect(left).toHaveCount(0);
     await expect(stands).toContainText("Everything is done");
-    await expect(stands.getByText("Who has what is left")).toHaveCount(0);
+    await expect(stands.getByText("What is left, by person")).toHaveCount(0);
     await page.locator(".btn.primary", { hasText: "Close milestone" }).click();
     await expect(page.locator(".mr-state.closed")).toHaveText("Closed");
   } finally {

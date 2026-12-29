@@ -111,7 +111,7 @@
     "delete_action": "Supprimer le label",
     "name": "Nom",
     "name_example": "bug",
-    "name_hint": "Les labels qui commencent pareil sont listés ensemble : priority::high, priority::low.",
+    "name_hint": "Les labels qui ont le même mot avant :: sont listés ensemble : priority::high, priority::low.",
     "description": "Description",
     "description_example": "Quelque chose ne fonctionne pas",
     "color": "Couleur",
