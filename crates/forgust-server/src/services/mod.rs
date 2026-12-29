@@ -43,6 +43,7 @@ pub mod reach;
 pub mod refs;
 pub mod releases;
 pub mod renovate;
+pub mod replay;
 pub mod repo_mirrors;
 pub mod repos;
 pub mod sbom;
@@ -113,6 +114,12 @@ pub(crate) async fn remove_lfs_lock(
         audit(state, principal, "lfs_lock_removed", Some(("project", lock.project_id)), details, None).await;
     }
     Ok(())
+}
+
+/// Something of a user's inside a code span: it cannot close it.
+pub(crate) fn code(s: &str) -> String {
+    let s: String = s.chars().map(|c| if c == '`' { '\'' } else { c }).filter(|c| !c.is_control()).collect();
+    format!("`{s}`")
 }
 
 /// Append to the audit log; failures are logged, never surfaced. `ip`: none for the request's own, when it is `principal`'s.

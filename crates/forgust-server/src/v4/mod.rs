@@ -74,6 +74,8 @@ pub fn router() -> Router<AppState> {
         // streamed and capped by limits.max_upload_bytes
         .route("/projects/{id}/uploads", post(crate::api::releases::upload).layer(axum::extract::DefaultBodyLimit::disable()))
         .route("/projects/{id}/repository/commits/{sha}", get(projects::commit))
+        .route("/projects/{id}/repository/commits/{sha}/revert", post(projects::revert_commit))
+        .route("/projects/{id}/repository/commits/{sha}/cherry_pick", post(projects::cherry_pick_commit))
         .route("/projects/{id}/repository/commits/{sha}/statuses", get(projects::statuses))
         .route("/projects/{id}/statuses/{sha}", post(projects::set_status))
         .route("/projects/{id}/merge_requests", get(mrs::list).post(mrs::create))

@@ -2097,6 +2097,15 @@ impl Storage for LocalStorage {
         Ok(out.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
     }
 
+    async fn commit_as(&self, repo: i64, tree: &str, parents: &[String], message: &str, of: &str, committer: &Identity) -> Result<String> {
+        self.ensure(repo).await?;
+        let mut meta = self.commit_meta(repo, of).await?;
+        // git reads such commits, and makes none
+        if meta.author.name.trim().is_empty() {
+            meta.author.name = if meta.author.email.is_empty() { "unknown".into() } else { meta.author.email.clone() };
+        }
+        self.commit_tree_dated(repo, tree, parents, message, &meta.author, Some(&meta.author_date), committer).await
+    }
     async fn rebase(&self, repo: i64, onto: &str, upstream: &str, tip: &str, committer: &Identity) -> Result<String> {
         self.ensure(repo).await?;
         if !self.rev_list(repo, upstream, tip, true).await?.is_empty() {

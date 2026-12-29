@@ -295,6 +295,7 @@
     },
     "backport_asked": "a demandé un backport vers {{target}} une fois celle-ci fusionnée",
     "backport_off": "a annulé le backport vers {{target}}",
+    "revert_opened": "a ouvert {{ref}}, qui annule celle-ci",
     "backport_opened": "a ouvert {{ref}}, le backport vers {{target}}"
   },
   "and": "{{list}} et {{last}}",

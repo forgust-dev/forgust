@@ -6360,6 +6360,36 @@
         }
       }
     },
+    "/api/v1/projects/{id}/merge_requests/{iid}/revert": {
+      "post": {
+        "tags": [
+          "merge_requests"
+        ],
+        "summary": "Undo a merged merge request: a commit on a new branch, and a merge request that brings it.",
+        "operationId": "revert",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevertBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Replayed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/merge_requests/{iid}/reviewers/{user_id}/rerequest": {
       "post": {
         "tags": [
@@ -8467,6 +8497,36 @@
         }
       }
     },
+    "/api/v1/projects/{id}/repository/commits/{sha}/cherry_pick": {
+      "post": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "Take a commit to another branch: through a merge request, or with `direct` on the branch itself.",
+        "operationId": "cherry_pick_commit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplayBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Replayed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/repository/commits/{sha}/diff": {
       "get": {
         "tags": [
@@ -8480,6 +8540,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Diff"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/repository/commits/{sha}/revert": {
+      "post": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "Undo a commit on a branch: through a merge request, or with `direct` on the branch itself.",
+        "operationId": "revert_commit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplayBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Replayed"
                 }
               }
             }
@@ -28783,6 +28873,62 @@
           }
         }
       },
+      "ReplayBody": {
+        "type": "object",
+        "required": [
+          "branch"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string",
+            "description": "The branch it is for."
+          },
+          "direct": {
+            "type": "boolean",
+            "description": "Commit on that branch itself, when its rules let you push there."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit's message, in place of the one Forgust writes."
+          },
+          "source_branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The new branch's name, in place of the one Forgust gives it."
+          }
+        }
+      },
+      "Replayed": {
+        "type": "object",
+        "description": "What a revert or a cherry-pick made.",
+        "required": [
+          "commit",
+          "branch"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string",
+            "description": "The branch that commit is on."
+          },
+          "commit": {
+            "type": "string",
+            "description": "The commit it made."
+          },
+          "merge_request": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The merge request opened from that branch; none when it went straight to the one chosen."
+          }
+        }
+      },
       "RepoLines": {
         "type": "object",
         "description": "Lines of code at a commit: the files the language bar counts.",
@@ -29172,6 +29318,35 @@
               "null"
             ],
             "description": "Needed again once the import has ended (its token was erased)."
+          }
+        }
+      },
+      "RevertBody": {
+        "type": "object",
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch to undo it on; none: the one it was merged into.",
+            "default": null
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit's message, in place of the one Forgust writes.",
+            "default": null
+          },
+          "source_branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The new branch's name, in place of the one Forgust gives it.",
+            "default": null
           }
         }
       },

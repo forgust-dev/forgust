@@ -1338,6 +1338,60 @@ pub struct CommitBody {
     pub force: bool,
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct ReplayBody {
+    /// The branch it is for.
+    pub branch: String,
+    /// Commit on that branch itself, when its rules let you push there.
+    #[serde(default)]
+    pub direct: bool,
+    /// The commit's message, in place of the one Forgust writes.
+    pub message: Option<String>,
+    /// The new branch's name, in place of the one Forgust gives it.
+    pub source_branch: Option<String>,
+}
+
+async fn replay(
+    state: &AppState,
+    v: &crate::auth::Principal,
+    id: &str,
+    sha: &str,
+    how: crate::services::replay::How,
+    req: &ReplayBody,
+) -> ApiResult<axum::Json<crate::services::replay::Replayed>> {
+    let p = readable(state, v, id).await?;
+    let asked = crate::services::replay::Asked {
+        onto: &req.branch,
+        direct: req.direct,
+        dry_run: false,
+        message: req.message.as_deref(),
+        source: req.source_branch.as_deref(),
+    };
+    Ok(axum::Json(crate::services::replay::commit(state, v, &p, how, sha, asked).await?))
+}
+
+/// Undo a commit on a branch: through a merge request, or with `direct` on the branch itself.
+#[utoipa::path(post, path = "/api/v1/projects/{id}/repository/commits/{sha}/revert", request_body = ReplayBody, responses((status = 200, body = crate::services::replay::Replayed)), tag = "repository")]
+pub async fn revert_commit(
+    State(state): State<AppState>,
+    crate::auth::SignedIn(_, v): crate::auth::SignedIn,
+    Path((id, sha)): Path<(String, String)>,
+    axum::Json(req): axum::Json<ReplayBody>,
+) -> ApiResult<axum::Json<crate::services::replay::Replayed>> {
+    replay(&state, &v, &id, &sha, crate::services::replay::How::Revert, &req).await
+}
+
+/// Take a commit to another branch: through a merge request, or with `direct` on the branch itself.
+#[utoipa::path(post, path = "/api/v1/projects/{id}/repository/commits/{sha}/cherry_pick", request_body = ReplayBody, responses((status = 200, body = crate::services::replay::Replayed)), tag = "repository")]
+pub async fn cherry_pick_commit(
+    State(state): State<AppState>,
+    crate::auth::SignedIn(_, v): crate::auth::SignedIn,
+    Path((id, sha)): Path<(String, String)>,
+    axum::Json(req): axum::Json<ReplayBody>,
+) -> ApiResult<axum::Json<crate::services::replay::Replayed>> {
+    replay(&state, &v, &id, &sha, crate::services::replay::How::CherryPick, &req).await
+}
+
 /// Commit file changes made in the browser (GitLab's shape).
 #[utoipa::path(post, path = "/api/v1/projects/{id}/repository/commits", request_body = CommitBody, responses((status = 200, body = crate::services::edits::Committed)), tag = "repository")]
 pub async fn create_commit(

@@ -14,9 +14,11 @@ use serde_json::{Value, json};
 
 use super::{PageQuery, json as j, paged};
 use crate::api::{group_for, project_for};
+use crate::auth::Principal;
 use crate::auth::authz::{GroupAction, ProjectAction};
 use crate::auth::{SignedIn, VersionShown, Viewer};
 use crate::error::{ApiError, ApiResult};
+use crate::services::replay::{Asked, How};
 use crate::state::AppState;
 
 pub async fn version(_: VersionShown) -> Json<Value> {
@@ -476,6 +478,50 @@ pub async fn create_commit(
     )
     .await?;
     let info = state.storage.commit(p.id, &c.id).await?.ok_or(ApiError::NotFound)?;
+    Ok((axum::http::StatusCode::CREATED, Json(j::commit(&state.cfg, &p, &info))).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct V4Replay {
+    branch: String,
+    #[serde(default)]
+    dry_run: bool,
+    /// A cherry-pick's, in place of the original's.
+    message: Option<String>,
+}
+
+/// POST .../repository/commits/:sha/revert: on the branch itself, as GitLab does.
+pub async fn revert_commit(
+    State(state): State<AppState>,
+    SignedIn(_, v): SignedIn,
+    Path((id, sha)): Path<(String, String)>,
+    Json(req): Json<V4Replay>,
+) -> ApiResult<Response> {
+    replay(&state, &v, &id, &sha, How::Revert, V4Replay { message: None, ..req }).await
+}
+
+/// POST .../repository/commits/:sha/cherry_pick: on the branch itself, as GitLab does.
+pub async fn cherry_pick_commit(
+    State(state): State<AppState>,
+    SignedIn(_, v): SignedIn,
+    Path((id, sha)): Path<(String, String)>,
+    Json(req): Json<V4Replay>,
+) -> ApiResult<Response> {
+    replay(&state, &v, &id, &sha, How::CherryPick, req).await
+}
+
+async fn replay(state: &AppState, v: &Principal, id: &str, sha: &str, how: How, req: V4Replay) -> ApiResult<Response> {
+    let p = project_for(state, v, id, ProjectAction::ReadCode).await?;
+    let asked = Asked { onto: &req.branch, direct: true, dry_run: req.dry_run, message: req.message.as_deref(), source: None };
+    // GitLab answers 400 to one that conflicts or changes nothing
+    let done = crate::services::replay::commit(state, v, &p, how, sha, asked).await.map_err(|e| match e {
+        ApiError::Conflict(m) => ApiError::BadRequest(m),
+        e => e,
+    })?;
+    if req.dry_run {
+        return Ok(Json(json!({ "dry_run": "success" })).into_response());
+    }
+    let info = state.storage.commit(p.id, &done.commit).await?.ok_or(ApiError::NotFound)?;
     Ok((axum::http::StatusCode::CREATED, Json(j::commit(&state.cfg, &p, &info))).into_response())
 }
 

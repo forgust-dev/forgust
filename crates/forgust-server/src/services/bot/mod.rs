@@ -8,7 +8,7 @@
 //! whoever `.forgust/bot.toml` adds ([`config`]), read from the target
 //! branch of a merge request (the default branch for an issue), never from
 //! the merge request's own changes. Triage commands are carried out as the
-//! bot; `/merge`, `/rebase`, `/retest` and `/backport` as the commenter, with their own
+//! bot; `/merge`, `/rebase`, `/retest`, `/backport` and `/revert` as the commenter, with their own
 //! rights: they make commits and pipelines in a person's name.
 //!
 //! A command that worked leaves its system note and nothing else; what was
@@ -27,6 +27,7 @@ pub mod labels;
 pub mod parse;
 pub mod reviewers;
 
+use super::code;
 use forgust_db::access::DEVELOPER;
 use forgust_db::issues::Issue;
 use forgust_db::merge_requests::{MergeRequest, Position};
@@ -350,12 +351,6 @@ fn said(e: ApiError) -> ApiResult<String> {
     }
 }
 
-/// Something of a user's inside a code span: it cannot close it.
-fn code(s: &str) -> String {
-    let s: String = s.chars().map(|c| if c == '`' { '\'' } else { c }).filter(|c| !c.is_control()).collect();
-    format!("`{s}`")
-}
-
 fn refused(why: impl Into<String>) -> Outcome {
     Ok(Err(why.into()))
 }
@@ -668,6 +663,7 @@ impl Ctx<'_> {
                 | Kind::Merge
                 | Kind::Rebase
                 | Kind::Backport
+                | Kind::Revert
                 | Kind::Review
                 | Kind::Describe
                 | Kind::Ask,
@@ -711,7 +707,7 @@ impl Ctx<'_> {
         Ok(Ok(()))
     }
 
-    /// `/merge`, `/rebase`, `/retest`, `/backport`: what the page's buttons do, as the
+    /// `/merge`, `/rebase`, `/retest`, `/backport`, `/revert`: what the page's buttons do, as the
     /// commenter and with their rights.
     async fn as_commenter(&self, m: &MergeRequest, c: &Command) -> Outcome {
         let (state, principal, p) = (self.state, self.principal, self.p);
@@ -746,6 +742,15 @@ impl Ctx<'_> {
                 let refusals = backports::request_all(state, principal, self.user, p, m, &c.args, false).await?;
                 if !refusals.is_empty() {
                     return refused(refusals.into_iter().map(|(_, why)| why).collect::<Vec<_>>().join("; "));
+                }
+            }
+            Kind::Revert => {
+                if !c.args.is_empty() {
+                    return refused("`/revert` takes nothing after it: it undoes the merge request on the branch it was merged into");
+                }
+                let asked = super::replay::Asked { onto: &m.target_branch, ..Default::default() };
+                if let Err(f) = super::replay::revert_merge_request(state, principal, p, m, asked).await? {
+                    return refused(f.text());
                 }
             }
             Kind::Merge => {

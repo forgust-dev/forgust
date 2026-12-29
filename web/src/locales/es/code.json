@@ -182,6 +182,18 @@
     "empty_merge": "Esta fusión no aportó nada nuevo: lo que fusionó ya estaba.",
     "empty": "Este commit no cambia ningún archivo."
   },
+  "replay": {
+    "revert": "Revertir",
+    "cherry_pick": "Cherry-pick",
+    "revert_onto": "Rama en la que revertirlo",
+    "cherry_pick_onto": "Rama a la que llevarlo",
+    "choose": "Elegir una rama",
+    "hint": "Se abre una merge request hacia esa rama: nada cambia en ella hasta que se fusione.",
+    "names": "Mensaje del commit y nombre de la rama",
+    "message": "Mensaje del commit",
+    "source": "Rama nueva",
+    "empty": "Si se deja vacío, lo escribe Forgust."
+  },
   "refs": {
     "updated": "último cambio {{when}} por {{name}}",
     "from": "Desde",

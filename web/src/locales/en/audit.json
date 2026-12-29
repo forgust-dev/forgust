@@ -378,6 +378,13 @@
     },
     "webhook_removed": "<who/> removed the webhook to {{url}}<in> from <about/></in>",
     "webhook_secret_changed": "<who/> gave the webhook to {{url}} another secret<in> in <about/></in>",
+    "change_reverted": {
+      "commit": "<who/> reverted the commit <code>{{sha}}</code> on <ref>{{branch}}</ref><via> with {{ref}}</via><in> in <about/></in>",
+      "mr": "<who/> reverted <mr/> on <ref>{{branch}}</ref><via> with {{ref}}</via><in> in <about/></in>"
+    },
+    "change_cherry_picked": {
+      "commit": "<who/> cherry-picked the commit <code>{{sha}}</code> to <ref>{{branch}}</ref><via> with {{ref}}</via><in> in <about/></in>"
+    },
     "suggestion_applied": "<who/> applied a suggestion of <mr/><in> in <about/></in>",
     "ci_variable_set": {
       "added": "<who/> added the CI/CD variable <code>{{key}}</code><in> to <about/></in>",

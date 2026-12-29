@@ -88,6 +88,7 @@
     "mentioned_issue": "mencionó esto en la incidencia {{ref}}",
     "backport_asked": "pidió un backport a {{target}} para cuando esto se fusione",
     "backport_off": "canceló el backport a {{target}}",
+    "revert_opened": "abrió {{ref}}, que revierte esta",
     "backport_opened": "abrió {{ref}}, el backport a {{target}}",
     "closed": "cerró",
     "closed_via": "cerró mediante la merge request {{ref}}",

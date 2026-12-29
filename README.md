@@ -131,6 +131,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Mentions, to-dos and a live inbox
 - Analytics per project and group
 - A bot for `/label`, `/assign`, `/merge`…
+- Revert a merged merge request, or revert and cherry-pick a commit, from its page: each opens a merge request
 - Backports: `/backport release/1.2`, or a `backport/release/1.2` label, opens the merge request once the original is merged
 
 ### ⚙️ CI/CD

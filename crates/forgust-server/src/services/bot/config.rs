@@ -41,7 +41,7 @@
 //! `allow` takes `anyone` (who can comment), `author` (of the issue or merge
 //! request), `code_owners` (of a file the merge request changes) and roles
 //! (`guest` … `owner`: that role and up). `/merge`, `/rebase`, `/retest`
-//! and `/backport` take no `allow`: they run as the commenter, with their own rights.
+//! `/backport` and `/revert` take no `allow`: they run as the commenter, with their own rights.
 
 use std::collections::BTreeMap;
 

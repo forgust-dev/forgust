@@ -75,6 +75,12 @@ fn email_of(ident: &str) -> &str {
 }
 
 /// Why the push is refused, or None.
+/// Whether a commit Forgust makes may keep an author other than whoever asked for it: such a commit
+/// is never signed, as nobody checked who that is.
+pub(crate) fn takes_author(rules: &forgust_db::push_rules::PushRules, email: &str) -> bool {
+    !rules.reject_unsigned_commits && compile(&rules.author_email_regex).is_none_or(|re| re.is_match(email))
+}
+
 pub async fn check(
     state: &AppState,
     principal: &Principal,

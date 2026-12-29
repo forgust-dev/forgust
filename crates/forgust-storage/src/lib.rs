@@ -185,6 +185,9 @@ pub trait Storage: Send + Sync + 'static {
         author: &Identity,
         committer: &Identity,
     ) -> Result<String>;
+    /// Commit `tree` with the author and the date of the commit `of`. Never signed: nobody checked who
+    /// that author is.
+    async fn commit_as(&self, repo: i64, tree: &str, parents: &[String], message: &str, of: &str, committer: &Identity) -> Result<String>;
     /// The tree of `base` (a commit) with `changes` applied: a file's new
     /// content, or `None` to delete it. Keeps each existing file's mode (new
     /// files are 100644); refuses paths that are directories, symlinks or

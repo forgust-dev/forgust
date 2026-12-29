@@ -87,10 +87,18 @@ pub struct CreateMr<'a> {
     pub remove_source_branch: bool,
 }
 
+/// The longest title of a merge request.
+pub(crate) const MAX_TITLE: usize = 255;
+
+/// As much of a title as a new merge request takes: an edited one may be longer.
+pub(crate) fn short_title(title: &str) -> &str {
+    title[..title.floor_char_boundary(MAX_TITLE)].trim_end()
+}
+
 pub async fn create(state: &AppState, principal: &Principal, p: &Project, req: CreateMr<'_>) -> ApiResult<MergeRequest> {
     require_project(state, principal, ProjectAction::Push, p).await?;
     let user = principal.direct_user().ok_or(ApiError::Unauthorized)?.clone();
-    if req.title.trim().is_empty() || req.title.len() > 255 {
+    if req.title.trim().is_empty() || req.title.len() > MAX_TITLE {
         return Err(ApiError::bad("a title of 1-255 characters is required"));
     }
     if req.source_branch == req.target_branch {

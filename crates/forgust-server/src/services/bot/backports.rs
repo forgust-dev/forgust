@@ -25,19 +25,14 @@ use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult};
 use crate::jobs::{JobRequest, PostReceive, RefUpdate};
 use crate::services::mr;
+use crate::services::mr::short_title;
+use crate::services::replay::{Failed, Landed, landed};
 use crate::state::AppState;
 
 /// `backport/release/1.2`: the label that asks for a backport to `release/1.2`.
 pub const LABEL: &str = "backport/";
 /// At most this many branches in one command.
 pub const MAX_BRANCHES: usize = 10;
-/// The longest title [`mr::create`] takes, in bytes.
-const MAX_TITLE: usize = 255;
-/// At most this many files named in a comment.
-const MAX_FILES: usize = 20;
-/// Goes on with a cherry-pick once its conflicts are resolved.
-const PICK_ON: &str = "git cherry-pick --continue";
-
 /// The branches these labels ask for a backport to.
 pub(super) fn asked_by(labels: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String> {
     labels.into_iter().filter_map(|n| n.as_ref().strip_prefix(LABEL).map(str::to_string)).collect()
@@ -285,92 +280,6 @@ async fn still_labeled(state: &AppState, m: &MergeRequest, waiting: Vec<WaitingB
 /// Said to nobody: `backport_failed` finds it is no longer that asker's.
 const NOT_THEIRS: &str = "it was canceled or asked for by somebody else meanwhile";
 
-/// Why a backport was not made.
-#[derive(Debug)]
-struct Failed {
-    why: String,
-    /// The files in conflict, and how to do it by hand.
-    conflict: Option<(Vec<String>, String)>,
-}
-
-impl Failed {
-    fn because(why: impl Into<String>) -> Self {
-        Failed { why: why.into(), conflict: None }
-    }
-
-    fn files(&self) -> &[String] {
-        self.conflict.as_ref().map_or(&[], |(files, _)| files)
-    }
-
-    fn text(&self) -> String {
-        let mut out = self.why.clone();
-        if let Some((files, steps)) = &self.conflict {
-            out.push_str(" in:\n");
-            for f in files.iter().take(MAX_FILES) {
-                out.push_str(&format!("\n- {}", code(f)));
-            }
-            if files.len() > MAX_FILES {
-                out.push_str(&format!("\n- and {} more", files.len() - MAX_FILES));
-            }
-            out.push_str(&format!("\n\nNothing was pushed. To do it by hand:\n\n{steps}"));
-        }
-        out
-    }
-}
-
-/// What a merge request brought to its target: `base..head`.
-#[derive(Debug)]
-struct Landed {
-    base: String,
-    head: String,
-    /// No merge among its commits: they are replayed one by one, else as one.
-    linear: bool,
-    /// The command that picks the same, and the one that goes on once its conflicts are resolved.
-    pick: (String, &'static str),
-}
-
-/// None: the repository lacks it (imported without its commits).
-async fn landed(state: &AppState, p: &Project, m: &MergeRequest) -> ApiResult<Option<Landed>> {
-    let Some(sha) = m.merge_commit_sha.clone() else { return Ok(None) };
-    let Some(commit) = state.storage.commits_named(p.id, std::slice::from_ref(&sha)).await?.pop() else { return Ok(None) };
-    let (base, head, pick) = match (mrdb::merged_onto(&state.db, m.id).await?, &commit.parents[..]) {
-        // a merge commit: its own commits
-        (Some(onto), [first, second]) if *first == onto => {
-            let pick = Some((format!("git cherry-pick -x -m 1 {sha}"), PICK_ON));
-            match state.storage.merge_base(p.id, first, second).await? {
-                Some(base) => (base, second.clone(), pick),
-                None => (onto, sha, pick),
-            }
-        }
-        // squashed, rebased or fast-forwarded: what is on the target since
-        (Some(onto), _) => (onto, sha, None),
-        // merged before that was written down, or imported: its last version
-        (None, _) => {
-            let Some(diff) = mrdb::latest_diff(&state.db, m.id).await? else { return Ok(None) };
-            for sha in [&diff.base_sha, &diff.head_sha] {
-                if state.storage.resolve(p.id, sha).await?.is_none() {
-                    return Ok(None);
-                }
-            }
-            (diff.base_sha, diff.head_sha, None)
-        }
-    };
-    let linear = state.storage.rev_list(p.id, &base, &head, true).await?.is_empty();
-    let pick = pick.unwrap_or_else(|| {
-        // its own commits may be on no branch any more
-        let fetch = if head == *m.merge_commit_sha.as_deref().unwrap_or_default() {
-            String::new()
-        } else {
-            format!("git fetch origin {} &&\n", mr::head_ref(m.iid))
-        };
-        match linear {
-            true => (format!("{fetch}git cherry-pick -x {base}..{head}"), PICK_ON),
-            false => (format!("{fetch}git diff --binary {base} {head} | git apply --3way"), "git commit"),
-        }
-    });
-    Ok(Some(Landed { base, head, linear, pick }))
-}
-
 async fn one(
     state: &AppState,
     p: &Project,
@@ -493,7 +402,7 @@ async fn push(
     let new = match replayed {
         Ok(new) => new,
         Err(StorageError::Conflict(files)) => {
-            return Ok(Err(Failed { why: "there are conflicts".into(), conflict: Some((files, by_hand(&source, &w.branch, pick))) }));
+            return Ok(Err(Failed::conflicts(files, &source, &w.branch, pick)));
         }
         Err(e) => return Err(e.into()),
     };
@@ -564,29 +473,6 @@ async fn copy_labels(state: &AppState, principal: &Principal, p: &Project, m: &M
     Ok(())
 }
 
-/// As much of a title as a new merge request takes: an edited one may be longer.
-fn short_title(title: &str) -> &str {
-    title[..title.floor_char_boundary(MAX_TITLE)].trim_end()
-}
-
-/// `s` as one word of a shell command.
-fn quoted(s: &str) -> String {
-    match s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c)) {
-        true => s.to_string(),
-        false => format!("'{}'", s.replace('\'', r"'\''")),
-    }
-}
-
-/// Two blocks, each safe to paste whole: the first stops at the conflicts, and nothing is pushed
-/// before they are resolved.
-fn by_hand(source: &str, target: &str, (pick, go_on): &(String, &str)) -> String {
-    let (branch, from) = (quoted(source), quoted(&format!("origin/{target}")));
-    format!(
-        "```sh\ngit fetch origin &&\ngit switch --no-track -c {branch} {from} &&\n{pick}\n```\n\n\
-         Resolve the conflicts and `git add` the files, then:\n\n```sh\n{go_on} &&\ngit push -u origin {branch}\n```"
-    )
-}
-
 // ---------------------------------------------------------------- what it says
 
 async fn audit(state: &AppState, p: &Project, action: &str, details: Value) {
@@ -606,41 +492,5 @@ async fn comment(state: &AppState, p: &Project, m: &MergeRequest, body: &str) {
     .await;
     if let Err(e) = written {
         tracing::warn!(mr = m.id, error = ?e, "bot: backport comment not added");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn commands_to_do_it_by_hand() {
-        assert_eq!(
-            by_hand(&source_branch(12, "release/1.2"), "release/1.2", &("git cherry-pick -x abc".into(), PICK_ON)),
-            "```sh\ngit fetch origin &&\ngit switch --no-track -c backport/12/release/1.2 origin/release/1.2 &&\n\
-             git cherry-pick -x abc\n```\n\nResolve the conflicts and `git add` the files, then:\n\n\
-             ```sh\ngit cherry-pick --continue &&\ngit push -u origin backport/12/release/1.2\n```"
-        );
-        // a branch's name runs nothing where it is pasted
-        assert_eq!(quoted("a;$(id)"), "'a;$(id)'");
-        assert_eq!(quoted("it's"), r"'it'\''s'");
-    }
-
-    #[test]
-    fn long_titles_are_cut() {
-        assert_eq!(short_title("fix: a"), "fix: a");
-        assert_eq!(short_title(&"é".repeat(200)), "é".repeat(127));
-    }
-
-    #[test]
-    fn files_are_named_and_bounded() {
-        let files = (0..MAX_FILES + 2).map(|i| format!("a`{i}")).collect();
-        let text = Failed { why: "there are conflicts".into(), conflict: Some((files, "git x".into())) }.text();
-        assert!(
-            text.starts_with("there are conflicts in:\n\n- `a'0`\n")
-                && text.contains("\n- and 2 more\n\nNothing was pushed.")
-                && text.ends_with("To do it by hand:\n\ngit x"),
-            "{text}"
-        );
     }
 }

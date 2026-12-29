@@ -119,7 +119,10 @@ pub(crate) async fn allowed(
     if r.allowed { Ok(()) } else { Err(ApiError::forbidden(r.message)) }
 }
 
-async fn after_push(state: &AppState, principal: &Principal, project_id: i64, updates: Vec<RefUpdate>) -> ApiResult<()> {
+/// The longest message of a commit made here.
+pub(crate) const MAX_MESSAGE: usize = 10_000;
+
+pub(crate) async fn after_push(state: &AppState, principal: &Principal, project_id: i64, updates: Vec<RefUpdate>) -> ApiResult<()> {
     let mut tx = state.db.begin().await?;
     state.jobs.enqueue(&mut tx, PostReceive::pushed(project_id, updates, principal.encode()).request()).await?;
     tx.commit().await?;
@@ -325,7 +328,7 @@ pub async fn commit(state: &AppState, principal: &Principal, p: &Project, req: C
     let user = principal.direct_user().ok_or(ApiError::Unauthorized)?.clone();
     let branch = branch_name(req.branch)?;
     let message = req.message.trim();
-    if message.is_empty() || message.len() > 10_000 {
+    if message.is_empty() || message.len() > MAX_MESSAGE {
         return Err(ApiError::bad("a commit message of 1-10,000 characters is required"));
     }
     if req.actions.is_empty() || req.actions.len() > MAX_ACTIONS {

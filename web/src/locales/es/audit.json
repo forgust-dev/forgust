@@ -352,6 +352,13 @@
       "files_many": "<who/> hizo un commit de {{count, number}} de archivos en <ref>{{branch}}</ref><in> en <about/></in> desde el navegador",
       "files_other": "<who/> hizo un commit de {{count, number}} archivos en <ref>{{branch}}</ref><in> en <about/></in> desde el navegador"
     },
+    "change_reverted": {
+      "commit": "<who/> revirtió el commit <code>{{sha}}</code> en <ref>{{branch}}</ref><via> con {{ref}}</via><in> en <about/></in>",
+      "mr": "<who/> revirtió <mr/> en <ref>{{branch}}</ref><via> con {{ref}}</via><in> en <about/></in>"
+    },
+    "change_cherry_picked": {
+      "commit": "<who/> hizo un cherry-pick del commit <code>{{sha}}</code> a <ref>{{branch}}</ref><via> con {{ref}}</via><in> en <about/></in>"
+    },
     "suggestion_applied": "<who/> aplicó una sugerencia de <mr/><in> en <about/></in>",
     "lfs_lock_removed": "<who/> quitó el bloqueo de <user/> sobre <code>{{path}}</code><in> en <about/></in>",
     "merge_request_opened": "<who/> abrió <mr/><in> en <about/></in>",
