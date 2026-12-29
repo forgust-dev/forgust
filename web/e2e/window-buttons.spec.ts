@@ -36,7 +36,8 @@ test("a window's button: Add schedule, then Save once it edits", async ({ page }
     await page.getByPlaceholder("Nightly build").fill(name);
     await page.getByRole("dialog").getByRole("button", { name: "Add schedule", exact: true }).click();
     const row = page.getByRole("article", { name: `Schedule ${name}` });
-    await row.getByRole("button", { name: "Edit schedule" }).click();
+    await row.getByRole("button", { name: `Actions for ${name}` }).click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
     const win = page.getByRole("dialog");
     await expect(win).toContainText("Edit the schedule");
     await expect(win.getByRole("button", { name: "Save", exact: true })).toBeVisible();

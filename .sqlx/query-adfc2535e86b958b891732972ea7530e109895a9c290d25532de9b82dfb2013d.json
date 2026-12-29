@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT b.id, j.key AS \"key!\", b.name, b.status, b.allow_failure, b.started_at, b.finished_at,\n                  p.iid AS pipeline_iid, p.status AS pipeline_status, p.created_at AS pipeline_created_at, p.sha,\n                  p.workflow AS \"workflow!\", p.workflow_file AS \"workflow_file!\"\n             FROM ci_builds b\n             JOIN ci_pipelines p ON p.id = b.pipeline_id AND p.workflow IS NOT NULL AND p.workflow_file IS NOT NULL\n             LEFT JOIN ci_job_definitions d ON d.id = b.definition_id\n            CROSS JOIN LATERAL (SELECT coalesce(b.spec, d.spec) -> 'forgust_workflow' ->> 'key' AS key) j\n            WHERE b.pipeline_id = $1 AND NOT b.retried AND b.status = 'failed' AND NOT b.allow_failure AND j.key IS NOT NULL\n            ORDER BY b.depth, b.id",
+  "query": "SELECT b.id, j.key AS \"key!\", b.name, b.status, b.allow_failure, b.started_at, b.finished_at,\n                  p.iid AS pipeline_iid, p.status AS pipeline_status, p.created_at AS pipeline_created_at, p.sha,\n                  p.workflow AS \"workflow!\", p.workflow_file AS \"workflow_file!\"\n             FROM ci_builds b\n             JOIN ci_pipelines p ON p.id = b.pipeline_id AND p.workflow IS NOT NULL AND p.workflow_file IS NOT NULL\n             LEFT JOIN ci_job_definitions d ON d.id = b.definition_id\n            CROSS JOIN LATERAL (SELECT coalesce(b.spec, d.spec) -> 'forgust_workflow' ->> 'key' AS key) j\n            WHERE b.pipeline_id = ANY($1) AND NOT b.retried AND b.status = 'failed' AND NOT b.allow_failure AND j.key IS NOT NULL\n            ORDER BY b.pipeline_id, b.depth, b.id",
   "describe": {
     "columns": [
       {
@@ -144,7 +144,7 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int8Array"
       ]
     },
     "nullable": [
@@ -163,5 +163,5 @@
       false
     ]
   },
-  "hash": "b83540e25eeed6df0c47b6e56ed9844c95ec374fb5c53c60bf9186697930266c"
+  "hash": "adfc2535e86b958b891732972ea7530e109895a9c290d25532de9b82dfb2013d"
 }

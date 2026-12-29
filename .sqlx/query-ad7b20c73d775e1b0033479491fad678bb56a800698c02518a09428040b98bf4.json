@@ -1,0 +1,98 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH pipelines AS (\n             SELECT schedule_id, id, iid, status, created_at,\n                    coalesce(workflow_file, '') COLLATE \"C\" <= lag(coalesce(workflow_file, '')) OVER w\n                      OR created_at > lag(created_at) OVER w + interval '2 minutes' AS starts\n               FROM ci_pipelines\n              WHERE project_id = $1 AND schedule_id IS NOT NULL AND created_at >= ($2::timestamptz[])[1] - interval '2 minutes'\n             WINDOW w AS (PARTITION BY schedule_id ORDER BY id)\n           ), numbered AS (\n             SELECT *, count(*) FILTER (WHERE starts) OVER (PARTITION BY schedule_id ORDER BY id) AS run FROM pipelines\n           ), runs AS (\n             SELECT schedule_id, run, width_bucket(min(created_at), $2::timestamptz[]) AS day, bool_or(status = 'failed') AS failed\n               FROM numbered GROUP BY schedule_id, run\n           ), days AS (\n             SELECT schedule_id, day, max(run) AS run, count(*) AS runs, count(*) FILTER (WHERE failed) AS failed\n               FROM runs WHERE day > 0 GROUP BY schedule_id, day\n           )\n           SELECT schedule_id AS \"schedule_id!\", d.day AS \"day!\", p.id AS \"id!\", p.iid AS \"iid!\", p.status AS \"status!\",\n                  p.created_at AS \"created_at!\", d.runs AS \"runs!\", d.failed AS \"failed!\"\n             FROM days d JOIN numbered p USING (schedule_id, run)\n            ORDER BY schedule_id, p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "schedule_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "schedule_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "day!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "iid!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "iid"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": [
+      true,
+      null,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "ad7b20c73d775e1b0033479491fad678bb56a800698c02518a09428040b98bf4"
+}

@@ -92,15 +92,17 @@ type Row = { key: string; value: string; saved?: true };
 /** Every workflow that runs by hand, in the list of them. */
 const ALL = "";
 
+/** The workflows of a branch or a tag that run by hand. */
+export const manualQuery = (pid: number, gitRef: string) => ({
+  queryKey: ["manual-workflows", pid, gitRef],
+  queryFn: () => api.get<S["ManualWorkflow"][]>(`/projects/${pid}/manual_workflows${qs({ ref: gitRef })}`),
+});
+
 /** What a run by hand asks for, of the workflows of `gitRef`: which one, its inputs, and variables.
  *  `saved`: what a schedule has; `several`: it may run them all, as a schedule does (`workflow` null). */
 export function useRunInputs(ctx: Ctx, gitRef: string, saved?: { workflow?: string | null; variables: Row[] }, several = false) {
-  const q = useQuery({
-    queryKey: ["manual-workflows", ctx.p.id, gitRef],
-    queryFn: () => api.get<S["ManualWorkflow"][]>(`/projects/${ctx.p.id}/manual_workflows${qs({ ref: gitRef })}`),
-    // read again each time the form opens: a push may have changed them
-    staleTime: 0,
-  });
+  // read again each time the form opens: a push may have changed them
+  const q = useQuery({ ...manualQuery(ctx.p.id, gitRef), staleTime: 0 });
   const [file, setFile] = useState(saved && (saved.workflow ?? ALL));
   // by workflow and input: choosing another one or another branch, then back, loses nothing
   const [typed, setTyped] = useState<Record<string, string | undefined>>({});

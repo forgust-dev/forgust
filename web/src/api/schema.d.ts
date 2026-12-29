@@ -10732,6 +10732,8 @@ export interface components {
         ManualInputKind: "string" | "boolean" | "number" | "choice";
         /** @description A workflow that can be run by hand. */
         ManualWorkflow: {
+            /** @description The viewer may run it on this branch or tag. */
+            can_run: boolean;
             /** @description Why the file can't be read: its pipeline would fail. */
             error?: string | null;
             /** @description Its file, e.g. `.forgust/workflows/deploy.yml`. */
@@ -12309,7 +12311,7 @@ export interface components {
             assigned_issues: number;
             /** @description The default branch's latest pipeline failed (false too when the viewer may not read CI). */
             default_branch_failed: boolean;
-            /** @description Active schedules whose last pipeline failed, by their description (members who may push). */
+            /** @description Active schedules whose last run failed, by their description (members who may push). */
             failed_schedules: string[];
             findings?: components["schemas"]["AttentionFindings"] | null;
             /**
@@ -13425,12 +13427,68 @@ export interface components {
             /** @description The workflow file to run, one that runs by hand; every such one when missing. */
             workflow?: string | null;
         };
+        ScheduleDay: {
+            /** Format: date */
+            date: string;
+            /** Format: int64 */
+            failed: number;
+            last?: components["schemas"]["ScheduleRun"] | null;
+            /** Format: date-time */
+            next_at?: string | null;
+            /**
+             * Format: int64
+             * @description How many times it is still to run that day (100 for that many or more), and when first.
+             */
+            planned: number;
+            /**
+             * Format: int64
+             * @description How many times it ran that day, on its own or by hand, and how many of these failed.
+             */
+            runs: number;
+        };
         ScheduleDto: components["schemas"]["Schedule"] & {
             last_pipeline?: [
                 number,
                 string
             ] | null;
             variables: components["schemas"]["KeyValueOut"][];
+            weeks?: components["schemas"]["ScheduleWeeks"] | null;
+        };
+        ScheduleFailing: {
+            job?: string | null;
+            /**
+             * Format: int64
+             * @description The first of its jobs that failed (none when the workflow does not read), and how many others did.
+             */
+            job_id?: number | null;
+            more: number;
+            /**
+             * Format: int64
+             * @description The last one that failed.
+             */
+            pipeline_iid: number;
+            /**
+             * Format: int64
+             * @description How many times in a row.
+             */
+            times: number;
+        };
+        /** @description How a run went: what its pipelines, one for each workflow, say together, and the one that says it. */
+        ScheduleRun: {
+            /** Format: int64 */
+            pipeline_iid: number;
+            /** Format: date-time */
+            ran_at: string;
+            status: string;
+        };
+        /** @description What a schedule did and is still to do around today, and what keeps it from it. */
+        ScheduleWeeks: {
+            /** @description The last 7 days, today and the next 6. */
+            days: components["schemas"]["ScheduleDay"][];
+            failing?: components["schemas"]["ScheduleFailing"] | null;
+            last?: components["schemas"]["ScheduleRun"] | null;
+            /** @description Its branch or tag is gone: it starts nothing. */
+            ref_gone: boolean;
         };
         SearchResults: {
             counts: components["schemas"]["Counts"];
@@ -20758,7 +20816,13 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                /**
+                 * @description A time zone (`Europe/Paris`): each then says what it did and is still to do around today
+                 *     (`weeks`), in the days of that zone.
+                 */
+                tz: string | null;
+            };
             cookie?: never;
         };
         requestBody?: never;

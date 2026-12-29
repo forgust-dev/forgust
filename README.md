@@ -144,7 +144,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Jobs without an image run on the machine itself, where there is no Docker: one command makes it a runner
 - Live logs, artifacts, caches, test and coverage reports
 - Where the time went: a job's, step by step, and a pipeline's jobs on one clock
-- Schedules, and environments: what runs in each, how far behind the default branch it is, and what the next deployment brings, breaking changes first
+- Schedules, with what each did in the last week and will do in the next, and environments: what runs in each, how far behind the default branch it is, and what the next deployment brings, breaking changes first
 - `[skip ci]` in a commit message: no pipeline for its push or merge request
 - Pages
 - A container registry, for images and Helm charts: each image with all its tags, what is in it, the job and commit it came from, and a cleanup that shows what it would remove

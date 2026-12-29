@@ -7115,6 +7115,20 @@
         ],
         "summary": "The project's pipeline schedules; variable values only for their owner or a Maintainer (Developers).",
         "operationId": "list_schedules",
+        "parameters": [
+          {
+            "name": "tz",
+            "in": "path",
+            "description": "A time zone (`Europe/Paris`): each then says what it did and is still to do around today\n(`weeks`), in the days of that zone.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -22758,9 +22772,14 @@
         "required": [
           "file",
           "name",
-          "inputs"
+          "inputs",
+          "can_run"
         ],
         "properties": {
+          "can_run": {
+            "type": "boolean",
+            "description": "The viewer may run it on this branch or tag."
+          },
           "error": {
             "type": [
               "string",
@@ -27196,7 +27215,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Active schedules whose last pipeline failed, by their description (members who may push)."
+            "description": "Active schedules whose last run failed, by their description (members who may push)."
           },
           "findings": {
             "oneOf": [
@@ -30251,6 +30270,52 @@
           }
         }
       },
+      "ScheduleDay": {
+        "type": "object",
+        "required": [
+          "date",
+          "runs",
+          "failed",
+          "planned"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "planned": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many times it is still to run that day (100 for that many or more), and when first."
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many times it ran that day, on its own or by hand, and how many of these failed."
+          }
+        }
+      },
       "ScheduleDto": {
         "allOf": [
           {
@@ -30283,10 +30348,124 @@
                 "items": {
                   "$ref": "#/components/schemas/KeyValueOut"
                 }
+              },
+              "weeks": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ScheduleWeeks",
+                    "description": "The days around today, in a list asked for in a time zone (`tz`)."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
         ]
+      },
+      "ScheduleFailing": {
+        "type": "object",
+        "required": [
+          "times",
+          "pipeline_iid",
+          "more"
+        ],
+        "properties": {
+          "job": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The first of its jobs that failed (none when the workflow does not read), and how many others did."
+          },
+          "more": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pipeline_iid": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The last one that failed."
+          },
+          "times": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many times in a row."
+          }
+        }
+      },
+      "ScheduleRun": {
+        "type": "object",
+        "description": "How a run went: what its pipelines, one for each workflow, say together, and the one that says it.",
+        "required": [
+          "pipeline_iid",
+          "status",
+          "ran_at"
+        ],
+        "properties": {
+          "pipeline_iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ran_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "ScheduleWeeks": {
+        "type": "object",
+        "description": "What a schedule did and is still to do around today, and what keeps it from it.",
+        "required": [
+          "days",
+          "ref_gone"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleDay"
+            },
+            "description": "The last 7 days, today and the next 6."
+          },
+          "failing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleFailing",
+                "description": "How it fails, until it passes again."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleRun",
+                "description": "Its last run, however old."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ref_gone": {
+            "type": "boolean",
+            "description": "Its branch or tag is gone: it starts nothing."
+          }
+        }
       },
       "SearchResults": {
         "type": "object",

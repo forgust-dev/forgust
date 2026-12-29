@@ -286,7 +286,7 @@ async fn failing_now(state: &AppState, p: &Project) -> ApiResult<Option<(String,
 /// The jobs of a pipeline that failed and still fail: the last run of each on its branch (or its tag)
 /// is this one, or another for the same commit that failed too.
 async fn failed_there(state: &AppState, p: &Project, pl: &cidb::Pipeline) -> ApiResult<Vec<LastJob>> {
-    let mut jobs = cidb::failed_jobs(&state.db, pl.id).await?;
+    let mut jobs = cidb::failed_jobs(&state.db, &[pl.id]).await?;
     if jobs.is_empty() {
         return Ok(jobs);
     }

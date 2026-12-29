@@ -16,6 +16,7 @@ use utoipa::ToSchema;
 use super::{group_for, project_for};
 use crate::auth::authz::{self, GroupAction, ProjectAction, can_project};
 use crate::auth::{Admin, Principal, SignedIn, Viewer};
+use crate::ci::schedule::ScheduleWeeks;
 use crate::ci::{forgust_runner, pipeline as pl, trace};
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
@@ -777,6 +778,8 @@ pub struct ManualWorkflow {
     pub inputs: Vec<ManualInput>,
     /// Why the file can't be read: its pipeline would fail.
     pub error: Option<String>,
+    /// The viewer may run it on this branch or tag.
+    pub can_run: bool,
 }
 
 /// An input of a workflow's `on: manual`.
@@ -816,10 +819,11 @@ pub async fn manual_workflows(
 ) -> ApiResult<Json<Vec<ManualWorkflow>>> {
     use forgust_workflows::model::InputKind;
     let proj = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
-    let (sha, _) = crate::ci::resolve_ref(&state, proj.id, &q.git_ref).await?.ok_or(ApiError::NotFound)?;
+    let (sha, tag) = crate::ci::resolve_ref(&state, proj.id, &q.git_ref).await?.ok_or(ApiError::NotFound)?;
+    let can_run = crate::auth::authz::asking(crate::ci::may_run(&state, &v, &proj, &q.git_ref, tag)).await?;
     let read = crate::ci::workflows::manual(&state, proj.id, &sha).await?;
     let workflows = read.into_iter().map(|(file, wf)| match wf {
-        Err(e) => ManualWorkflow { name: file.clone(), file, inputs: vec![], error: Some(e) },
+        Err(e) => ManualWorkflow { name: file.clone(), file, inputs: vec![], error: Some(e), can_run },
         Ok(wf) => {
             let inputs = wf.on.manual.unwrap_or_default().inputs.into_iter().map(|(name, i)| {
                 let (kind, options) = match i.kind {
@@ -830,7 +834,7 @@ pub async fn manual_workflows(
                 };
                 ManualInput { name, kind, description: i.description, required: i.required, default: i.default, options }
             });
-            ManualWorkflow { inputs: inputs.collect(), file, name: wf.name, error: None }
+            ManualWorkflow { inputs: inputs.collect(), file, name: wf.name, error: None, can_run }
         }
     });
     Ok(Json(workflows.collect()))
@@ -1812,6 +1816,9 @@ pub struct ScheduleDto {
     pub schedule: forgust_db::ci::Schedule,
     pub variables: Vec<KeyValueOut>,
     pub last_pipeline: Option<(i64, String)>,
+    /// The days around today, in a list asked for in a time zone (`tz`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weeks: Option<ScheduleWeeks>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1865,6 +1872,7 @@ async fn schedule_dto(state: &AppState, s: forgust_db::ci::Schedule, owner: bool
     Ok(ScheduleDto {
         variables: variables.into_iter().map(|(key, value)| KeyValueOut { key, value }).collect(),
         last_pipeline,
+        weeks: None,
         schedule: s,
     })
 }
@@ -1891,16 +1899,25 @@ async fn audit_schedule(state: &AppState, p: &Principal, action: &str, s: &cidb:
     services::audit(state, p, action, Some(("project", s.project_id)), details, None).await;
 }
 
+/// What a schedule becomes; `was`: the one it changes.
 async fn schedule_input<'a>(
     state: &AppState,
     p: &Principal,
     proj: &Project,
+    was: Option<&cidb::Schedule>,
     b: &'a ScheduleBody,
     enc: &'a mut Option<String>,
 ) -> ApiResult<cidb::ScheduleInput<'a>> {
     crate::ci::schedule::validate(b.cron.trim(), b.cron_timezone.trim()).map_err(ApiError::BadRequest)?;
-    let (sha, _) = runnable_ref(state, p, proj, &b.git_ref).await?;
-    // one whose workflow is gone, or lost an input, can still be paused
+    // one whose branch is gone, or its workflow, or an input of that one, can still be paused
+    let pauses = !b.active && was.is_some_and(|w| w.git_ref == b.git_ref);
+    let gone = pauses && crate::ci::resolve_ref(state, proj.id, &b.git_ref).await?.is_none();
+    let sha = if gone {
+        crate::auth::authz::writable(proj)?;
+        String::new()
+    } else {
+        runnable_ref(state, p, proj, &b.git_ref).await?.0
+    };
     if b.active {
         if let Some(w) = &b.workflow {
             let mut run = crate::ci::workflows::manual(state, proj.id, &sha).await?;
@@ -1936,20 +1953,35 @@ async fn schedule_input<'a>(
     })
 }
 
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct SchedulesQuery {
+    /// A time zone (`Europe/Paris`): each then says what it did and is still to do around today
+    /// (`weeks`), in the days of that zone.
+    pub tz: Option<String>,
+}
+
 /// The project's pipeline schedules; variable values only for their owner or a Maintainer (Developers).
-#[utoipa::path(get, path = "/api/v1/projects/{id}/pipeline_schedules", responses((status = 200, body = [ScheduleDto])), tag = "ci")]
+#[utoipa::path(get, path = "/api/v1/projects/{id}/pipeline_schedules", params(SchedulesQuery), responses((status = 200, body = [ScheduleDto])), tag = "ci")]
 pub async fn list_schedules(
     State(state): State<AppState>,
     SignedIn(_, p): SignedIn,
     Path(id): Path<String>,
+    Query(q): Query<SchedulesQuery>,
 ) -> ApiResult<Json<Vec<ScheduleDto>>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Push).await?;
+    let zone = q.tz.as_deref().map(crate::ci::schedule::zone).transpose().map_err(ApiError::BadRequest)?;
     let mut out = Vec::new();
     // Maintainer or not: asked once, and only when a schedule is someone
     // else's (an owner's own list causes no admin check, nor its audit)
     let mut maintainer: Option<bool> = None;
     let me = p.user().map(|u| u.id);
-    for s in cidb::schedules(&state.db, proj.id).await? {
+    let list = cidb::schedules(&state.db, proj.id).await?;
+    let mut weeks = match zone {
+        Some(zone) => crate::ci::schedule::weeks(&state, proj.id, &list, zone).await?,
+        None => Default::default(),
+    };
+    for s in list {
+        let weeks = weeks.remove(&s.id);
         let owner = if s.owner_id.is_some() && s.owner_id == me {
             true
         } else {
@@ -1958,7 +1990,7 @@ pub async fn list_schedules(
                 None => *maintainer.insert(can_project(&state, &p, ProjectAction::Admin, &proj).await?),
             }
         };
-        out.push(schedule_dto(&state, s, owner).await?);
+        out.push(ScheduleDto { weeks, ..schedule_dto(&state, s, owner).await? });
     }
     Ok(Json(out))
 }
@@ -1973,7 +2005,7 @@ pub async fn create_schedule(
 ) -> ApiResult<Json<ScheduleDto>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Push).await?;
     let mut enc = None;
-    let input = schedule_input(&state, &p, &proj, &b, &mut enc).await?;
+    let input = schedule_input(&state, &p, &proj, None, &b, &mut enc).await?;
     let sid = cidb::create_schedule(&state.db, proj.id, me.id, input).await?;
     let s = cidb::schedule(&state.db, proj.id, sid).await?.ok_or(ApiError::NotFound)?;
     audit_schedule(&state, &p, "schedule_added", &s, None).await;
@@ -2004,7 +2036,7 @@ pub async fn update_schedule(
         return Err(ApiError::forbidden("only the owner or a maintainer can edit this schedule"));
     }
     let mut enc = None;
-    let input = schedule_input(&state, &p, &proj, &b, &mut enc).await?;
+    let input = schedule_input(&state, &p, &proj, Some(&current), &b, &mut enc).await?;
     cidb::update_schedule(&state.db, sid, me.id, input).await?;
     let s = cidb::schedule(&state.db, proj.id, sid).await?.ok_or(ApiError::NotFound)?;
     audit_schedule(&state, &p, "schedule_changed", &s, Some(&current)).await;

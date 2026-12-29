@@ -5,6 +5,7 @@
 
 use std::str::FromStr as _;
 
+pub use croner::Cron;
 use globset::{Glob, GlobBuilder, GlobMatcher};
 use serde::{Deserialize, Serialize};
 
@@ -203,13 +204,13 @@ pub(crate) fn exists_ok(patterns: &[String], files: &[String]) -> bool {
 /// A cron line of five fields (minute, hour, day of month, month, day of
 /// week), as every schedule reads it: `croner`'s way, and `5/10` too, from 5
 /// on, like GitHub.
-pub fn read_cron(cron: &str) -> Result<croner::Cron, String> {
+pub fn read_cron(cron: &str) -> Result<Cron, String> {
     let fields: Vec<&str> = cron.split_whitespace().collect();
     if fields.len() != 5 {
         return Err(format!("`{cron}`: a cron line has 5 fields (minute hour day month weekday), e.g. `0 3 * * *`"));
     }
     let line: Vec<String> = fields.iter().zip([59, 23, 31, 12, 6]).map(|(f, last)| steps_to_the_end(f, last)).collect();
-    croner::Cron::from_str(&line.join(" ")).map_err(|e| format!("`{cron}`: {e}"))
+    Cron::from_str(&line.join(" ")).map_err(|e| format!("`{cron}`: {e}"))
 }
 
 /// A field whose steps from one value (`5/10`) go to its `last` (`5-59/10`),

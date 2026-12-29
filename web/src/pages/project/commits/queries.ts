@@ -250,16 +250,6 @@ export function useLooked(pid: number, branch: string, head: string | undefined)
   }, [pid, branch, head]);
 }
 
-/** The time, again each minute: a page left open goes from a day to the next. */
-export function useMinute() {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setNow(Date.now()), 60_050 - (Date.now() % 60_000));
-    return () => window.clearTimeout(timer);
-  }, [now]);
-  return now;
-}
-
 // ------------------------------------------------------------------ one goes in
 
 type Shown = { line: Line; open?: S["GraphOpen"] };

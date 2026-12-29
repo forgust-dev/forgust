@@ -71,11 +71,11 @@ export function day(d: string): string {
 /** A time of day, on 24 hours: "14:12". */
 export const clock = (at: number | string) => dates(locale(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
 
-/** "today" or "yesterday", when it is: by the calendar, a day the clocks change has not 24 hours. */
+/** "today", "yesterday" or "tomorrow", when it is: by the calendar, a day the clocks change has not 24 hours. */
 function near(at: number, now: number): string | undefined {
   const [day, today] = [at, now].map((t) => new Date(t)).map((d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
   const days = (day - today) / 86_400_000;
-  return days === 0 || days === -1 ? relative(i18next.language, { numeric: "auto" }).format(days, "day") : undefined;
+  return Math.abs(days) <= 1 ? relative(i18next.language, { numeric: "auto" }).format(days, "day") : undefined;
 }
 /** "Dec 23", its year with it when that is not this one. */
 const dated = (at: number, now: number) => ({ day: "numeric", month: "short", year: new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : "numeric" }) as const;
@@ -85,6 +85,13 @@ export const dayName = (at: number, now = Date.now()) => near(at, now) ?? inLoca
 
 /** A day and its time, as one says them now: "yesterday 18:10", "Dec 23, 14:12". */
 export const dayTime = (at: number, now = Date.now()) => i18next.t(near(at, now) ? "day_time" : "date_time", { day: dayName(at, now), time: clock(at) });
+
+/** What is to come, by the day of the week too, which says how far it is: "tomorrow 03:00", "Mon, Jan 4, 06:00"; its
+ *  year only for a day far away. */
+export const nextTime = (at: number, now = Date.now()) =>
+  near(at, now)
+    ? dayTime(at, now)
+    : i18next.t("weekday_time", { day: inLocale(new Date(at), { weekday: "short", day: "numeric", month: "short", year: at - now > 180 * 86_400_000 ? "numeric" : undefined }), time: clock(at) });
 
 /** Several things named in a row: "a, b and c". */
 export const listed = (xs: string[]) => (xs.length < 2 ? xs.join("") : i18next.t("and", { list: xs.slice(0, -1).join(", "), last: xs.at(-1) }));
