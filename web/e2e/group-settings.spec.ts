@@ -61,7 +61,7 @@ test("the palette finds each section of a group's settings", async ({ page }) =>
     await page.keyboard.press("Control+k");
     const dialog = page.getByRole("dialog", { name: "Search" });
     await dialog.locator("input").fill("deploy token");
-    await expect(dialog.getByRole("option").first()).toHaveText("Settings › Machine access");
+    await expect(dialog.getByRole("option", { selected: true })).toHaveText("Settings › Machine access");
     await page.keyboard.press("Enter");
     await at(page, `/found-${k}/-/settings/machine_access`);
     await expect(page.locator("#machine-access")).toBeInViewport();

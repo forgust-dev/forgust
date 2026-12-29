@@ -28,7 +28,8 @@ test("code is found from the repository page, the search page and the palette", 
     await expect(python.locator("mark")).toHaveText(word);
     await expect(python.getByText("Python")).toBeVisible();
     await expect(notes.locator("mark")).toHaveText(word.toUpperCase());
-    await expect(page.getByText(/^in e2e\/code-/)).toBeVisible();
+    const where = page.getByRole("navigation", { name: "Where" });
+    await expect(where.getByRole("button", { name: /^In code \d/ })).toHaveAttribute("aria-pressed", "true");
 
     // exact case, then a regular expression, then a language
     await page.getByRole("button", { name: "Match case" }).click();
@@ -69,13 +70,16 @@ test("code is found from the repository page, the search page and the palette", 
     await at(page, `${web}/-/blob/main/app.py#L2`);
     await expect(page.locator(".code-line.target")).toContainText(word);
 
-    // from the palette: every project
+    // from the palette: this project's code, then every project's
     await page.keyboard.press("Control+k");
     const dialog = page.getByRole("dialog", { name: "Search" });
     await dialog.locator("input").fill(word);
-    await dialog.getByRole("option", { name: /Search all code for/ }).click();
+    await dialog.getByRole("option", { name: /^Code in code \d+/ }).click();
     await expect(page).toHaveURL(/scope=code/);
-    await expect(page.getByRole("region", { name: /Notes\.txt/ })).toBeVisible();
+    await expect(notes).toBeVisible();
+    await where.getByRole("button", { name: "Everywhere" }).click();
+    await expect(page).toHaveURL(/scope=code&in=everywhere/);
+    await expect(notes).toBeVisible();
     // the other tabs still search titles
     await page.getByRole("button", { name: /^Projects/ }).click();
     await expect(page.getByText(`Nothing has “${word}” in its title.`)).toBeVisible();

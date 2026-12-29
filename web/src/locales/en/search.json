@@ -63,12 +63,11 @@
     },
     "issue": "Issue #{{iid}}",
     "merge_request": "Merge request !{{iid}}",
+    "search_for": "Search for “{{term}}”",
     "code_in_folder": "Search the code in {{folder}}/ for “{{term}}”",
     "code_in_folder_on": "Search the code in {{folder}}/ on {{branch}} for “{{term}}”",
     "code_in_project": "Search {{project}}'s code for “{{term}}”",
     "code_in_project_on": "Search {{project}}'s code on {{branch}} for “{{term}}”",
-    "code_all": "Search all code for “{{term}}”",
-    "everything": "Search everything for “{{term}}”",
     "more_one": "{{count}} more",
     "more_many": "{{count}} more",
     "more_other": "{{count}} more",
@@ -86,10 +85,8 @@
       "move": "<keys/> move",
       "section": "<keys/> section",
       "open": "<keys/> open",
-      "all": "<keys/> search all",
       "folder": "<keys/> search this folder",
-      "here": "<keys/> search code here",
-      "code": "<keys/> search code"
+      "here": "<keys/> search code here"
     }
   },
   "page": {
@@ -97,6 +94,7 @@
     "field": "Search…",
     "empty": "Search the titles of the issues, merge requests and projects you can see, and the code of their default branches.",
     "what": "What",
+    "where": "Where",
     "state": "State",
     "about": {
       "issues": {
@@ -127,6 +125,12 @@
       "projects": "No project matches “{{term}}”."
     },
     "nothing": "Nothing has “{{term}}” in its title. <a>Search the code</a> instead.",
+    "nothing_in": "Nothing in {{place}} has “{{term}}” in its title. <a>Search the code</a> instead.",
+    "nothing_in_titles": "Nothing in {{place}} has “{{term}}” in its title.",
+    "gone": {
+      "project": "The project this search was for is no longer here, or you cannot see it. <a>Search everywhere</a> instead.",
+      "group": "The group this search was for is no longer here, or you cannot see it. <a>Search everywhere</a> instead."
+    },
     "by": "by {{name}}",
     "filter": {
       "issues": {
@@ -168,8 +172,6 @@
     "file": "File name",
     "language": "Language",
     "any_language": "Any language",
-    "in": "in {{place}}",
-    "everywhere": "Search everywhere",
     "not_indexed_one": "{{count}} project is not indexed yet: its code will be found once the index has caught up.",
     "not_indexed_many": "{{count}} projects are not indexed yet: their code will be found once the index has caught up.",
     "not_indexed_other": "{{count}} projects are not indexed yet: their code will be found once the index has caught up.",
@@ -216,5 +218,11 @@
     "branch_gone": "No longer exists (deleted or merged).",
     "branch": "Branch<default> · default</default><protected> · <icon/> protected</protected>",
     "committed": "{{who}} committed {{when}}"
+  },
+  "place": {
+    "in": "In {{place}}",
+    "everywhere": "Everywhere",
+    "code_in": "Code in {{place}}",
+    "all_code": "All code"
   }
 }

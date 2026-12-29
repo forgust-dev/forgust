@@ -63,12 +63,11 @@
     },
     "issue": "Ticket #{{iid}}",
     "merge_request": "Merge request !{{iid}}",
+    "search_for": "Chercher « {{term}} »",
     "code_in_folder": "Chercher « {{term}} » dans le code de {{folder}}/",
     "code_in_folder_on": "Chercher « {{term}} » dans le code de {{folder}}/ sur {{branch}}",
     "code_in_project": "Chercher « {{term}} » dans le code de {{project}}",
     "code_in_project_on": "Chercher « {{term}} » dans le code de {{project}} sur {{branch}}",
-    "code_all": "Chercher « {{term}} » dans tout le code",
-    "everything": "Chercher « {{term}} » partout",
     "more_one": "{{count}} de plus",
     "more_many": "{{count}} de plus",
     "more_other": "{{count}} de plus",
@@ -86,10 +85,8 @@
       "move": "<keys/> se déplacer",
       "section": "<keys/> section",
       "open": "<keys/> ouvrir",
-      "all": "<keys/> chercher partout",
       "folder": "<keys/> chercher dans ce dossier",
-      "here": "<keys/> chercher dans le code du projet",
-      "code": "<keys/> chercher dans le code"
+      "here": "<keys/> chercher dans le code du projet"
     }
   },
   "page": {
@@ -97,6 +94,7 @@
     "field": "Rechercher…",
     "empty": "Cherchez dans les titres des tickets, merge requests et projets que vous pouvez voir, et dans le code de leurs branches par défaut.",
     "what": "Type de résultat",
+    "where": "Où chercher",
     "state": "État",
     "about": {
       "issues": {
@@ -127,6 +125,12 @@
       "projects": "Aucun projet ne correspond à « {{term}} »."
     },
     "nothing": "Aucun titre ne contient « {{term}} ». <a>Cherchez plutôt dans le code</a>.",
+    "nothing_in": "Dans {{place}}, aucun titre ne contient « {{term}} ». <a>Cherchez plutôt dans le code</a>.",
+    "nothing_in_titles": "Dans {{place}}, aucun titre ne contient « {{term}} ».",
+    "gone": {
+      "project": "Le projet de cette recherche n’existe plus, ou vous ne pouvez pas le voir. <a>Cherchez plutôt partout</a>.",
+      "group": "Le groupe de cette recherche n’existe plus, ou vous ne pouvez pas le voir. <a>Cherchez plutôt partout</a>."
+    },
     "by": "par {{name}}",
     "filter": {
       "issues": {
@@ -168,8 +172,6 @@
     "file": "Nom du fichier",
     "language": "Langage",
     "any_language": "Tous les langages",
-    "in": "dans {{place}}",
-    "everywhere": "Chercher partout",
     "not_indexed_one": "{{count}} projet n’est pas encore indexé : son code sera trouvé une fois l’index à jour.",
     "not_indexed_many": "{{count}} de projets ne sont pas encore indexés : leur code sera trouvé une fois l’index à jour.",
     "not_indexed_other": "{{count}} projets ne sont pas encore indexés : leur code sera trouvé une fois l’index à jour.",
@@ -216,5 +218,11 @@
     "branch_gone": "N’existe plus (supprimée ou fusionnée).",
     "branch": "Branche<default> · par défaut</default><protected> · <icon/> protégée</protected>",
     "committed": "commité par {{who}} {{when}}"
+  },
+  "place": {
+    "in": "Dans {{place}}",
+    "everywhere": "Partout",
+    "code_in": "Dans le code de {{place}}",
+    "all_code": "Dans tout le code"
   }
 }

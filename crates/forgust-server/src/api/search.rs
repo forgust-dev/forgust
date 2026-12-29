@@ -1,6 +1,6 @@
-//! Searching the instance (M7): projects, issues and merge requests by title,
-//! only what the viewer may see (`forgust_db::search`); and the text of the
-//! code, at `/search/code` (`code_search`).
+//! Searching the instance (M7), or one project or group of it: projects, issues and
+//! merge requests by title, only what the viewer may see (`forgust_db::search`); and the
+//! text of the code, at `/search/code` (`code_search`).
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -9,7 +9,9 @@ use forgust_db::search::{self as sdb, Counts, ItemHit};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::auth::{ClientIp, Viewer};
+use super::{group_for, project_for};
+use crate::auth::authz::{GroupAction, ProjectAction};
+use crate::auth::{ClientIp, Principal, Viewer};
 use crate::code_search::search as code;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -23,8 +25,26 @@ pub struct SearchQuery {
     scope: Option<String>,
     /// For issues and merge requests: opened, closed, merged or all (default)
     state: Option<String>,
+    /// Only in this project (id or full path): its issues and merge requests.
+    project_id: Option<String>,
+    /// Only in this group and its subgroups (id or full path).
+    group_id: Option<String>,
     page: Option<i64>,
     per_page: Option<i64>,
+}
+
+/// Where a search looks: the project or the group asked for, which the caller may see. What they
+/// may read in it (issues but not merge requests, for a Guest) is up to each query.
+async fn place(state: &AppState, v: &Principal, project: Option<&str>, group: Option<&str>) -> ApiResult<sdb::Place> {
+    let project_id = match project {
+        Some(id) => Some(project_for(state, v, id, ProjectAction::Read).await?.id),
+        None => None,
+    };
+    let group = match group {
+        Some(id) => Some(forgust_db::like_escape(&group_for(state, v, id, GroupAction::Read).await?.full_path)),
+        None => None,
+    };
+    Ok(sdb::Place { project_id, group })
 }
 
 /// A project found: what its row in any list of projects shows.
@@ -46,8 +66,15 @@ pub struct ProjectHit {
 }
 
 /// The projects found, their stars counted in one query.
-async fn projects_found(state: &AppState, viewer: sdb::Viewer, pattern: &str, limit: i64, offset: i64) -> ApiResult<Vec<ProjectHit>> {
-    let found = sdb::projects(&state.db, viewer, pattern, limit, offset).await?;
+async fn projects_found(
+    state: &AppState,
+    viewer: sdb::Viewer,
+    at: &sdb::Place,
+    pattern: &str,
+    limit: i64,
+    offset: i64,
+) -> ApiResult<Vec<ProjectHit>> {
+    let found = sdb::projects(&state.db, viewer, at, pattern, limit, offset).await?;
     let ids: Vec<i64> = found.iter().map(|p| p.id).collect();
     let stars = forgust_db::stars::counts(&state.db, &ids).await?;
     Ok(found
@@ -76,7 +103,8 @@ pub struct SearchResults {
     pub merge_requests: Vec<ItemHit>,
 }
 
-/// Search projects, issues and merge requests by title, only what the caller may see (`scope`, `state`, paging).
+/// Search projects, issues and merge requests by title, only what the caller may see (`scope`, `state`, paging):
+/// everywhere, or in one project (`project_id`) or one group and its subgroups (`group_id`).
 #[utoipa::path(get, path = "/api/v1/search", responses((status = 200, body = SearchResults)), tag = "projects")]
 pub async fn search(State(state): State<AppState>, Viewer(v): Viewer, Query(q): Query<SearchQuery>) -> ApiResult<Json<SearchResults>> {
     let term = q.q.trim();
@@ -96,7 +124,8 @@ pub async fn search(State(state): State<AppState>, Viewer(v): Viewer, Query(q): 
     }
     let (per, offset) = super::page_window(q.page.unwrap_or(1), q.per_page.unwrap_or(20));
     let issue_state = if st == "merged" { "none" } else { st };
-    let counts = sdb::counts(&state.db, viewer, &pattern).await?;
+    let at = place(&state, &v, q.project_id.as_deref(), q.group_id.as_deref()).await?;
+    let counts = sdb::counts(&state.db, viewer, &at, &pattern).await?;
     let scope = if asked == "first" {
         // the counts ignore the state: a merged filter leaves issues out, which have none
         let kinds: &[(&str, i64)] = &[("issues", counts.issues), ("merge_requests", counts.merge_requests), ("projects", counts.projects)];
@@ -108,13 +137,13 @@ pub async fn search(State(state): State<AppState>, Viewer(v): Viewer, Query(q): 
     let (limit, offset) = if scope == "all" { (5, 0) } else { (per, offset) };
     let mut out = SearchResults { scope: scope.to_owned(), counts, projects: vec![], issues: vec![], merge_requests: vec![] };
     if matches!(scope, "all" | "projects") {
-        out.projects = projects_found(&state, viewer, &pattern, limit, offset).await?;
+        out.projects = projects_found(&state, viewer, &at, &pattern, limit, offset).await?;
     }
     if matches!(scope, "all" | "issues") {
-        out.issues = sdb::issues(&state.db, viewer, &pattern, issue_state, limit, offset).await?;
+        out.issues = sdb::issues(&state.db, viewer, &at, &pattern, issue_state, limit, offset).await?;
     }
     if matches!(scope, "all" | "merge_requests") {
-        out.merge_requests = sdb::merge_requests(&state.db, viewer, &pattern, st, limit, offset).await?;
+        out.merge_requests = sdb::merge_requests(&state.db, viewer, &at, &pattern, st, limit, offset).await?;
     }
     Ok(Json(out))
 }

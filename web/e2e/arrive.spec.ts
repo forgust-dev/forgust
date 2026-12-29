@@ -317,7 +317,7 @@ test("while a page is on its way: a double click goes there once, a search that 
       await page.keyboard.press("Control+k");
       const search = page.getByRole("dialog", { name: "Search" });
       await search.locator("input").fill(name);
-      await expect(search.getByRole("option").filter({ hasText: name }).filter({ hasNotText: "Search" })).toBeVisible();
+      await expect(search.getByRole("option").filter({ hasText: name })).toBeVisible();
       await page.keyboard.press("Escape");
       await page.goBack();
       await at(page, `${web}/-/issues`);

@@ -3798,11 +3798,42 @@ details[open] > summary:not(.markdown *)::before {
 .palette-input:focus {
   outline: none;
 }
-.palette-list {
+.palette-results {
+  display: flex;
   /* the window keeps its height as less is found: its foot stays at the bottom */
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.palette-list {
   flex: 1 1 auto;
   overflow-y: auto;
   padding: 6px;
+}
+/* where to search for what is typed, the nearest first: on one line, over what is found, always in view */
+.palette-where {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.palette-where .palette-item {
+  gap: 7px;
+  width: auto;
+  max-width: 100%;
+  height: var(--control-h-sm);
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.palette-where .palette-item.active {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  color: var(--accent-ink);
 }
 .palette-item {
   display: flex;
@@ -3825,6 +3856,10 @@ details[open] > summary:not(.markdown *)::before {
 .palette-item svg {
   flex: none;
   color: var(--text-faint);
+}
+/* how an issue or a merge request stands, in its color as in their lists */
+.palette-item .state-mark svg {
+  color: inherit;
 }
 .palette-empty {
   padding: 18px;
@@ -3895,8 +3930,10 @@ details[open] > summary:not(.markdown *)::before {
 .palette-busy {
   text-align: right;
 }
+/* a phone has no such keys */
 @media (max-width: 640px) {
-  .palette-foot {
+  .palette-foot,
+  .palette-where .palette-hint {
     display: none;
   }
 }
@@ -15443,19 +15480,6 @@ a.chart-timeline-mark:focus-visible {
 .code-search-filters input {
   max-width: 100%;
 }
-/* where the search looks (a project or a group): as tall as the inputs beside it */
-.code-search-filters .pill {
-  height: var(--control-h);
-  padding: 0 2px 0 10px;
-  border-radius: var(--radius);
-  color: var(--text);
-  font-size: 13px;
-}
-.code-search-filters .pill .icon-btn {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
-}
 .code-search-filters .btn[aria-pressed="true"],
 .graph-legend .btn[aria-pressed="true"],
 .smart-tools .btn[aria-pressed="true"] {
@@ -15500,8 +15524,22 @@ mark {
   box-shadow: 0 0 0 1px var(--warn-soft);
 }
 /* the search page's own field: the page is for it */
+/* what is searched for, then where, the nearest first: under it where there is no room beside it */
+.search-page-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
 .search-page-field .search-field {
   width: 640px;
+  max-width: 100%;
+}
+.search-page-field .scope-chips {
+  min-width: 0;
+}
+.search-page-field .scope-chips button {
+  max-width: 260px;
 }
 .search-page-field .search-field input {
   height: 38px;

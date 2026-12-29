@@ -42,7 +42,7 @@ async function plain(page: Page, within: string, data: string[]) {
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
       for (let n: Node | null = root; n; n = walk.nextNode()) {
         if (n instanceof Text) {
-          if (!n.parentElement?.closest("style, script, code, pre, kbd, .markdown, .cm-editor, .hs-x, .log, .diff-tree")) out.push(n.data);
+          if (!n.parentElement?.closest("style, script, code, pre, kbd, .markdown, .cm-editor, .hs-x, .code-hit-chunk, .log, .diff-tree")) out.push(n.data);
         } else if (n instanceof Element && !n.closest(".markdown")) for (const a of ["title", "aria-label", "placeholder", "alt", "aria-valuetext", "aria-description"]) if (n.hasAttribute(a)) out.push(n.getAttribute(a)!);
       }
     }
@@ -267,7 +267,7 @@ const PAGES: [string, string, string[], boolean?][] = [
   ["a project's settings", `${P}/-/settings`, ["", "/repository", "/merge_requests"], true],
   ["a project's settings for its pipelines and beyond", `${P}/-/settings`, ["/ci_cd", "/automation", "/machine_access", "/integrations"], true],
   ["a group", "/e2e", ["", "/-/analytics", "/-/members", "/-/settings", "/-/settings/organization", "/-/settings/ci_cd", "/-/settings/automation", "/-/settings/machine_access", "/-/settings/integrations"], true],
-  ["projects, search and what is new", "", ["/dashboard/projects", "/dashboard/groups", "/explore", "/search?q=cart", "/search?q=cart&type=code", "/new/project", "/new/group", "/import", "/root"]],
+  ["projects, search and what is new", "", ["/dashboard/projects", "/dashboard/groups", "/explore", "/search?q=cart", "/search?q=cart&scope=code", "/search?q=cart&project_id=e2e%2Fshop", "/search?q=cart&project_id=e2e%2Fshop&in=organization", "/new/project", "/new/group", "/import", "/root"]],
   ["the admin area", "/admin", ["", "/health", "/users", "/projects", "/storage", "/runners", "/actions", "/dependency-updates"], true],
   ["the admin area's settings", "/admin", ["/security-scanning", "/ai-review", "/smart-view", "/settings", "/secret-storage", "/jobs", "/backups", "/audit"], true],
   ["your settings", "/profile", ["", "/keys", "/gpg_keys", "/tokens", "/assistants", "/security", "/sessions", "/notifications", "/appearance"], true],

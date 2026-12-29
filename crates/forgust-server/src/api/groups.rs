@@ -108,7 +108,7 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
         can_create_subgroup: crate::auth::authz::asking(can_group(&state, &p, GroupAction::CreateSubgroup, &ns)).await?,
         can_admin: crate::auth::authz::asking(can_group(&state, &p, GroupAction::Admin, &ns)).await?,
         access_level: access::name(level).into(),
-        ancestors: ancestors.iter().map(|a| Breadcrumb { id: a.id, name: a.name.clone(), full_path: a.full_path.clone() }).collect(),
+        ancestors: ancestors.iter().map(Breadcrumb::from).collect(),
         policy,
         registry: crate::registry::address(&state, &ns.full_path),
         packages: crate::packages::addresses(&state, &project, &project),
