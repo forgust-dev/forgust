@@ -4865,8 +4865,13 @@ details[open] > summary:not(.markdown *)::before {
 .decision-row .row-icon.late {
   color: var(--danger);
 }
+/* a long name (a tag's) takes more lines, in the title and in the button, which leaves the title half the row */
+.decision-row .row-title {
+  overflow-wrap: anywhere;
+}
 .decision-row .btn {
   flex: none;
+  max-width: 45%;
 }
 /* on a phone its words take the width: what it offers under them, putting it away at their right */
 @media (max-width: 600px) {
@@ -4879,6 +4884,7 @@ details[open] > summary:not(.markdown *)::before {
   .decision-row > .btn {
     grid-area: 2 / 2;
     justify-self: start;
+    max-width: 100%;
   }
   .decision-row > .icon-btn {
     grid-area: 1 / 3;
