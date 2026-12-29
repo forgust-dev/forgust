@@ -30,12 +30,12 @@ function answers(page: Page) {
   });
   return async () => {
     await Promise.all(reading);
-    return [...said].sort((a, b) => b.length - a.length);
+    return [...said];
   };
 }
 
-/** What `within` shows, or says on hover and to screen readers, in plain letters. */
-async function plain(page: Page, within: string, data: string[]) {
+/** What `within` shows, or says on hover and to screen readers, in plain letters, but for what the server answered. */
+async function plain(page: Page, within: string, said: () => Promise<string[]>, known: string[] = []) {
   const texts = await page.evaluate((within) => {
     const out: string[] = [];
     for (const root of document.querySelectorAll(within)) {
@@ -48,6 +48,8 @@ async function plain(page: Page, within: string, data: string[]) {
     }
     return out;
   }, within);
+  // read after the page (an answer that came in between would be taken for words of its own), the longest first
+  const data = [...(await said()), ...known].sort((a, b) => b.length - a.length);
   return [
     ...new Set(
       texts.filter((t) => {
@@ -102,11 +104,11 @@ test("Home says nothing outside the catalogs, all it can say on it", async ({ pa
   await page.goto("/");
   await expect(page.locator(".decide-card")).toBeVisible();
   await expect(page.locator("#projects")).toBeVisible();
-  expect.soft(await plain(page, "body", await said())).toEqual([]);
+  expect.soft(await plain(page, "body", said)).toEqual([]);
   // the done to-dos, then what an empty Home says
   await page.locator("#todos .link-btn").first().click();
   await expect(page.getByText("Task 5")).toBeVisible();
-  expect.soft(await plain(page, "body", await said())).toEqual([]);
+  expect.soft(await plain(page, "body", said)).toEqual([]);
 
   await page.unrouteAll();
   await page.route("**/api/v1/user/work", (r) => r.fulfill({ json: { todos_pending: 0, review_requests: [], your_merge_requests: [], assigned_merge_requests: [], assigned_issues: [] } }));
@@ -115,7 +117,7 @@ test("Home says nothing outside the catalogs, all it can say on it", async ({ pa
   await page.goto("/");
   await expect(page.locator(".list-page h1").first()).toBeVisible();
   await expect(page.locator(".list-page .spinner")).toHaveCount(0);
-  expect.soft(await plain(page, "body", await said())).toEqual([]);
+  expect.soft(await plain(page, "body", said)).toEqual([]);
 });
 
 test("the frame says nothing outside the catalogs, on a project, a group, the admin area and your settings", async ({ page }) => {
@@ -133,19 +135,19 @@ test("the frame says nothing outside the catalogs, on a project, a group, the ad
   for (; round < rounds.length; round++) {
     await page.goto(P);
     await expect(page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar .side-note").first()).toBeVisible();
-    expect.soft(await plain(page, frame, await said()), `notes, round ${round + 1}`).toEqual([]);
+    expect.soft(await plain(page, frame, said), `notes, round ${round + 1}`).toEqual([]);
   }
   for (const path of [`${P}/-/issues`, `${P}/-/branches`, `${P}/-/settings`, `${P}/-/settings/ci_cd`, "/e2e", "/e2e/-/settings", "/admin", "/admin/users", "/profile", "/dashboard/projects"]) {
     await page.goto(path);
     await expect(page.locator("main h1, main h2").first()).toBeAttached();
-    expect.soft(await plain(page, frame, await said()), path).toEqual([]);
+    expect.soft(await plain(page, frame, said), path).toEqual([]);
   }
   // what opens from the top bar
   await page.goto("/");
   for (const button of [page.locator(".avatar-btn"), page.locator("header.topbar .lucide-plus").locator(".."), page.locator("header.topbar .lucide-bell").locator("..")]) {
     await button.click();
     await page.waitForTimeout(250);
-    expect.soft(await plain(page, "body", await said())).toEqual([]);
+    expect.soft(await plain(page, "body", said)).toEqual([]);
     await page.keyboard.press("Escape");
   }
 });
@@ -173,7 +175,7 @@ test("issues, labels and milestones say nothing outside the catalogs", async ({ 
   );
   // names of the test's own, which the mocked notes hold
   const names = ["ann", "bob", "cyd", "root", "Root"];
-  const check = async (what: string) => expect.soft(await plain(page, "body", [...(await said()), ...names]), what).toEqual([]);
+  const check = async (what: string) => expect.soft(await plain(page, "body", said, names), what).toEqual([]);
   const open = async (path: string) => {
     await page.goto(`${P}/-/${path}`);
     await expect(page.locator("main h1").first()).toBeAttached();
@@ -230,7 +232,7 @@ async function reads(page: Page, paths: string[], forms = false) {
   // whom and what the seed names; a log's sections, a commit's message proposed, what the server says
   const seed = ["root", "Root", "e2e", "E2E", "shop", "Shop", "main", "cart"];
   const check = async (what: string) => {
-    const read = async () => (await plain(page, "body", ["Executing \"step_script\" stage of the job script", "Preparing environment", "Update README.md", "Delete long.txt", "Merge !1 first: a stack merges from the bottom up", ...(await said()), ...seed])).filter((t) => /[a-z]{3}/i.test([...TYPED, NAMES, ...FINE, /\b(root|e2e|shop|main|cart)\b/gi].reduce((t, x) => t.replace(x, " "), t)));
+    const read = async () => (await plain(page, "body", said, ["Executing \"step_script\" stage of the job script", "Preparing environment", "Update README.md", "Delete long.txt", "Merge !1 first: a stack merges from the bottom up", ...seed])).filter((t) => /[a-z]{3}/i.test([...TYPED, NAMES, ...FINE, /\b(root|e2e|shop|main|cart)\b/gi].reduce((t, x) => t.replace(x, " "), t)));
     // what is loading still counts as said once its answer is in
     let left = await read();
     for (let i = 0; i < 3 && left.length; i++) {
@@ -303,7 +305,7 @@ test("a job, a commit and Ctrl+K say nothing outside the catalogs", async ({ pag
   await expect(page.locator("main h1").first()).toBeAttached();
   await page.keyboard.press("Control+k");
   await expect(page.locator(".palette input")).toBeVisible();
-  expect.soft((await plain(page, ".palette", await said())).filter((t) => !/^(root|main|e2e|shop|Tab|Web IDE)$/i.test(t))).toEqual([]);
+  expect.soft((await plain(page, ".palette", said)).filter((t) => !/^(root|main|e2e|shop|Tab|Web IDE)$/i.test(t))).toEqual([]);
 });
 
 test("what a registry holds says nothing outside the catalogs", async ({ page, request }) => {
@@ -327,7 +329,7 @@ test.describe("signed out", () => {
     for (const path of ["/login", "/users/sign_up", "/forgot-password", "/reset-password?token=x", "/verify-email?token=x"]) {
       await page.goto(path);
       await expect(page.locator(".auth-card, h1").first()).toBeVisible();
-      expect.soft(await plain(page, "body", await said()), path).toEqual([]);
+      expect.soft(await plain(page, "body", said), path).toEqual([]);
     }
   });
 });
