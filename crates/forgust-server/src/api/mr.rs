@@ -473,6 +473,37 @@ pub async fn merge(
     Ok(Json(mr::merge(&state, &p0, &p, &m, opts).await?))
 }
 
+#[derive(Deserialize, Default, ToSchema)]
+#[serde(default)]
+pub struct RevertBody {
+    /// The branch to undo it on; none: the one it was merged into.
+    pub branch: Option<String>,
+    /// The commit's message, in place of the one Forgust writes.
+    pub message: Option<String>,
+    /// The new branch's name, in place of the one Forgust gives it.
+    pub source_branch: Option<String>,
+}
+
+/// Undo a merged merge request: a commit on a new branch, and a merge request that brings it.
+#[utoipa::path(post, path = "/api/v1/projects/{id}/merge_requests/{iid}/revert", request_body = RevertBody, responses((status = 200, body = crate::services::replay::Replayed)), tag = "merge_requests")]
+pub async fn revert(
+    State(state): State<AppState>,
+    SignedIn(_, p0): SignedIn,
+    Path((id, iid)): Path<(String, i64)>,
+    Json(req): Json<RevertBody>,
+) -> ApiResult<Json<crate::services::replay::Replayed>> {
+    let (p, m) = load(&state, &p0, &id, iid, ProjectAction::ReadCode).await?;
+    let onto = req.branch.as_deref().unwrap_or(&m.target_branch);
+    let asked = crate::services::replay::Asked {
+        onto,
+        message: req.message.as_deref(),
+        source: req.source_branch.as_deref(),
+        ..Default::default()
+    };
+    let done = crate::services::replay::revert_merge_request(&state, &p0, &p, &m, asked).await?;
+    done.map(Json).map_err(|f| ApiError::conflict(f.short(onto)))
+}
+
 /// Rebase an open merge request's source branch onto its target; answers the new `head_sha`.
 #[utoipa::path(post, path = "/api/v1/projects/{id}/merge_requests/{iid}/rebase", responses((status = 200)), tag = "merge_requests")]
 pub async fn rebase(

@@ -295,6 +295,7 @@
     },
     "backport_asked": "asked for a backport to {{target}} once this is merged",
     "backport_off": "canceled the backport to {{target}}",
+    "revert_opened": "opened {{ref}}, which reverts this",
     "backport_opened": "opened {{ref}}, the backport to {{target}}"
   },
   "and": "{{list}} and {{last}}",

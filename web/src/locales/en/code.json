@@ -161,6 +161,18 @@
     "empty_merge": "This merge brought nothing new: what it merged was already there.",
     "empty": "This commit changes no file."
   },
+  "replay": {
+    "revert": "Revert",
+    "cherry_pick": "Cherry-pick",
+    "revert_onto": "Branch to undo it on",
+    "cherry_pick_onto": "Branch to take it to",
+    "choose": "Choose a branch",
+    "hint": "It opens a merge request into that branch: nothing changes there until it is merged.",
+    "names": "Commit message and branch name",
+    "message": "Commit message",
+    "source": "New branch",
+    "empty": "Left empty, Forgust writes it."
+  },
   "refs": {
     "updated": "updated {{when}} by {{name}}",
     "from": "From",

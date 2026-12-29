@@ -14,6 +14,7 @@ import { useCiLive } from "../../shell/live";
 import { StatusIcon } from "./ci/Status";
 import { SignatureBadge, useSignatures } from "./Signatures";
 import { ReachOf, reachQuery } from "./reach";
+import { ReplayButton } from "./Replay";
 import { usePageTitle } from "../../shell/title";
 import { chunk } from "../../lazy";
 import { withWords } from "../../i18n";
@@ -280,9 +281,17 @@ export function Commit({ ctx, sha }: { ctx: Ctx; sha: string }) {
                 ))}
                 <ReachOf ctx={ctx} of={{ commit: commit.id }} />
                 <span className="grow" />
-                <Link to={`${ctx.web}/-/tree/${commit.id}`} className="btn">
-                  <FolderCode size={15} /> {t("commit.browse")}
-                </Link>
+                <div className="detail-actions" style={{ marginTop: 0 }}>
+                  {ctx.p.can_write_repository && commit.parents.length > 0 && (
+                    <>
+                      <ReplayButton ctx={ctx} how="revert" path={`${ctx.base}/commits/${commit.id}`} branch={ctx.p.default_branch ?? undefined} />
+                      <ReplayButton ctx={ctx} how="cherry_pick" path={`${ctx.base}/commits/${commit.id}`} />
+                    </>
+                  )}
+                  <Link to={`${ctx.web}/-/tree/${commit.id}`} className="btn">
+                    <FolderCode size={15} /> {t("commit.browse")}
+                  </Link>
+                </div>
               </div>
             </header>
             <PagedDiff

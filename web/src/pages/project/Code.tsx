@@ -61,17 +61,17 @@ export function useResolved(ctx: Ctx, refAndPath: string, keep = false) {
 const SHA = /^[0-9a-f]{4,64}$/i;
 
 /** Chooses a branch or a tag, from a list that narrows as one types; or a commit typed there, or a name the
- *  list is too short to hold. */
-export function RefField({ ctx, value, label, placeholder, onChange }: { ctx: Ctx; value: string; label: string; placeholder?: string; onChange: (ref: string) => void }) {
+ *  list is too short to hold. `only` branches: what takes a merge request. */
+export function RefField({ ctx, value, label, placeholder, only, onChange }: { ctx: Ctx; value: string; label: string; placeholder?: string; only?: "branches"; onChange: (ref: string) => void }) {
   const { t } = useTranslation("code");
   const branches = useBranches(ctx, { later: true }).data ?? [];
-  const tags = useTags(ctx, { later: true }).data ?? [];
+  const tags = useTags(ctx, { enabled: !only, later: true }).data ?? [];
   const options = [
     ...branches.map((b) => ({ value: b.name, label: b.name, group: t("branches.title") })),
     ...tags.filter((x) => !branches.some((b) => b.name === x.name)).map((x) => ({ value: x.name, label: x.name, group: t("tags.title") })),
   ];
   // what is read now, when it is neither: a commit
-  if (value && !options.some((o) => o.value === value)) options.unshift({ value, label: refName(value), group: t("ref.commit") });
+  if (value && !options.some((o) => o.value === value)) options.unshift({ value, label: refName(value), group: only ? t("branches.title") : t("ref.commit") });
   const full = Math.max(branches.length, tags.length) >= REFS;
   return (
     <Combobox
@@ -82,8 +82,8 @@ export function RefField({ ctx, value, label, placeholder, onChange }: { ctx: Ct
       label={label}
       title={value || undefined}
       placeholder={placeholder}
-      filter={t("ref.example")}
-      typed={(q) => (SHA.test(q) ? { value: q, label: q, group: t("ref.commit") } : full ? { value: q, label: q, group: t("ref.typed") } : undefined)}
+      filter={t(only ? "branches.name" : "ref.example")}
+      typed={(q) => (!only && SHA.test(q) ? { value: q, label: q, group: t("ref.commit") } : full ? { value: q, label: q, group: t("ref.typed") } : undefined)}
     />
   );
 }

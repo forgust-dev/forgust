@@ -21,7 +21,7 @@ type Details = Record<string, unknown>;
  *  (`<why>: {{reason}}</why>`): those it has. */
 type Way = { way?: string; count?: number; values?: Record<string, string>; parts?: Partial<Record<Part, boolean>> };
 type Part = (typeof PARTS)[number];
-const PARTS = ["main", "now", "push", "vouched", "why"] as const;
+const PARTS = ["main", "now", "push", "via", "vouched", "why"] as const;
 
 /** The details a sentence can say as they are (`{{name}}`). */
 const SAID = ["branch", "client", "command", "direction", "environment", "file", "from", "group", "host", "issue", "key", "method", "name", "package", "path", "project", "provider", "reason", "repository", "tag", "task", "text", "title", "tool", "url", "version"] as const;
@@ -61,6 +61,12 @@ const byOwner = (_: Details, self: boolean): Way => ({ way: self ? "self" : "oth
 const byKind = (d: Details): Way => ({ way: oneOf(d.kind, ["passkey"], "security_key") });
 const byRole = (level: unknown): Way => (n(level) === 0 ? { way: "nobody" } : { way: "roles", values: { role: role(level) } });
 const byEnabled = (d: Details): Way => ({ way: d.enabled === true || d.enabled === "true" ? "on" : "off" });
+/** A revert's or a cherry-pick's: of a commit or a merge request, through one it opened or not. */
+const replayed = (d: Details): Way => ({
+  way: d.merge_request != null ? "mr" : "commit",
+  values: { sha: s(d.commit).slice(0, 8), ref: `!${s(d.opened)}` },
+  parts: { via: d.opened != null },
+});
 const byCount = (d: Details): Way => ({ count: n(d.count) });
 
 /** The actions with more to say than their details as they are. `self`: the account it is about
@@ -130,6 +136,8 @@ const WAYS: Record<string, (d: Details, self: boolean) => Way> = {
 
   // code
   web_commit: (d) => (d.files != null ? { way: "files", count: n(d.files) } : { way: "plain" }),
+  change_reverted: replayed,
+  change_cherry_picked: replayed,
   repository_read: (d) => (d.via === "archive" ? { way: "archive" } : { way: "git", values: { protocol: d.via === "ssh" ? "SSH" : "HTTPS" } }),
 
   // built-in tools

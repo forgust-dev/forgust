@@ -41,6 +41,7 @@ import { FactWords, SmartCard, askWords, smartTo } from "./MrSmartCard";
 import { SmartLine, StillRead } from "./MrSmartLine";
 import { FileNames, andSome } from "./mapWords";
 import { offered, stillRead } from "./mrSmart";
+import { ReplayButton } from "./Replay";
 import { ReachLine, goesOn, reachQuery } from "./reach";
 import { clashesQuery, mrCommitsQuery, useAskToReview, useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners, useMrLines, useMrSmart } from "./mrQueries";
 import { useListAddress } from "../../components/listAddress";
@@ -455,7 +456,9 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
               }
               title={m.title}
               words={
-                canEdit &&
+                m.state === "merged" ? (
+                  ctx.p.can_write_repository && <ReplayButton ctx={ctx} how="revert" path={path} branch={m.target_branch} />
+                ) : canEdit &&
                 (m.state === "opened" ? (
                   <button className="btn" onClick={() => act(() => api.post(`${path}/close`), t("page.closed_done"))}>
                     <GitPullRequestClosed size={14} /> {t("page.close")}

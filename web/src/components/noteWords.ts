@@ -84,6 +84,7 @@ const FORMS: [RegExp, (m: RegExpExecArray) => string | undefined][] = [
   [/^asked for a backport to (`.+`) once this is merged$/, (m) => t("note.backport_asked", { target: m[1] })],
   [/^canceled the backport to (`.+`)$/, (m) => t("note.backport_off", { target: m[1] })],
   [/^opened (!\d+), the backport to (`.+`)$/, (m) => t("note.backport_opened", { ref: m[1], target: m[2] })],
+  [/^opened (!\d+), which reverts this$/, (m) => t("note.revert_opened", { ref: m[1] })],
   // "`main`", which SystemText shows as a branch
   [/^merged into (`.+`) \(([0-9a-f]+)\)$/, (m) => t("note.merged", { target: m[1], sha: m[2] })],
   // the version a push made is for its link (`pushOf`), not to be read

@@ -3660,6 +3660,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/merge_requests/{iid}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo a merged merge request: a commit on a new branch, and a merge request that brings it. */
+        post: operations["revert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/merge_requests/{iid}/reviewers/{user_id}/rerequest": {
         parameters: {
             query?: never;
@@ -4812,6 +4829,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repository/commits/{sha}/cherry_pick": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take a commit to another branch: through a merge request, or with `direct` on the branch itself. */
+        post: operations["cherry_pick_commit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repository/commits/{sha}/diff": {
         parameters: {
             query?: never;
@@ -4823,6 +4857,23 @@ export interface paths {
         get: operations["commit_diff"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repository/commits/{sha}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo a commit on a branch: through a merge request, or with `direct` on the branch itself. */
+        post: operations["revert_commit"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12873,6 +12924,28 @@ export interface components {
              */
             onboarding: boolean;
         };
+        ReplayBody: {
+            /** @description The branch it is for. */
+            branch: string;
+            /** @description Commit on that branch itself, when its rules let you push there. */
+            direct?: boolean;
+            /** @description The commit's message, in place of the one Forgust writes. */
+            message?: string | null;
+            /** @description The new branch's name, in place of the one Forgust gives it. */
+            source_branch?: string | null;
+        };
+        /** @description What a revert or a cherry-pick made. */
+        Replayed: {
+            /** @description The branch that commit is on. */
+            branch: string;
+            /** @description The commit it made. */
+            commit: string;
+            /**
+             * Format: int64
+             * @description The merge request opened from that branch; none when it went straight to the one chosen.
+             */
+            merge_request?: number | null;
+        };
         /** @description Lines of code at a commit: the files the language bar counts. */
         RepoLines: {
             commit: string;
@@ -13021,6 +13094,23 @@ export interface components {
             };
             /** @description Needed again once the import has ended (its token was erased). */
             token?: string | null;
+        };
+        RevertBody: {
+            /**
+             * @description The branch to undo it on; none: the one it was merged into.
+             * @default null
+             */
+            branch: string | null;
+            /**
+             * @description The commit's message, in place of the one Forgust writes.
+             * @default null
+             */
+            message: string | null;
+            /**
+             * @description The new branch's name, in place of the one Forgust gives it.
+             * @default null
+             */
+            source_branch: string | null;
         };
         Reviewer: components["schemas"]["UserBrief"] & {
             /**
@@ -19919,6 +20009,29 @@ export interface operations {
             };
         };
     };
+    revert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Replayed"];
+                };
+            };
+        };
+    };
     rerequest_review: {
         parameters: {
             query?: never;
@@ -21775,6 +21888,29 @@ export interface operations {
             };
         };
     };
+    cherry_pick_commit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplayBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Replayed"];
+                };
+            };
+        };
+    };
     commit_diff: {
         parameters: {
             query?: never;
@@ -21790,6 +21926,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Diff"];
+                };
+            };
+        };
+    };
+    revert_commit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplayBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Replayed"];
                 };
             };
         };

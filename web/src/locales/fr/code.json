@@ -161,6 +161,18 @@
     "empty_merge": "Cette fusion n’a rien apporté de nouveau : ce qu’elle a fusionné était déjà là.",
     "empty": "Ce commit ne modifie aucun fichier."
   },
+  "replay": {
+    "revert": "Annuler ces changements",
+    "cherry_pick": "Cherry-pick",
+    "revert_onto": "Branche où les annuler",
+    "cherry_pick_onto": "Branche où l’apporter",
+    "choose": "Choisir une branche",
+    "hint": "Une merge request est ouverte vers cette branche : rien n’y change avant sa fusion.",
+    "names": "Message de commit et nom de la branche",
+    "message": "Message de commit",
+    "source": "Nouvelle branche",
+    "empty": "Laissé vide, Forgust l’écrit."
+  },
   "refs": {
     "updated": "mise à jour {{when}} par {{name}}",
     "from": "À partir de",

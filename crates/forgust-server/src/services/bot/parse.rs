@@ -23,6 +23,7 @@ pub enum Kind {
     Merge,
     Rebase,
     Backport,
+    Revert,
     /// AI commands (ADR-0032): run by the AI review job, where it is on.
     Review,
     Describe,
@@ -30,7 +31,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 18] = [
+    pub const ALL: [Kind; 19] = [
         Kind::Assign,
         Kind::Unassign,
         Kind::Label,
@@ -46,6 +47,7 @@ impl Kind {
         Kind::Merge,
         Kind::Rebase,
         Kind::Backport,
+        Kind::Revert,
         Kind::Review,
         Kind::Describe,
         Kind::Ask,
@@ -68,6 +70,7 @@ impl Kind {
             Kind::Merge => "merge",
             Kind::Rebase => "rebase",
             Kind::Backport => "backport",
+            Kind::Revert => "revert",
             Kind::Review => "review",
             Kind::Describe => "describe",
             Kind::Ask => "ask",
@@ -110,6 +113,7 @@ impl Kind {
             Kind::Merge => "Merge when every check passes (or add to the merge train)",
             Kind::Rebase => "Rebase the source branch onto the target",
             Kind::Backport => "Carry over to release branches once merged, a merge request each",
+            Kind::Revert => "Undo it once merged, in another merge request",
             Kind::Review => "AI review of the changes, in line comments",
             Kind::Describe => "AI-suggested title and description, to apply",
             Kind::Ask => "Ask the AI a question about the changes",
@@ -119,7 +123,7 @@ impl Kind {
     /// Makes commits or pipelines in someone's name: run as the commenter,
     /// with their own rights, which `.forgust/bot.toml` cannot widen.
     pub fn as_commenter(self) -> bool {
-        matches!(self, Kind::Retest | Kind::Merge | Kind::Rebase | Kind::Backport) || self.ai()
+        matches!(self, Kind::Retest | Kind::Merge | Kind::Rebase | Kind::Backport | Kind::Revert) || self.ai()
     }
 
     /// Runs the AI review job: offered only where AI review is on.
@@ -134,7 +138,8 @@ impl Kind {
 
     /// Makes sense on merge requests only.
     pub fn merge_request_only(self) -> bool {
-        matches!(self, Kind::Cc | Kind::Hold | Kind::Unhold | Kind::Retest | Kind::Merge | Kind::Rebase | Kind::Backport) || self.ai()
+        matches!(self, Kind::Cc | Kind::Hold | Kind::Unhold | Kind::Retest | Kind::Merge | Kind::Rebase | Kind::Backport | Kind::Revert)
+            || self.ai()
     }
 }
 
