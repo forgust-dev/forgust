@@ -260,11 +260,12 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: The VMs
         # in a cgroup of their own to share out, as a service has with `Delegate=yes`
+        # (cargo by its path: systemd-run looks it up in sudo's PATH, not in the unit's)
         run: |
           sudo systemd-run --pipe --wait --quiet --property=Delegate=yes --uid="$(id -u)" --gid="$(id -g)" \
             --working-directory="$PWD" --setenv=PATH="$PATH" --setenv=HOME="$HOME" --setenv=CARGO_PROFILE_DEV_DEBUG="$CARGO_PROFILE_DEV_DEBUG" \
             --setenv=FORGUST_TEST_MICROVM="$FORGUST_TEST_MICROVM" --setenv=FORGUST_TEST_CGROUP=1 \
-            cargo test -p forgust-runner --lib microvm -- --ignored --test-threads=2
+            "$(command -v cargo)" test -p forgust-runner --lib microvm -- --ignored --test-threads=2
       - name: Pipelines in them
         run: cargo test -p forgust-server --test m29_docker_executor micro_vms -- --nocapture --test-threads=2
 
