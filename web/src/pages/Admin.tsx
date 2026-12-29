@@ -31,7 +31,7 @@ export function Admin() {
   const { user } = useSession();
   const loc = useLocation();
   // on a phone, what opens on the overview elsewhere is the list of the area's pages
-  const all = useMenuPage(loc.pathname.replace(/^\/admin\/?/, "")) && !!user?.is_admin;
+  const all = useMenuPage(loc.pathname.replace(/^\/admin\/?/, ""), `/admin/${ADMIN_FIRST}`) && !!user?.is_admin;
   usePageTitle(user?.is_admin && !all ? adminTitle(loc.pathname) : null);
   if (!user?.is_admin) return <NotFound />;
   if (all)

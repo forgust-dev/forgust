@@ -7,7 +7,8 @@ import { test, expect, P, at, freshProject, isMobile } from "./fixtures";
 test.beforeEach(({ page }) => test.skip(!isMobile(page), "a phone's menu"));
 
 const bar = (page: Page) => page.locator(".bottom-bar");
-const entry = (page: Page, name: string) => bar(page).getByRole("link", { name, exact: true });
+// an entry's name goes on with what it has to say, if anything ("Issues: 1 assigned to you")
+const entry = (page: Page, name: string) => bar(page).getByRole("link", { name: new RegExp(`^${name}( ?:|$)`) });
 const held = (page: Page) => page.locator(".held-pages.open");
 const tabs = (page: Page) => page.locator(".page-tabs a");
 
@@ -95,15 +96,15 @@ test("an entry held shows its pages: the finger slides to one, and lifts there",
   const issues = entry(page, "Issues");
 
   await finger.down(issues);
-  await expect(held(page).getByRole("link")).toHaveText(["Issues", "Milestones", "Labels"]);
+  await expect(held(page).getByRole("link")).toHaveText([/^Issues/, /^Milestones/, /^Labels/]);
   await finger.to(held(page).getByRole("link", { name: "Labels" }));
   await expect(held(page).locator(".over")).toHaveText("Labels");
   await finger.to(held(page).getByRole("link", { name: "Milestones" }));
-  await expect(held(page).locator(".over")).toHaveText("Milestones");
+  await expect(held(page).locator(".over")).toHaveText(/^Milestones/);
   await finger.up();
   await at(page, `${P}/-/milestones`);
   await expect(held(page)).toHaveCount(0);
-  await expect(page.locator(".page-tabs a.active")).toHaveText("Milestones");
+  await expect(page.locator(".page-tabs a.active")).toHaveText(/^Milestones/);
 
   // lifted elsewhere, or after going nowhere: nothing is opened
   await finger.down(issues);
@@ -172,6 +173,67 @@ test("the settings open on the list of their pages, and each of those leads back
   await list.getByRole("link", { name: "SSH keys" }).click();
   await at(page, "/profile/keys");
   await expect(page.locator(".phone-back")).toHaveText("Your settings");
+});
+
+test("what is typed in the settings is not lost: sliding to a page asks, holding does not, a narrower window keeps it", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto(`${P}/-/settings`);
+  const about = page.getByRole("textbox", { name: "Description" });
+  await about.fill("not saved yet");
+  // the window gets a phone's width: the form stays, at its own address, with the way to the list
+  await page.setViewportSize({ width: 390, height: 844 });
+  await at(page, `${P}/-/settings/general`);
+  await expect(page.locator(".phone-back")).toHaveText("Settings");
+  await expect(about).toHaveValue("not saved yet");
+
+  const leaves = page.getByRole("alertdialog", { name: "Leave without saving?" });
+  // with a mouse too, whose button lifted is a click wherever it is
+  const over = async (on: Locator) => {
+    const b = (await on.boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 });
+  };
+  await over(entry(page, "Issues"));
+  await page.mouse.down();
+  await expect(held(page)).toBeVisible();
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  await expect(leaves).toHaveCount(0);
+  await page.mouse.down();
+  await expect(held(page)).toBeVisible();
+  await over(held(page).getByRole("link", { name: "Labels" }));
+  await expect(held(page).locator(".over")).toHaveText("Labels");
+  await page.mouse.up();
+  await expect(leaves).toBeVisible();
+  await expect(held(page)).toHaveCount(0);
+  await leaves.getByRole("button", { name: "Cancel" }).click();
+  await at(page, `${P}/-/settings/general`);
+  await expect(about).toHaveValue("not saved yet");
+  await page.locator(".phone-back").click();
+  await leaves.getByRole("button", { name: "Leave the page" }).click();
+  await at(page, /\/-\/settings$/);
+  await expect(page.locator(".menu-page")).toBeVisible();
+});
+
+test("the page on screen, chosen again: its top, More closed, nothing more to go back through", async ({ page }) => {
+  await page.goto(`${P}/-/issues`);
+  await expect(tabs(page).first()).toBeVisible();
+  const steps = () => page.evaluate(() => window.history.length);
+  const before = await steps();
+  const sheet = page.getByRole("dialog", { name: "More in Shop" });
+  await bar(page).getByRole("button", { name: /^More/ }).click();
+  await expect(sheet.getByRole("link", { name: "Settings" })).toBeInViewport();
+  await entry(page, "Issues").click();
+  await expect(sheet.getByRole("link", { name: "Settings" })).not.toBeInViewport();
+  await page.evaluate(() => (document.body.style.minHeight = "4000px"));
+  await page.evaluate(() => window.scrollTo(0, 900));
+  const finger = await Finger.of(page);
+  await finger.down(entry(page, "Issues"));
+  await finger.to(held(page).getByRole("link", { name: "Issues" }));
+  await finger.up();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(held(page)).toHaveCount(0);
+  await at(page, `${P}/-/issues`);
+  expect(await steps()).toBe(before);
 });
 
 test("a list under its section's tabs: its states are chips, its main action ends the row of its filters", async ({ page }) => {

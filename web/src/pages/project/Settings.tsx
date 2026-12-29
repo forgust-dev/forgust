@@ -60,11 +60,11 @@ export function ProjectSettings({ ctx, page }: { ctx: Ctx; page: string }) {
   const { t } = useTranslation("nav");
   useHashSection();
   const { hash } = useLocation();
-  const all = useMenuPage(page);
   const found = settingsPage(page);
-  if (!found) return <NotFound />;
   // an old link to a section that moved: follow it
-  const moved = movedTo(SETTINGS_SECTIONS, found.slug, hash);
+  const moved = found && movedTo(SETTINGS_SECTIONS, found.slug, hash);
+  const all = useMenuPage(moved ?? page, `${ctx.web}/-/${settingsPath("")}`);
+  if (!found) return <NotFound />;
   if (moved != null) return <Navigate to={`${ctx.web}/-/settings/${moved}`} replace />;
   // an archived project's Owner has the general one alone
   if (all && ctx.p.can_admin) return <MenuPage title={t("menu.settings")} pages={settingsItems(ctx.p)} />;

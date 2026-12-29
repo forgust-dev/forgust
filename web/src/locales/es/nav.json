@@ -58,15 +58,15 @@
     "repository": "Ramas y tags protegidos, reglas de push, replicación",
     "merge_requests": "Comprobaciones de fusión, aprobaciones",
     "ci_cd": "Runners, variables, entornos, Pages",
-    "automation": "Actualizaciones de dependencias, seguridad, revisión por IA",
+    "automation": "Actualizaciones de dependencias, análisis de seguridad, revisión por IA",
     "machine_access": "Claves y tokens para servidores y scripts",
     "integrations": "Webhooks, métricas"
   },
   "group_settings_about": {
     "general": "Nombre, imagen, visibilidad, zona de peligro",
-    "organization": "Reglas para sus proyectos, almacenamiento",
+    "organization": "Almacenamiento, reglas para sus proyectos",
     "ci_cd": "Runners, variables",
-    "automation": "Actualizaciones de dependencias, seguridad",
+    "automation": "Actualizaciones de dependencias, análisis de seguridad",
     "machine_access": "Tokens para servidores y scripts",
     "integrations": "Webhooks"
   },

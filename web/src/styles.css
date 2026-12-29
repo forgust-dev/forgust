@@ -3626,7 +3626,11 @@ details[open] > summary:not(.markdown *)::before {
   position: static;
   align-self: center;
 }
-.page-tabs + .page {
+.page-tabs .side-add > .icon-btn {
+  width: 32px;
+  height: 32px;
+}
+.page-tabs ~ .page {
   padding-top: 14px;
 }
 .phone-back {
@@ -3638,7 +3642,7 @@ details[open] > summary:not(.markdown *)::before {
   font-size: 14px;
   font-weight: 500;
 }
-.phone-back + .page {
+.phone-back ~ .page {
   padding-top: 4px;
 }
 @media (max-width: 600px) {
@@ -11978,15 +11982,15 @@ a.flow-block:hover {
   flex-wrap: wrap;
   gap: 6px;
 }
-.page-tabs + .page .tabs {
+.page-tabs ~ .page .tabs {
   gap: 6px;
   margin: 0;
   box-shadow: none;
 }
-.page-tabs + .page .list-toolbar > .tabs {
+.page-tabs ~ .page .list-toolbar > .tabs {
   flex: 0 1 auto;
 }
-.page-tabs + .page .tabs :is(a, button),
+.page-tabs ~ .page .tabs :is(a, button),
 .scope-chips button {
   display: inline-flex;
   align-items: center;
@@ -12006,12 +12010,12 @@ a.flow-block:hover {
     border-color 120ms ease,
     color 120ms ease;
 }
-.page-tabs + .page .tabs :is(a, button):hover,
+.page-tabs ~ .page .tabs :is(a, button):hover,
 .scope-chips button:hover {
   border-color: var(--border-strong);
   color: var(--text);
 }
-.page-tabs + .page .tabs .active,
+.page-tabs ~ .page .tabs .active,
 .scope-chips button[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
   background: var(--accent-soft);
@@ -12883,26 +12887,18 @@ a.label-chip:hover {
   margin-left: auto;
   margin-bottom: 6px;
 }
-.toolbar-end > .search-field {
+/* the search and the main action: one box in a small window alone (below), which takes them to the next line together */
+.toolbar-find {
+  display: contents;
+}
+:is(.toolbar-end, .toolbar-find) > .search-field {
   flex: 0 4 280px;
   min-width: 140px;
-}
-.toolbar-find {
-  display: flex;
-  flex: 0 4 auto;
-  gap: 8px;
-}
-.toolbar-find > .search-field {
-  flex: 0 1 280px;
-  min-width: 140px;
-}
-.toolbar-find > .btn {
-  flex: none;
 }
 .toolbar-end > .select {
   min-width: 120px;
 }
-.toolbar-end > .btn {
+:is(.toolbar-end, .toolbar-find) > .btn {
   flex: none;
 }
 /* no tabs' rule to stand on */
@@ -13038,6 +13034,10 @@ a.label-chip:hover {
   .toolbar-end .search-field,
   .toolbar-find {
     flex: 1 1 160px;
+  }
+  .toolbar-find {
+    display: flex;
+    gap: 8px;
   }
   .toolbar-end > .select {
     flex: 1 1 130px;

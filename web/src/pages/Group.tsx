@@ -263,10 +263,10 @@ function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string 
   const { t } = useTranslation(["group", "nav", "settings"]);
   useHashSection();
   const { hash } = useLocation();
-  const all = useMenuPage(page);
   const found = groupSettingsPage(group, page);
+  const moved = found && movedTo(groupSettingsSections(group), found.slug, hash);
+  const all = useMenuPage(moved ?? page, `/${group.full_path}/-/${settingsPath("")}`);
   if (!found) return <NotFound />;
-  const moved = movedTo(groupSettingsSections(group), found.slug, hash);
   if (moved != null) return <Navigate to={`/${group.full_path}/-/settings/${moved}`} replace />;
   if (all) return <MenuPage title={t("nav:menu.settings")} pages={groupSettingsItems(group)} />;
   switch (found.slug) {

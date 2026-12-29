@@ -249,7 +249,8 @@ function ContextSwitcher({
       <BMenu.Portal>
         <BMenu.Positioner className="positioner" side="bottom" align="start" sideOffset={6}>
           <BMenu.Popup className="dropdown switcher-menu">
-            <SwitchLink to="/" icon={<Home size={15} />} label={t("menu.home")} />
+            {/* signed out, Home is only the way in: what is public */}
+            {user ? <SwitchLink to="/" icon={<Home size={15} />} label={t("menu.home")} /> : <SwitchLink to="/explore" icon={<Compass size={15} />} label={t("menu.explore")} />}
             {/* the groups it sits in, from the top: the breadcrumbs start after the card */}
             {ancestors.map((a) => (
               <SwitchLink key={a.id} to={`/${a.full_path}`} icon={<Tile name={a.name} group />} label={a.name} title={a.full_path} />

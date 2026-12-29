@@ -65,7 +65,7 @@ export function Profile() {
   const at = profilePage(loc.pathname);
   const label = at && t(`nav:profile.${at.path || "profile"}`);
   // on a phone, what opens on the profile elsewhere is the list of these pages
-  const all = useMenuPage(loc.pathname.replace(/^\/profile\/?/, ""));
+  const all = useMenuPage(loc.pathname.replace(/^\/profile\/?/, ""), `/profile/${PROFILE_FIRST}`);
   usePageTitle(all ? null : label ? t("page_title", { page: label }) : t("nav:your_settings"));
   const title = label ?? t("nav:your_settings");
   const named = useNamed(title);

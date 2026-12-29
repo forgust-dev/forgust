@@ -59,7 +59,7 @@
   },
   "group_settings_about": {
     "general": "Name, picture, visibility, danger zone",
-    "organization": "Rules for its projects, storage",
+    "organization": "Storage, rules for its projects",
     "ci_cd": "Runners, variables",
     "automation": "Dependency updates, security scans",
     "machine_access": "Tokens for servers and scripts",

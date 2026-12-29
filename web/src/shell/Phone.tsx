@@ -28,7 +28,7 @@ function BarDot({ note }: { note?: SideNote }) {
 const Said = ({ note }: { note?: SideNote }) => (note ? <span className="visually-hidden">: {note.text}</span> : null);
 
 /** An entry of the bar, or a page of the one held (`strip`, `over`: under the finger). */
-function BarLink({ item, note, strip, over, holds }: { item: Item; note?: SideNote; strip?: boolean; over?: boolean; holds?: boolean }) {
+function BarLink({ item, note, strip, over, holds, onChosen }: { item: Item; note?: SideNote; strip?: boolean; over?: boolean; holds?: boolean; onChosen: () => void }) {
   const { pathname, search } = useLocation();
   const on = isCurrent(item, useHeading());
   const pf = usePrefetch(item.prefetch ?? null, item.to);
@@ -43,6 +43,7 @@ function BarLink({ item, note, strip, over, holds }: { item: Item; note?: SideNo
       aria-current={on ? "page" : undefined}
       title={item.short && item.short !== item.label ? item.label : undefined}
       onClick={(e) => {
+        onChosen();
         // the page on screen, asked for again: its top
         if (new URL(item.to, window.location.origin).pathname !== new URL(pathname, window.location.origin).pathname) return;
         if (!search) e.preventDefault();
@@ -67,17 +68,16 @@ const HOLD_SLOP = 10;
 type Held = { key: string; label: string; pages: Item[]; from: number };
 
 /**
- * An entry held: its pages show over the bar, and the finger slides to the one it wants. Lifted there, it
- * goes; lifted without having slid, they stay, to be tapped; anywhere else, they go. `find`: what an entry
- * holds, by its key (`data-holds`). The handlers are the bar's, for all its entries.
+ * An entry held: its pages show over the bar, and the finger slides to the one it wants. Lifted there, it is
+ * a tap on it; lifted without having slid, they stay, to be tapped; anywhere else, they go. `find`: what an
+ * entry holds, by its key (`data-holds`). The handlers are the bar's, for all its entries.
  */
 function useHold(find: (key: string) => Pick<Held, "label" | "pages"> | undefined) {
-  const go = useNavigate();
   const { pathname } = useLocation();
   const [held, setHeld] = useState<Held | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const press = useRef<{ id: number; x: number; y: number; wait: number; open: boolean; slid: boolean } | null>(null);
-  // the click a finger's lift ends with, once it held the entry: not a tap on it
+  // the click a lift ends with, once it held the entry: not a tap on it
   const swallow = useRef(false);
   const strip = useRef<HTMLElement>(null);
   const close = () => setHeld(null);
@@ -86,7 +86,6 @@ function useHold(find: (key: string) => Pick<Held, "label" | "pages"> | undefine
     press.current = null;
     setOver(null);
   };
-  const under = (e: PointerEvent) => document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-to]")?.dataset.to ?? null;
   useEffect(close, [pathname]);
   // left open: a press anywhere else closes them, and so does Escape
   useEffect(() => {
@@ -100,7 +99,58 @@ function useHold(find: (key: string) => Pick<Held, "label" | "pages"> | undefine
       window.removeEventListener("keydown", key);
     };
   }, [held]);
-  useEffect(() => letGo, []);
+  // followed on the window: a mouse goes out of the bar, and that click is stopped before the page hears it
+  // (a form with changes not saved asks before it is left, UnsavedGuard)
+  useEffect(() => {
+    const mine = (e: globalThis.PointerEvent) => (press.current?.id === e.pointerId ? press.current : null);
+    const under = (e: globalThis.PointerEvent) => document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-to]");
+    const on = {
+      pointerdown: () => {
+        swallow.current = false;
+      },
+      pointermove: (e: globalThis.PointerEvent) => {
+        const p = mine(e);
+        if (!p) return;
+        const far = Math.hypot(e.clientX - p.x, e.clientY - p.y) > HOLD_SLOP;
+        if (!p.open) {
+          if (far) letGo();
+          return;
+        }
+        if (far) p.slid = true;
+        setOver(under(e)?.dataset.to ?? null);
+      },
+      pointerup: (e: globalThis.PointerEvent) => {
+        const p = mine(e);
+        if (!p) return;
+        letGo();
+        if (!p.open) return;
+        if (p.slid) {
+          under(e)?.click();
+          close();
+        }
+        swallow.current = true;
+      },
+      pointercancel: (e: globalThis.PointerEvent) => {
+        const p = mine(e);
+        if (!p) return;
+        if (p.open) close();
+        letGo();
+      },
+      click: (e: globalThis.MouseEvent) => {
+        // (a key's own click has no detail)
+        if (!swallow.current || e.detail === 0) return;
+        swallow.current = false;
+        e.preventDefault();
+        e.stopPropagation();
+      },
+    };
+    const each = (what: "addEventListener" | "removeEventListener") => Object.entries(on).forEach(([type, does]) => window[what](type, does as EventListener, true));
+    each("addEventListener");
+    return () => {
+      each("removeEventListener");
+      letGo();
+    };
+  }, []);
   return {
     held,
     over,
@@ -108,7 +158,6 @@ function useHold(find: (key: string) => Pick<Held, "label" | "pages"> | undefine
     close,
     handlers: {
       onPointerDown: (e: PointerEvent<HTMLElement>) => {
-        swallow.current = false;
         const entry = (e.target as Element).closest<HTMLElement>("[data-holds]");
         if (!entry || !e.isPrimary || e.button !== 0) return;
         const { x, width } = entry.getBoundingClientRect();
@@ -118,43 +167,12 @@ function useHold(find: (key: string) => Pick<Held, "label" | "pages"> | undefine
           const what = find(key);
           if (!what || !press.current) return;
           press.current.open = true;
-          swallow.current = true;
           setHeld({ key, ...what, from: ((x + width / 2 - bar.x) / bar.width) * 100 });
           // felt where the phone can (its own long press is), as the pages come
           if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(8);
         }, HOLD_MS);
         letGo();
         press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, wait, open: false, slid: false };
-      },
-      onPointerMove: (e: PointerEvent) => {
-        const p = press.current;
-        if (!p || p.id !== e.pointerId) return;
-        const far = Math.hypot(e.clientX - p.x, e.clientY - p.y) > HOLD_SLOP;
-        if (!p.open) {
-          if (far) letGo();
-          return;
-        }
-        if (far) p.slid = true;
-        setOver(under(e));
-      },
-      onPointerUp: (e: PointerEvent) => {
-        const p = press.current;
-        if (!p || p.id !== e.pointerId) return;
-        const to = p.open && p.slid ? under(e) : null;
-        letGo();
-        if (to) go(to);
-        if (p.open && p.slid) close();
-      },
-      onPointerCancel: () => {
-        if (press.current?.open) close();
-        letGo();
-      },
-      onClickCapture: (e: MouseEvent) => {
-        // (a key's own click has no detail)
-        if (!swallow.current || e.detail === 0) return;
-        swallow.current = false;
-        e.preventDefault();
-        e.stopPropagation();
       },
       // the phone's own menu of a link, in the place of ours
       onContextMenu: (e: MouseEvent) => {
@@ -172,9 +190,9 @@ function HeldPages({ ref, held, over, notes, onChosen }: { ref: Ref<HTMLElement>
   if (!last) return null;
   const n = last.pages.length;
   return (
-    <nav ref={ref} className={`held-pages${held ? " open" : ""}`} aria-label={last.label} inert={!held} onClick={onChosen} style={{ "--columns": n > 5 ? Math.ceil(n / 2) : n, "--from": `${last.from}%` } as CSSProperties}>
+    <nav ref={ref} className={`held-pages${held ? " open" : ""}`} aria-label={last.label} inert={!held} style={{ "--columns": n > 5 ? Math.ceil(n / 2) : n, "--from": `${last.from}%` } as CSSProperties}>
       {last.pages.map((it) => (
-        <BarLink key={it.to} item={it} strip over={over === it.to} note={sectionNote(it, notes)} />
+        <BarLink key={it.to} item={it} strip over={over === it.to} note={sectionNote(it, notes)} onChosen={onChosen} />
       ))}
     </nav>
   );
@@ -241,7 +259,7 @@ export function PhoneBar({ items, notes, label }: { items: Item[]; notes: Record
       <HeldPages ref={strip} held={held} over={over} notes={notes} onChosen={close} />
       <nav className="bottom-bar" aria-label={label} {...handlers}>
         {shown.map((it) => (
-          <BarLink key={it.to + it.label} item={it} note={sectionNote(it, notes)} holds={hasSubMenu(it)} />
+          <BarLink key={it.to + it.label} item={it} note={sectionNote(it, notes)} holds={hasSubMenu(it)} onChosen={() => setMore(false)} />
         ))}
         {rest.length > 0 && <MoreButton ref={moreBtn} rest={rest} note={restNote} open={more} onClick={() => setMore(!more)} />}
       </nav>
@@ -326,12 +344,22 @@ function PageTabs({ section, at, notes }: { section: Item; at: Item; notes: Reco
   );
 }
 
-/** Whether a settings area opened at its own address shows the list of its pages: on a phone, which has no menu
- *  beside its first one, unless the address says a section of that one (`#storage`). */
-export function useMenuPage(at: string) {
+/** Whether a settings area opened at its own address (`at`: "") shows the list of its pages: on a phone, which
+ *  has no menu beside its first one. That one stays where the address says a section of it (`#storage`), and
+ *  where the window gets narrow over it, with what is typed there: at the address of its own (`first`), which
+ *  leads back to the list, and asks first when something is not saved. */
+export function useMenuPage(at: string, first: string) {
   const narrow = useNarrow();
   const { hash } = useLocation();
-  return narrow && !at && !hash;
+  const go = useNavigate();
+  const beside = useRef(false);
+  const stays = narrow && !at && (!!hash || beside.current);
+  useEffect(() => {
+    if (at) beside.current = false;
+    else if (!narrow) beside.current = true;
+    if (stays) go(first + hash, { replace: true });
+  }, [at, narrow, stays]);
+  return narrow && !at && !stays;
 }
 
 /** That list: each page, and what it holds. */
