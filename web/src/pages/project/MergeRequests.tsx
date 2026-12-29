@@ -222,7 +222,7 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
   // then: one already in it is passed over (yours, the server passes over)
   const counted = !from && !yours && !!into && into === ctx.p.default_branch;
   const details = useBranchPage(ctx, "", 1, counted && !!attention.data && !!branches.data);
-  const merged = new Set(counted ? (details.data ?? []).filter((b) => b.ahead === 0 || b.merged).map((b) => b.name) : []);
+  const merged = new Set(counted ? (details.data ?? []).filter((b) => b.ahead === 0).map((b) => b.name) : []);
   const latest = (branches.data ?? [])
     .filter((b) => free(b.name) && !merged.has(b.name))
     .sort((a, b) => (b.commit?.committed_at ?? 0) - (a.commit?.committed_at ?? 0));

@@ -443,8 +443,9 @@ async fn long_lists_are_told_whole(pool: sqlx::PgPool) {
     let found = c.ok_get(&format!("{base}/tags?search=v1&per_page=5")).await;
     assert_eq!((&found[0]["name"], found.as_array().unwrap().len()), (&serde_json::json!("v1"), 5));
     assert_eq!(c.ok_get(&format!("{base}/tags?per_page=100&page=3")).await.as_array().unwrap().len(), 60);
-    // a menu's: whole, in one request
+    // a menu's: whole, in one request; with what each one takes to work out, a hundred
     assert_eq!(c.ok_get(&format!("{base}/tags?per_page=1000")).await.as_array().unwrap().len(), 260);
+    assert_eq!(c.ok_get(&format!("{base}/tags?per_page=1000&details=true")).await.as_array().unwrap().len(), 100);
 }
 
 const REPO: &str = "acme/platform/api";
@@ -528,37 +529,39 @@ async fn branches_are_sorted_for_whoever_looks(pool: sqlx::PgPool) {
         }
         (names(&g["mine"]["branches"]), names(&g["active"]["branches"]), names(&g["merged"]["branches"]), g["quiet"].as_u64().unwrap())
     };
-    let done = ["feat/by-hand", "feat/merged", "feat/squashed", "stacked"].map(String::from).to_vec();
+    // main has their work; not what is in `epic` alone
+    let done = ["feat/by-hand", "feat/merged", "feat/squashed"].map(String::from).to_vec();
     let list = |l: &[&str]| l.iter().map(|n| n.to_string()).collect::<Vec<_>>();
     // the owner pushed one, wrote one, opened the merge request of one
     assert_eq!(
         groups(&owner).await,
         (
             list(&["feat/opened", "feat/pushed", "feat/wrote"]),
-            list(&["develop", "epic", "feat/again", "feat/kept", "feat/new", "feat/theirs"]),
+            list(&["develop", "epic", "feat/again", "feat/kept", "feat/new", "feat/theirs", "stacked"]),
             done.clone(),
             1
         )
     );
-    // what one pushed is one's own, however old its commit is; the branches everybody merges into are nobody's
+    // what one pushed is one's own, however old its commit is, until it is merged or somebody else asks for its merge;
+    // the branches everybody merges into are nobody's
     assert_eq!(
         groups(&dev).await,
         (
-            list(&["feat/again", "feat/new", "feat/opened", "feat/theirs", "feat/wrote", "old/spike"]),
-            list(&["develop", "epic", "feat/kept", "feat/pushed"]),
+            list(&["feat/again", "feat/new", "feat/theirs", "feat/wrote", "old/spike"]),
+            list(&["develop", "epic", "feat/kept", "feat/opened", "feat/pushed", "stacked"]),
             done.clone(),
             0
         )
     );
     let (mine, active, ..) = groups(&rep).await;
-    assert_eq!((mine.len(), active.len()), (0, 9));
+    assert_eq!((mine.len(), active.len()), (0, 10));
 
     // a group whole, a page at a time, searched
     let of = async |c: &Client, which: &str| names(&c.ok_get(&format!("{api}/repository/branches?{which}")).await);
     assert_eq!(of(&owner, "group=merged").await, done);
     assert_eq!(of(&owner, "group=quiet").await, ["old/spike"]);
-    assert_eq!(of(&owner, "group=merged&search=feat").await, done[..3]);
-    assert_eq!(of(&owner, "group=merged&per_page=3&page=2").await.len(), 1);
+    assert_eq!(of(&owner, "group=merged&search=squash").await, done[2..]);
+    assert_eq!(of(&owner, "group=merged&per_page=2&page=2").await.len(), 1);
     let seen = owner.ok_get(&format!("{api}/repository/branches?group=merged&details=true")).await;
     let by = |name: &str| seen.as_array().unwrap().iter().find(|b| b["name"] == name).unwrap().clone();
     assert_eq!(
@@ -566,15 +569,15 @@ async fn branches_are_sorted_for_whoever_looks(pool: sqlx::PgPool) {
         (Some("feat/squashed"), Value::Null)
     );
 
-    // deleted together, but for what changed since they were seen: one was pushed to, another has a merge
-    // request open; and one that never was merged
+    // deleted together, but for what changed since they were seen, one that was pushed to; one whose work is in another
+    // branch than main; and one that never was merged
     commit("feat/by-hand", "feat/by-hand", &[]).await;
     send("dana", "feat/by-hand").await;
-    owner.ok_post(&format!("{api}/merge_requests"), json!({ "source_branch": "stacked", "title": "Stacked, into main" })).await;
-    let theirs = must(git(&work, &["rev-parse", "feat/theirs"]).await);
     let mut asked: Vec<Value> =
         seen.as_array().unwrap().iter().map(|b| json!({ "name": b["name"], "commit": b["commit"]["id"] })).collect();
-    asked.push(json!({ "name": "feat/theirs", "commit": theirs }));
+    for name in ["feat/theirs", "stacked"] {
+        asked.push(json!({ "name": name, "commit": must(git(&work, &["rev-parse", name]).await) }));
+    }
     let delete = format!("{api}/repository/merged_branches/delete");
     assert_eq!(rep.post(&delete, json!({ "branches": asked })).await.0, 403);
     let answer = dev.ok_post(&delete, json!({ "branches": asked })).await;
@@ -596,6 +599,79 @@ async fn branches_are_sorted_for_whoever_looks(pool: sqlx::PgPool) {
     let again = dev.ok_post(&delete, json!({ "branches": asked })).await;
     assert_eq!(sorted(&again["deleted"]), Vec::<String>::new());
     assert_eq!(srv.audit_events("merged_branches_deleted").await.len(), 1);
+}
+
+/// Whether `main` has a branch's work is asked of git, whatever a merge request says: where that one went, what became
+/// of the branch it went into since, and how it was merged.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_branch_is_done_once_main_has_its_work(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, proj) = org_project(&owner).await;
+    let api = format!("/api/v1/projects/{proj}");
+    let work = srv.work_dir("landed");
+    seed_repo(&work).await;
+    let push = async |args: &[&str]| {
+        let url = srv.http_url("olivia", REPO);
+        must(git(&work, &[&["push", "-q", &url], args].concat()).await);
+        wait_jobs(&srv.state).await;
+    };
+    let commit = async |name: &str, from: &str| {
+        must(git(&work, &["checkout", "-q", "-B", name, from]).await);
+        std::fs::write(work.join(format!("{}.md", name.replace('/', "-"))), name).unwrap();
+        must(git(&work, &["add", "."]).await);
+        must(git(&work, &["commit", "-q", "-m", name]).await);
+    };
+    let merge = async |name: &str, into: &str, method: &str| {
+        let m =
+            owner.ok_post(&format!("{api}/merge_requests"), json!({ "source_branch": name, "target_branch": into, "title": name })).await;
+        owner.ok_post(&format!("{api}/merge_requests/{}/merge", m["iid"]), json!({ "method": method })).await;
+        wait_jobs(&srv.state).await;
+    };
+    // a branch: whether it is among those main has the work of, how far ahead of main it is, where it was merged
+    let of = async |name: &str| {
+        let list = async |which: &str| owner.ok_get(&format!("{api}/repository/branches?details=true&search={name}{which}")).await;
+        let (b, done) = (list("").await[0].clone(), !list("&group=merged").await.as_array().unwrap().is_empty());
+        assert_eq!(b["name"], name);
+        (done, b["ahead"].as_u64().unwrap(), b["merged"]["into"].as_str().map(String::from))
+    };
+    let into = |name: &str| Some(name.to_string());
+
+    let made = ["develop", "feat/staged", "feat/reset", "feat/lost", "feat/rebased", "feat/scheduled"];
+    for name in made {
+        commit(name, "main").await;
+    }
+    push(&[&["main", "main:staging", "main:preview"], &made[..]].concat()).await;
+    merge("feat/reset", "staging", "squash").await;
+    merge("feat/staged", "staging", "squash").await;
+    merge("feat/lost", "preview", "merge").await;
+    // in another branch: said, but main does not have it
+    assert_eq!(of("feat/staged").await, (false, 1, into("staging")));
+    assert_eq!(of("feat/lost").await, (false, 1, into("preview")));
+    // then in main too, by a second merge request: that one counts
+    merge("feat/staged", "main", "squash").await;
+    assert_eq!(of("feat/staged").await, (true, 0, into("main")));
+    // the branch it went into is gone, or went back to what it was: its work is nowhere else
+    push(&[":preview"]).await;
+    push(&["-f", "main:staging"]).await;
+    assert_eq!(of("feat/lost").await, (false, 1, None));
+    assert_eq!(of("feat/reset").await, (false, 1, None));
+
+    // rebased as it was merged, main having gone on: the branch is where that left it
+    merge("feat/rebased", "main", "rebase").await;
+    assert_eq!(of("feat/rebased").await, (true, 0, into("main")));
+
+    // a schedule still runs it, even paused
+    merge("feat/scheduled", "main", "merge").await;
+    assert!(of("feat/scheduled").await.0);
+    let schedule = json!({ "ref": "feat/scheduled", "cron": "0 3 * * *", "active": false });
+    owner.ok_post(&format!("{api}/pipeline_schedules"), schedule).await;
+    assert_eq!(of("feat/scheduled").await, (false, 0, into("main")));
+
+    // made from a branch that stays, and nothing done yet: main has all it is made of, and yet nothing of it was merged
+    merge("develop", "main", "merge").await;
+    push(&["develop:feat/begun"]).await;
+    assert_eq!(of("feat/begun").await, (false, 0, None));
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -667,6 +743,14 @@ async fn a_version_says_what_it_brought(pool: sqlx::PgPool) {
         ]
     );
     assert_eq!(read(&all["next"]), says("main", Some("v0.3.0"), [1, 0, 0, 1, 0]));
+    // its Compare, a click away, says the same, for two that each went their own way too
+    let compared = async |name: &str, since: &str| owner.ok_get(&format!("{repo}/graph?ref={name}&not={since}")).await["against"].clone();
+    for v in all["versions"].as_array().unwrap().iter().chain([&all["next"]]).filter(|v| v["since"].is_string()) {
+        let (name, since) = (v["name"].as_str().unwrap(), v["since"].as_str().unwrap());
+        let there = compared(name, since).await;
+        assert_eq!((&there["commits"], &there["breaking"]), (&v["commits"], &v["breaking"]), "{name} since {since}");
+    }
+    assert_eq!(compared("v0.3.0", "v0.2.1").await["behind"], 1);
     assert_eq!(versions("?search=v0.2").await["next"], Value::Null);
     assert_eq!(versions("?page=2&per_page=2").await["next"], Value::Null);
 

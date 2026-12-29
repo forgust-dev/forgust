@@ -1489,7 +1489,22 @@ async fn import_a_forgejo_repository(pool: sqlx::PgPool) {
     must(git(&work, &["push", "-q", &remote, "topic"]).await);
     let topic = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
     wait_jobs(&srv.state).await;
-    srv.state.storage.update_ref(origin["id"].as_i64().unwrap(), "refs/pull/2/head", &topic, None).await.unwrap();
+    // and one merged, whose branch was pushed to since
+    let at = async || must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    must(git(&work, &["checkout", "-q", "-b", "docs", "main"]).await);
+    commit_file(&work, "docs.txt", "one\n", "write the docs").await;
+    let docs = at().await;
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    must(git(&work, &["merge", "-q", "--no-ff", "-m", "Merge docs", "docs"]).await);
+    let merge = at().await;
+    must(git(&work, &["checkout", "-q", "docs"]).await);
+    commit_file(&work, "docs.txt", "one\ntwo\n", "more docs").await;
+    let more_docs = at().await;
+    must(git(&work, &["push", "-q", &remote, "main", "docs"]).await);
+    wait_jobs(&srv.state).await;
+    for (kept, head) in [("refs/pull/2/head", &topic), ("refs/pull/4/head", &docs)] {
+        srv.state.storage.update_ref(origin["id"].as_i64().unwrap(), kept, head, None).await.unwrap();
+    }
     let token = owner.ok_post("/api/v1/user/tokens", json!({ "name": "import", "scopes": ["read_repository"] })).await["token"]
         .as_str()
         .unwrap()
@@ -1542,8 +1557,14 @@ async fn import_a_forgejo_repository(pool: sqlx::PgPool) {
             "/api/v1/repos/octo/app/pulls",
             json!([{ "id": 302, "number": 2, "title": "WIP: Topic", "body": "Adds a", "user": jane, "state": "open", "merged": false,
                      "labels": [{ "name": "bug" }], "created_at": "2024-01-03T00:00:00Z", "updated_at": "2024-01-03T01:00:00Z",
-                     "head": { "ref": "topic", "sha": topic, "repo": { "full_name": "octo/app" } }, "base": { "ref": "main", "sha": "x" } }]),
+                     "head": { "ref": "topic", "sha": topic, "repo": { "full_name": "octo/app" } }, "base": { "ref": "main", "sha": "x" } },
+                   // its head is where the branch is now, not what was merged
+                   { "id": 304, "number": 4, "title": "Docs", "body": "", "user": jane, "state": "closed", "merged": true, "labels": [],
+                     "merged_at": "2024-01-06T00:00:00Z", "merged_by": jane, "merge_commit_sha": merge,
+                     "created_at": "2024-01-05T00:00:00Z", "updated_at": "2024-01-06T00:00:00Z",
+                     "head": { "ref": "docs", "sha": more_docs, "repo": { "full_name": "octo/app" } }, "base": { "ref": "main", "sha": "x" } }]),
         ),
+        ("/api/v1/repos/octo/app/pulls/4/reviews", json!([])),
         (
             "/api/v1/repos/octo/app/pulls/2/reviews",
             json!([
@@ -1608,7 +1629,13 @@ async fn import_a_forgejo_repository(pool: sqlx::PgPool) {
     assert_eq!(i1["labels"][0]["color"], "#d73a4a");
     assert_eq!(owner.ok_get(&format!("/api/v1/projects/{pid}/issues/3")).await["state"], "closed");
     // issues and pull requests share their numbers there too
-    assert_eq!(owner.ok_post(&format!("/api/v1/projects/{pid}/issues"), json!({ "title": "New" })).await["iid"], 4);
+    assert_eq!(owner.ok_post(&format!("/api/v1/projects/{pid}/issues"), json!({ "title": "New" })).await["iid"], 5);
+
+    // a merged one is at what was merged: main has not the rest of its branch
+    let p4 = owner.ok_get(&format!("/api/v1/projects/{pid}/merge_requests/4")).await;
+    assert_eq!((p4["state"].as_str(), p4["versions"][0]["head_sha"].as_str()), (Some("merged"), Some(docs.as_str())), "{p4}");
+    let merged = owner.ok_get(&format!("/api/v1/projects/{pid}/repository/branches?group=merged")).await;
+    assert_eq!(merged.as_array().unwrap().len(), 0, "{merged}");
 
     // the pull request: a draft by its title, its review conversation resolved
     let p2 = owner.ok_get(&format!("/api/v1/projects/{pid}/merge_requests/2")).await;

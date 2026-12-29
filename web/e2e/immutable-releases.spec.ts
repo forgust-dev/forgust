@@ -37,9 +37,9 @@ test("a release made while the setting is on keeps its files and its tag", async
     const actions = async (tag: string) => {
       await page.goto(`${web}/-/tags`);
       await page.getByRole("button", { name: `Actions for ${tag}`, exact: true }).click();
-      await expect(page.getByRole("menuitem", { name: "See the commit" })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: "See its commit" })).toBeVisible();
     };
-    const del = page.getByRole("menuitem", { name: "Delete" });
+    const del = page.getByRole("menuitem", { name: "Delete tag" });
     await actions("v0");
     await expect(del).toBeVisible();
     await actions("v1");

@@ -1,5 +1,5 @@
-// The Branches and Tags pages. Branches: each in its place (theirs, in progress, already merged, quiet), a group
-// whole, one searched, those merged deleted together. Tags: what each version brought and what comes next, where it
+// The Branches and Tags pages. Branches: each in its place (theirs, in progress, already in the default one, quiet), a
+// group whole, one searched, those already in deleted together. Tags: what each version brought and what comes next, where it
 // runs, its source. What the server sorts and counts is in crates/forgust-server/tests/m2_browse.rs; here, what the
 // pages make of it.
 import { type Page } from "@playwright/test";
@@ -21,7 +21,7 @@ function dated(day: string, run: () => void) {
   }
 }
 
-test("branches: theirs, those in progress, and those merged, deleted together", async ({ page }) => {
+test("branches: theirs, those in progress, and those already in main, deleted together", async ({ page }) => {
   const { api, git, commit, project, web, remove } = await freshProject(page, "branches", { "README.md": "# Branches\n" });
   const bea = `bea-${Date.now() % 1_000_000}`;
   const password = "a-long-test-password";
@@ -47,14 +47,23 @@ test("branches: theirs, those in progress, and those merged, deleted together", 
       const { iid } = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: name, title: `feat: ${name}` });
       await api("post", `/projects/${project.id}/merge_requests/${iid}/merge`, { method, remove_source_branch: false });
     }
+    // merged into another branch than main, which has yet to get it
+    git("push", "-q", "origin", "main:staging");
+    branch("feat/staged", hers.toString());
+    const staged = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "feat/staged", target_branch: "staging", title: "feat: staged" });
+    await api("post", `/projects/${project.id}/merge_requests/${staged.iid}/merge`, { method: "merge", remove_source_branch: false });
 
     await page.goto(`${web}/-/branches`);
     await expect(page.locator(".ref-default .ref-name")).toHaveText("main");
     await expect(branches(page, /^Yours 1$/)).toHaveText(["feat/mine"]);
-    await expect(branches(page, /^In progress 1$/)).toHaveText(["feat/hers"]);
-    await expect(branches(page, /^Already merged 2$/)).toHaveText(["feat/squashed", "feat/merged"]);
-    // merged: its merge request, and nothing ahead any more
-    const squashed = group(page, /^Already merged/).locator(".branch-row", { hasText: "feat/squashed" });
+    await expect(branches(page, /^Others in progress 3$/)).toHaveText(["staging", "feat/staged", "feat/hers"]);
+    await expect(branches(page, /^Already in main 2$/)).toHaveText(["feat/squashed", "feat/merged"]);
+    // where else it went is said, and what it still waits for is offered
+    const elsewhere = group(page, /^Others in progress/).locator(".branch-row", { has: page.getByRole("link", { name: "feat/staged", exact: true }) });
+    await expect(elsewhere.getByRole("link", { name: "!3 merged into staging" })).toHaveAttribute("href", `${web}/-/merge_requests/3`);
+    await expect(elsewhere.getByRole("link", { name: "Open a merge request" })).toBeVisible();
+    // already in: its merge request, and nothing ahead any more
+    const squashed = group(page, /^Already in main/).locator(".branch-row", { hasText: "feat/squashed" });
     await expect(squashed.locator(".state")).toHaveText("!2");
     if (!isMobile(page)) await expect(squashed.getByRole("img", { name: "3 behind main" })).toBeVisible();
 
@@ -67,20 +76,20 @@ test("branches: theirs, those in progress, and those merged, deleted together", 
 
     // a search goes through all of them, whatever they are
     await page.getByPlaceholder("Filter branches").fill("e");
-    await expect(page.getByRole("heading", { name: "5 branches" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "6 branches" })).toBeVisible();
     await expect(page.locator(".ref-name")).toContainText(["old/spike"]);
     await page.getByPlaceholder("Filter branches").fill("nothing-like-it");
     await expect(page.getByText("No branch matches “nothing-like-it”.")).toBeVisible();
     await page.getByPlaceholder("Filter branches").fill("");
     await expect(branches(page, /^Yours 1$/)).toHaveText(["feat/mine"]);
 
-    // one made here is theirs at once, with nothing to merge yet; its menu deletes it
+    // one made here is theirs at once, with no commit of its own yet; its menu deletes it
     await page.getByRole("button", { name: "Create a branch" }).click();
     const making = page.getByRole("dialog", { name: "Create a branch" });
     await making.getByLabel("Branch name").fill("feat/new");
     await making.getByRole("button", { name: "Create branch" }).click();
     const made = group(page, /^Yours 2$/).locator(".branch-row", { hasText: "feat/new" });
-    await expect(made).toContainText("Nothing to merge");
+    await expect(made).toContainText("No commits of its own");
     await made.getByRole("button", { name: "Actions for feat/new" }).click();
     await page.getByRole("menuitem", { name: "Delete branch" }).click();
     await page.getByRole("alertdialog", { name: "Delete the branch feat/new?" }).getByRole("button", { name: "Delete branch" }).click();
@@ -95,8 +104,10 @@ test("branches: theirs, those in progress, and those merged, deleted together", 
     git("push", "-q", hers.toString(), "feat/merged");
     await asked.getByRole("button", { name: "Delete 2 branches" }).click();
     await expect(page.locator(".toast.ok").last()).toContainText("Deleted: 1. Kept, as they had changed: 1.");
-    await expect(group(page, /^Already merged/)).toHaveCount(0);
-    await expect(branches(page, /^Yours 2$/)).toHaveText(["feat/merged", "feat/mine"]);
+    await expect(group(page, /^Already in main/)).toHaveCount(0);
+    // whoever goes on with it since its merge has it now
+    await expect(branches(page, /^Others in progress 4$/)).toHaveText(["feat/merged", "staging", "feat/staged", "feat/hers"]);
+    await expect(branches(page, /^Yours 1$/)).toHaveText(["feat/mine"]);
 
     // theirs without a merge request: one click from it
     await group(page, /^Yours/).locator(".branch-row", { hasText: "feat/mine" }).getByRole("link", { name: "Open a merge request" }).click();

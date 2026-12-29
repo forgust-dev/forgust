@@ -4,22 +4,21 @@
 //! (`v1.31.0` on `release-1.31`), where the version before (`v1.30.3`) is no ancestor of the next.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-/// The words of what is not out yet: `v2.0.0-rc.1`, `1.0a1`, `15.2.0-canary.31`.
+/// The words of what is not out yet: `v2.0.0-rc.1`, `15.2.0-canary.31`.
 const PRE: &[&str] = &[
-    "a",
     "alpha",
-    "b",
     "beta",
-    "c",
     "canary",
     "cr",
+    "demo",
     "dev",
+    "draft",
     "ea",
+    "eap",
     "experimental",
     "insiders",
-    "m",
     "milestone",
     "next",
     "nightly",
@@ -27,8 +26,20 @@ const PRE: &[&str] = &[
     "preview",
     "rc",
     "snapshot",
+    "test",
+    "testing",
     "unstable",
+    "wip",
 ];
+
+/// The same in one letter, before a number: `1.0a1`. Without one it is a patch: `1.0.2u`.
+const PRE_LETTERS: &[&str] = &["a", "b", "c", "m"];
+
+/// The words of what is out, after a hyphen: `3.2.1-hotfix`, `1.0-final`.
+const OUT: &[&str] = &["final", "ga", "hotfix", "lts", "p", "patch", "post", "release", "sp", "stable"];
+
+/// How many versions of a series have a same unknown word when it is a form they come in: `33.0.0-jre`.
+const FORM: usize = 3;
 
 /// What is made every day or from every commit, by the name of its series: `nightly-2024-12-03`.
 const OFTEN: &[&str] = &["canary", "nightly", "snapshot"];
@@ -46,6 +57,9 @@ pub struct Version<'a> {
     rest: &'a str,
     /// It comes before the version of its numbers.
     pub pre: bool,
+    /// A word after its hyphen that says neither: the other versions tell, one of the forms they come in (`-jre`,
+    /// `-ee`), or something that is not out yet ([`Versions::of`]).
+    form: Option<&'a str>,
 }
 
 impl<'a> Version<'a> {
@@ -76,11 +90,20 @@ impl<'a> Version<'a> {
         }
         let rest = &name[to..];
         let word = rest.trim_start_matches(|c: char| !c.is_alphanumeric());
-        let word = &word[..word.find(|c: char| !c.is_alphabetic()).unwrap_or(word.len())];
+        let (word, tail) = word.split_at(word.find(|c: char| !c.is_alphabetic()).unwrap_or(word.len()));
+        let numbered = tail.trim_start_matches(['.', '-', '_']).starts_with(|c: char| c.is_ascii_digit());
         let series = &name[..if after_v(at) { at - 1 } else { at }];
         let often = series.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).any(|w| OFTEN.contains(&w));
-        let pre = often || PRE.contains(&word.to_ascii_lowercase().as_str());
-        Some(Version { series, numbers, rest, pre })
+        let said = word.to_ascii_lowercase();
+        let is = |of: &[&str]| of.contains(&said.as_str());
+        let pre = often || is(PRE) || (numbered && is(PRE_LETTERS));
+        let form = (!pre && rest.starts_with('-') && !word.is_empty() && !is(OUT)).then_some(word);
+        Some(Version { series, numbers, rest, pre, form })
+    }
+
+    /// What it is a version of: its series, and in it what goes by dates (`20230401`) apart from what goes by versions.
+    fn of_what(&self) -> (&'a str, bool) {
+        (self.series, self.numbers.len() == 1 && self.numbers[0] >= 10_000_000)
     }
 
     /// One people wait for (`v1.2.0`), and not a patch of one (`v1.2.1`) nor what comes before it (`v1.2.0-rc.1`).
@@ -103,7 +126,12 @@ impl<'a> Version<'a> {
         (0..long)
             .map(|i| number(self, i).cmp(&number(other, i)))
             .find(|o| o.is_ne())
-            .unwrap_or_else(|| other.pre.cmp(&self.pre).then_with(|| natural(self.rest, other.rest)))
+            .unwrap_or_else(|| other.pre.cmp(&self.pre).then_with(|| natural(self.after(), other.after())))
+    }
+
+    /// What says which of two of the same numbers comes after the other: not the form it has.
+    fn after(&self) -> &'a str {
+        self.form.and_then(|form| Some(self.rest.split_once(form)?.1)).unwrap_or(self.rest)
     }
 }
 
@@ -145,17 +173,38 @@ pub struct Versions<'a> {
 
 impl<'a> Versions<'a> {
     pub fn of(tags: &'a [Tagged]) -> Self {
-        let all: Vec<_> = tags.iter().filter_map(|t| Some((t, Version::of(&t.name)?))).collect();
+        let mut all: Vec<_> = tags.iter().filter_map(|t| Some((t, Version::of(&t.name)?))).collect();
+        let mut with: HashMap<(&str, &str), HashSet<&[u64]>> = HashMap::new();
+        for (_, v) in &all {
+            if let Some(form) = v.form {
+                with.entry((v.series, form)).or_default().insert(&v.numbers);
+            }
+        }
+        let forms: HashSet<(&str, &str)> = with.into_iter().filter(|(_, of)| of.len() >= FORM).map(|(form, _)| form).collect();
+        for (_, v) in &mut all {
+            v.form = v.form.filter(|form| {
+                let is = forms.contains(&(v.series, form));
+                v.pre |= !is;
+                is
+            });
+        }
         let by_name = all.iter().enumerate().map(|(i, (t, _))| (t.name.as_str(), i)).collect();
         Versions { all, by_name }
     }
 
-    /// The last of these by its number, the name that says the most of two for one version (`v1.2.0`, not `v1.2`).
+    /// This tag's version; none for a name that is none (`stable`).
+    pub fn get(&self, name: &str) -> Option<&Version<'a>> {
+        self.by_name.get(name).map(|i| &self.all[*i].1)
+    }
+
+    /// The last of these by its number; of several names for one version, the one that says the most (`v1.2.0`, not
+    /// `v1.2`), and not one of its forms (`v1.2.0-ee`).
     fn last<'b>(among: impl Iterator<Item = &'b (&'a Tagged, Version<'a>)>) -> Option<&'a Tagged>
     where
         'a: 'b,
     {
-        among.max_by(|(_, a), (_, b)| a.order(b).then(a.numbers.len().cmp(&b.numbers.len()))).map(|(t, _)| *t)
+        let most = |a: &Version, b: &Version| a.numbers.len().cmp(&b.numbers.len()).then_with(|| b.form.cmp(&a.form));
+        among.max_by(|(_, a), (_, b)| a.order(b).then_with(|| most(a, b))).map(|(t, _)| *t)
     }
 
     /// The version this tag comes after: of its series, the last by its number among those that were
@@ -163,13 +212,16 @@ impl<'a> Versions<'a> {
     pub fn before(&self, name: &str) -> Option<&'a Tagged> {
         let (tag, version) = &self.all[*self.by_name.get(name)?];
         // `v4`, moved to each `v4.x.y`, stands for the one it is at
-        let named = self.all.iter().filter(|(t, v)| t.commit == tag.commit && v.series == version.series && v.pre == version.pre);
+        let like = |v: &Version| v.of_what() == version.of_what() && v.pre == version.pre && v.form == version.form;
+        let named = self.all.iter().filter(|(t, v)| t.commit == tag.commit && like(v));
         let version = named.map(|(_, v)| v).max_by_key(|v| v.numbers.len()).unwrap_or(version);
         let older = |(t, v): &&(&Tagged, Version)| {
-            v.series == version.series && t.commit != tag.commit && t.at <= tag.at && v.order(version).is_lt()
+            v.of_what() == version.of_what() && t.commit != tag.commit && t.at <= tag.at && v.order(version).is_lt()
         };
-        let out = Self::last(self.all.iter().filter(older).filter(|(_, v)| version.pre || !v.pre));
-        out.or_else(|| Self::last(self.all.iter().filter(older)))
+        let out = |v: &Version| version.pre || !v.pre;
+        let last = |fits: &dyn Fn(&Version) -> bool| Self::last(self.all.iter().filter(older).filter(|(_, v)| fits(v)));
+        // of its form first
+        last(&|v| out(v) && v.form == version.form).or_else(|| last(&out)).or_else(|| last(&|_| true))
     }
 
     /// The last version of the project, by its number, in the series most of its last ones are of. None
@@ -180,12 +232,12 @@ impl<'a> Versions<'a> {
         let mut recent: Vec<_> = self.all.iter().filter(|(_, v)| !(out && v.pre)).collect();
         recent.sort_by_key(|(t, _)| std::cmp::Reverse(t.at));
         recent.truncate(RECENT);
-        let mut series: HashMap<&str, usize> = HashMap::new();
+        let mut series: HashMap<(&str, bool), usize> = HashMap::new();
         for (_, v) in &recent {
-            *series.entry(v.series).or_default() += 1;
+            *series.entry(v.of_what()).or_default() += 1;
         }
         let (series, _) = series.into_iter().find(|(_, n)| n * 2 > recent.len())?;
-        Self::last(self.all.iter().filter(|(_, v)| v.series == series && !(out && v.pre)))
+        Self::last(self.all.iter().filter(|(_, v)| v.of_what() == series && !(out && v.pre)))
     }
 }
 
@@ -217,6 +269,11 @@ mod tests {
         assert_eq!(read("build-1234"), ("build-", vec![1234], "", false));
         // not before it, after it
         assert_eq!(read("1.0.post1"), ("", vec![1, 0], ".post1", false));
+        // a letter is a patch, but before a number
+        assert_eq!(read("3.5a"), ("", vec![3, 5], "a", false));
+        assert_eq!(read("1.0.2u"), ("", vec![1, 0, 2], "u", false));
+        assert_eq!(read("1.0b2"), ("", vec![1, 0], "b2", true));
+        assert_eq!(read("5.0.0-M3"), ("", vec![5, 0, 0], "-M3", true));
         // of every day, and not the product called next
         assert_eq!(read("nightly-2024-12-03"), ("nightly-", vec![2024, 12, 3], "", true));
         assert_eq!(read("next@15.1.0"), ("next@", vec![15, 1, 0], "", false));
@@ -243,7 +300,7 @@ mod tests {
     fn a_version_people_wait_for() {
         let notable = |name: &str| Version::of(name).unwrap().notable();
         assert!(notable("v1.2.0") && notable("v1.2") && notable("v4") && notable("2024.12.0"));
-        assert!(!notable("v1.2.1") && !notable("v1.2.0-rc.1"));
+        assert!(!notable("v1.2.1") && !notable("v1.2.0-rc.1") && !notable("v1.2.0-1"));
     }
 
     #[test]
@@ -300,6 +357,47 @@ mod tests {
         }
         assert_eq!(v.before("v5.0.0-beta.1").unwrap().name, "v4.2.0");
         assert_eq!(v.newest().unwrap().name, "v4.2.0");
+    }
+
+    #[test]
+    fn a_word_of_its_own_is_not_out_unless_the_others_have_it() {
+        let t = tags(&[("v1.4.0", "a", 1), ("v2.0.0-gpu", "b", 2), ("v2.0.0-testing", "c", 3), ("v1.4.1-hotfix", "d", 4)]);
+        let v = Versions::of(&t);
+        let pre = |name: &str| v.get(name).unwrap().pre;
+        assert!(pre("v2.0.0-gpu") && pre("v2.0.0-testing") && !pre("v1.4.1-hotfix"));
+        assert_eq!(v.newest().unwrap().name, "v1.4.1-hotfix");
+        assert_eq!(v.before("v2.0.0-gpu").unwrap().name, "v1.4.0");
+
+        // two forms of each version, on commits of their own; and a third one, tried once
+        let mut list = vec![];
+        for n in 0..3 {
+            for (form, at) in [("", n * 2), ("-ee", n * 2 + 1)] {
+                list.push((format!("v17.{n}.0{form}"), format!("c{at}"), at));
+            }
+        }
+        list.push(("v17.3.0-ce".to_string(), "x".to_string(), 9));
+        let list: Vec<_> = list.iter().map(|(n, c, at)| (n.as_str(), c.as_str(), *at)).collect();
+        let t = tags(&list);
+        let v = Versions::of(&t);
+        assert_eq!(v.newest().unwrap().name, "v17.2.0");
+        assert_eq!(v.before("v17.2.0-ee").unwrap().name, "v17.1.0-ee");
+        assert_eq!(v.before("v17.2.0").unwrap().name, "v17.1.0");
+        // the first of its form comes after the last version, whatever its form
+        assert_eq!(v.before("v17.0.0-ee").map(|t| &*t.name), None);
+        assert_eq!(v.before("v17.3.0-ce").unwrap().name, "v17.2.0");
+        assert!(v.get("v17.2.0-ee").unwrap().notable() && !v.get("v17.3.0-ce").unwrap().notable());
+    }
+
+    #[test]
+    fn dates_are_no_versions_among_versions() {
+        let t = tags(&[("20230401", "a", 1), ("v1.2.0", "b", 2), ("20230501", "c", 3), ("v1.3.0", "d", 4), ("v1.4.0", "e", 5)]);
+        let v = Versions::of(&t);
+        assert_eq!(v.newest().unwrap().name, "v1.4.0");
+        assert_eq!(v.before("v1.3.0").unwrap().name, "v1.2.0");
+        assert_eq!(v.before("20230501").unwrap().name, "20230401");
+        // on their own, they are
+        let t = tags(&[("20230401", "a", 1), ("20230501", "b", 2)]);
+        assert_eq!(Versions::of(&t).newest().unwrap().name, "20230501");
     }
 
     #[test]

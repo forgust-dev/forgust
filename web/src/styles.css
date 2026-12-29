@@ -11812,6 +11812,16 @@ a.flow-block:hover {
 .branch-says > .row-meta > .ref-when {
   flex: none;
 }
+/* the other branch it went into: the commit's words give way to it first, it leaves them some room */
+.branch-says > .row-meta > :first-child {
+  flex-shrink: 1000;
+}
+.branch-says > .row-meta > .ref-into {
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .branch-next {
   display: contents;
 }
@@ -11989,6 +11999,21 @@ a.flow-block:hover {
     white-space: normal;
   }
   .branch-says .ref-when {
+    display: none;
+  }
+  /* on a line of its own, whole */
+  .branch-says > .row-meta {
+    display: block;
+  }
+  .branch-says > .row-meta > .ref-into {
+    display: block;
+    max-width: none;
+    margin: 2px 0 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .branch-says > .row-meta > .ref-into::before {
     display: none;
   }
   .ref-since {

@@ -1379,15 +1379,16 @@ impl Storage for LocalStorage {
         Ok(found.into_iter().filter(|(tag, _)| asked.contains(tag)).collect())
     }
 
-    async fn branches_in(&self, repo: i64, rev: &str) -> Result<Vec<String>> {
+    async fn branches_in(&self, repo: i64, rev: &str) -> Result<Vec<(String, String)>> {
         self.ensure(repo).await?;
         if !validate_rev(rev) {
             return Err(StorageError::Invalid("bad revision".into()));
         }
         let mut c = self.git(repo);
-        c.args(["for-each-ref", "--format=%(refname:lstrip=2)"]).arg(format!("--merged={rev}")).args(["--", "refs/heads/"]);
+        c.args(["for-each-ref", "--format=%(objectname) %(refname:lstrip=2)"]).arg(format!("--merged={rev}")).args(["--", "refs/heads/"]);
         let out = cli::run(c, 64 << 20, LONG).await?;
-        Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect())
+        let text = String::from_utf8_lossy(&out.stdout);
+        Ok(text.lines().filter_map(|l| l.split_once(' ')).map(|(id, name)| (name.to_string(), id.to_string())).collect())
     }
 
     async fn is_ancestor(&self, repo: i64, ancestor: &str, descendant: &str) -> Result<bool> {
@@ -1416,6 +1417,42 @@ impl Storage for LocalStorage {
             found = String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect();
         }
         Ok(among.iter().filter(|c| *c == commit || found.contains(*c)).cloned().collect())
+    }
+
+    async fn had_by(&self, repo: i64, rev: &str, commits: &[String]) -> Result<Vec<String>> {
+        self.ensure(repo).await?;
+        if !validate_rev(rev) || commits.iter().any(|c| !is_valid_oid(c)) {
+            return Err(StorageError::Invalid("bad revision".into()));
+        }
+        if commits.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = |out: cli::Output| -> HashSet<String> { String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect() };
+        let asked = commits.join("\n") + "\n";
+        let mut c = self.git(repo);
+        c.args(["rev-list", "--no-walk=unsorted", "--ignore-missing", "--stdin"]);
+        let there = ids(cli::run_input(c, asked.clone().into_bytes(), 64 << 20, LONG).await?);
+        // what they have and `rev` has not, from all of them: one walk, however many they are
+        let mut c = self.git(repo);
+        c.args(["rev-list", "--ignore-missing", "--stdin"]);
+        let without = ids(cli::run_input(c, format!("{asked}^{rev}\n").into_bytes(), 64 << 20, LONG).await?);
+        Ok(commits.iter().filter(|c| there.contains(*c) && !without.contains(*c)).cloned().collect())
+    }
+
+    async fn on_lines(&self, repo: i64, heads: &[String], commits: &[String]) -> Result<Vec<String>> {
+        self.ensure(repo).await?;
+        if heads.iter().chain(commits).any(|c| !is_valid_oid(c)) {
+            return Err(StorageError::Invalid("bad commit".into()));
+        }
+        if heads.is_empty() || commits.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut c = self.git(repo);
+        c.args(["rev-list", "--first-parent", "--stdin"]);
+        let out = cli::run_input(c, (heads.join("\n") + "\n").into_bytes(), 64 << 20, LONG).await?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let on: HashSet<&str> = text.lines().collect();
+        Ok(commits.iter().filter(|c| on.contains(c.as_str())).cloned().collect())
     }
 
     async fn merge_base(&self, repo: i64, a: &str, b: &str) -> Result<Option<String>> {

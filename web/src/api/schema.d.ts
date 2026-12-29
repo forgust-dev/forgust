@@ -4781,7 +4781,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The repository's branches in groups, worked out over all of them: the default one, the viewer's, those in progress and those already merged (the first ten of each, the last changed first), and how many are quiet. */
+        /** The repository's branches in groups, worked out over all of them: the default one, the viewer's, those in progress and those whose work the default one has already (the first ten of each, the last changed first), and how many are quiet. */
         get: operations["branch_groups"];
         put?: never;
         post?: never;
@@ -5292,7 +5292,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete branches whose work is in another one already (Developer+). Those that are not, or not any more, stay: something was pushed since, a merge request was opened, they are protected. */
+        /** Delete branches whose work the default one has already (Developer+). Those that are not, or not any more, stay: something was pushed since, a merge request was opened, they are protected. */
         post: operations["delete_merged_branches"];
         delete?: never;
         options?: never;
@@ -7929,7 +7929,8 @@ export interface components {
         BranchDto: {
             /**
              * Format: int64
-             * @description With `details`: commits on this branch that the default branch has not.
+             * @description With `details`: commits on this branch that the default branch has not. None of them once it was merged there,
+             *     whatever a squash made of its commits.
              */
             ahead?: number | null;
             /**
@@ -7955,7 +7956,7 @@ export interface components {
             /** @description The others being worked on. */
             active: components["schemas"]["BranchesOfGroup"];
             default?: components["schemas"]["BranchDto"] | null;
-            /** @description Those whose work is in another branch already: deleting them loses nothing (`merged_branches/delete`). */
+            /** @description Those whose work the default branch has already: deleting them loses nothing (`merged_branches/delete`). */
             merged: components["schemas"]["BranchesOfGroup"];
             /** @description The viewer's, by their pushes, their commits and their merge requests. */
             mine: components["schemas"]["BranchesOfGroup"];
@@ -7966,6 +7967,8 @@ export interface components {
             draft: boolean;
             /** Format: int64 */
             iid: number;
+            /** @description The branch it goes into, or went into. */
+            into: string;
             title: string;
         };
         BranchPipeline: {
@@ -8951,7 +8954,7 @@ export interface components {
             /** @description The branches to delete, each at the commit it was seen at. */
             branches: components["schemas"]["SeenBranch"][];
         };
-        /** @description Which of the merged branches went, and which stayed. */
+        /** @description Which of the branches went, and which stayed. */
         DeletedBranches: {
             deleted: string[];
             /**

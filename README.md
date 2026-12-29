@@ -105,7 +105,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - A push links to its branch's merge request, or to the page that opens one; a moved project's old address keeps working and gives the `git remote set-url` to run
 - SHA-256 repositories
 - Fast browsing: tree, blame, history, compare
-- The branches by what they are to you: yours, those in progress, those already merged, deleted all at once, and those nobody has touched for months
+- The branches by what they are to you: yours, the others in progress, those whose work is already in the default branch, deleted all at once, and those nobody has touched for months
 - The tags as versions: what each one brought (features, fixes, breaking changes), where it runs, and what waits for the next one
 - A branch's commits, a row per merge request, which unfolds its own, squashed or not: what production doesn't have yet, what broke the branch and for how long, what changed the Smart View's map, what is new since your last visit; and as a tree, the merge requests on their way in, the next one first, those that conflict with each other, each reviewed and merged in its place
 - A project's languages and its lines of code, in all and per language, on its Overview

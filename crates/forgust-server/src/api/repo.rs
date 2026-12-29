@@ -23,9 +23,9 @@ use crate::auth::authz::{ProjectAction, can_project};
 use crate::error::{ApiError, ApiResult};
 use crate::languages::is_binary;
 use crate::render;
-use crate::services::branches::{BranchGroup, DeletedBranches, HEADS, SeenBranch, short};
+use crate::services::branches::{BranchGroup, DeletedBranches, HEADS, Merges, SeenBranch, short};
 use crate::services::origin_links;
-use crate::services::versions::{Tagged, Version, Versions};
+use crate::services::versions::{Tagged, Versions};
 use crate::state::{AppState, ResponseCache};
 
 fn json_bytes(b: Bytes) -> Response {
@@ -850,7 +850,8 @@ pub struct BranchDto {
     pub commit: Option<forgust_storage::CommitSummary>,
     pub default: bool,
     pub protected: bool,
-    /// With `details`: commits on this branch that the default branch has not.
+    /// With `details`: commits on this branch that the default branch has not. None of them once it was merged there,
+    /// whatever a squash made of its commits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ahead: Option<u64>,
     /// With `details`: commits on the default branch that this branch has not.
@@ -862,7 +863,8 @@ pub struct BranchDto {
     /// With `details`: the open merge request from this branch (the newest).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge_request: Option<BranchMergeRequest>,
-    /// With `details`: the merge request this branch was merged by (the last one), as long as nothing was pushed to it since.
+    /// With `details`: the merge request this branch was merged by (into the default one, else the last one), as long as
+    /// nothing was pushed to it since and its work is still there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merged: Option<BranchMergeRequest>,
 }
@@ -878,11 +880,13 @@ pub struct BranchMergeRequest {
     pub iid: i64,
     pub title: String,
     pub draft: bool,
+    /// The branch it goes into, or went into.
+    pub into: String,
 }
 
 impl From<forgust_db::merge_requests::OfBranch> for BranchMergeRequest {
     fn from(m: forgust_db::merge_requests::OfBranch) -> Self {
-        Self { iid: m.iid, title: m.title, draft: m.draft }
+        Self { iid: m.iid, title: m.title, draft: m.draft, into: m.target_branch }
     }
 }
 
@@ -930,14 +934,14 @@ pub(super) fn page_refs(refs: Vec<RefInfo>, prefix: &str, q: &RefsQuery, heavy: 
     (filtered.into_iter().skip((q.page.max(1) - 1) * per).take(per).collect(), total)
 }
 
-/// These branches as they are answered, with what is known of each (`details`): a walk of their history.
-async fn branch_rows(state: &AppState, p: &Project, mut refs: Vec<RefInfo>, details: bool) -> ApiResult<Vec<BranchDto>> {
+/// These branches as they are answered. `details`: with what is known of each, a walk of their history, given the merge
+/// requests that merged them.
+async fn branch_rows(state: &AppState, p: &Project, mut refs: Vec<RefInfo>, details: Option<&Merges>) -> ApiResult<Vec<BranchDto>> {
     let rules = forgust_db::protected_branches::list(&state.db, p.id).await?;
     let is_protected = forgust_db::protected_branches::any_matching(&rules);
-    if details {
+    if details.is_some() {
         crate::services::people::link_refs(state, &mut refs).await;
     }
-    let tips: Vec<String> = refs.iter().map(|r| r.target.clone()).collect();
     let mut out: Vec<BranchDto> = refs
         .into_iter()
         .map(|r| {
@@ -956,9 +960,7 @@ async fn branch_rows(state: &AppState, p: &Project, mut refs: Vec<RefInfo>, deta
             }
         })
         .collect();
-    if !details {
-        return Ok(out);
-    }
+    let Some(merges) = details else { return Ok(out) };
     let names: Vec<String> = out.iter().map(|b| b.name.clone()).collect();
     // the default one is no distance from itself
     let others: Vec<String> = out.iter().filter(|b| !b.default).map(|b| b.name.clone()).collect();
@@ -971,19 +973,17 @@ async fn branch_rows(state: &AppState, p: &Project, mut refs: Vec<RefInfo>, deta
     };
     let pipelines = async { Ok(forgust_db::ci::latest_per_branch(&state.db, p.id, &names).await?) };
     let open = async { Ok(forgust_db::merge_requests::open_per_source_branch(&state.db, p.id, &names).await?) };
-    let merged = async { Ok(forgust_db::merge_requests::merged_at(&state.db, p.id, &names, &tips).await?) };
-    let (counts, pipelines, open, merged) = tokio::try_join!(counts, pipelines, open, merged)?;
-    let by_branch = |list: Vec<OfBranch>| list.into_iter().map(|m| (m.source_branch.clone(), m.into())).collect::<HashMap<_, _>>();
-    let (mut open, mut merged) = (by_branch(open), by_branch(merged));
+    let (counts, pipelines, open, mut merged) = tokio::try_join!(counts, pipelines, open, merges.still(state, p.id, &others))?;
+    let mut open: HashMap<String, OfBranch> = open.into_iter().map(|m| (m.source_branch.clone(), m)).collect();
     for b in out.iter_mut() {
         if let Some((_, ahead, behind)) = counts.iter().find(|(n, _, _)| !b.default && *n == b.name) {
-            b.ahead = Some(*ahead);
+            b.ahead = Some(if merges.landed(&b.name) { 0 } else { *ahead });
             b.behind = Some(*behind);
         }
         b.pipeline =
             pipelines.iter().find(|(n, _, _)| *n == b.name).map(|(_, iid, status)| BranchPipeline { iid: *iid, status: status.clone() });
-        b.merge_request = open.remove(&b.name);
-        b.merged = merged.remove(&b.name).filter(|_| !b.default);
+        b.merge_request = open.remove(&b.name).map(Into::into);
+        b.merged = merged.remove(&b.name).map(Into::into);
     }
     Ok(out)
 }
@@ -993,16 +993,30 @@ async fn branch_rows(state: &AppState, p: &Project, mut refs: Vec<RefInfo>, deta
 pub async fn branches(
     State(state): State<AppState>,
     Viewer(v): Viewer,
+    ip: crate::auth::ClientIp,
     Path(id): Path<String>,
     Query(q): Query<RefsQuery>,
 ) -> ApiResult<Response> {
+    // a picker's list costs little
+    if q.details || q.group.is_some() {
+        crate::auth::heavy_read_allowed(&state, &v, ip)?;
+    }
     let p = readable(&state, &v, &id).await?;
-    let refs = match q.group {
-        Some(group) => crate::services::branches::sorted(&state, &v, &p).await?.group(group),
-        None => state.storage.refs(p.id, HEADS).await?,
+    let (refs, merges) = match q.group {
+        Some(group) => {
+            let (refs, merges) = crate::services::branches::sorted(&state, &v, &p).await?.group(group);
+            (refs, Some(merges))
+        }
+        None => (state.storage.refs(p.id, HEADS).await?, None),
     };
+    let head = refs.iter().find(|r| Some(short(r)) == p.default_branch.as_deref()).map(|r| r.target.clone());
     let (page, total) = page_refs(refs, HEADS, &q, q.details);
-    let mut resp = axum::Json(branch_rows(&state, &p, page, q.details).await?).into_response();
+    let details = match merges {
+        _ if !q.details => None,
+        Some(m) => Some(m),
+        None => Some(Merges::of(&state, p.id, head.as_deref(), &page).await?),
+    };
+    let mut resp = axum::Json(branch_rows(&state, &p, page, details.as_ref()).await?).into_response();
     resp.headers_mut().insert("x-total", HeaderValue::from(total));
     Ok(resp)
 }
@@ -1026,19 +1040,21 @@ pub struct BranchGroups {
     pub mine: BranchesOfGroup,
     /// The others being worked on.
     pub active: BranchesOfGroup,
-    /// Those whose work is in another branch already: deleting them loses nothing (`merged_branches/delete`).
+    /// Those whose work the default branch has already: deleting them loses nothing (`merged_branches/delete`).
     pub merged: BranchesOfGroup,
     /// How many had no commit for three months.
     pub quiet: usize,
 }
 
-/// The repository's branches in groups, worked out over all of them: the default one, the viewer's, those in progress and those already merged (the first ten of each, the last changed first), and how many are quiet.
+/// The repository's branches in groups, worked out over all of them: the default one, the viewer's, those in progress and those whose work the default one has already (the first ten of each, the last changed first), and how many are quiet.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/repository/branch_groups", responses((status = 200, body = BranchGroups)), tag = "repository")]
 pub async fn branch_groups(
     State(state): State<AppState>,
     Viewer(v): Viewer,
+    ip: crate::auth::ClientIp,
     Path(id): Path<String>,
 ) -> ApiResult<axum::Json<BranchGroups>> {
+    crate::auth::heavy_read_allowed(&state, &v, ip)?;
     let p = readable(&state, &v, &id).await?;
     let sorted = crate::services::branches::sorted(&state, &v, &p).await?;
     let groups = [sorted.mine, sorted.active, sorted.merged];
@@ -1046,7 +1062,8 @@ pub async fn branch_groups(
     let has_default = sorted.default.is_some();
     // all their rows at once: one walk of the history
     let first = groups.into_iter().flat_map(|g| g.into_iter().take(FIRST_OF_GROUP));
-    let mut rows = branch_rows(&state, &p, sorted.default.into_iter().chain(first).collect(), true).await?.into_iter();
+    let rows = branch_rows(&state, &p, sorted.default.into_iter().chain(first).collect(), Some(&sorted.merges)).await?;
+    let mut rows = rows.into_iter();
     let default = if has_default { rows.next() } else { None };
     let [mine, active, merged] =
         totals.map(|total| BranchesOfGroup { total, branches: rows.by_ref().take(total.min(FIRST_OF_GROUP)).collect() });
@@ -1059,7 +1076,7 @@ pub struct DeleteMergedBranches {
     pub branches: Vec<SeenBranch>,
 }
 
-/// Delete branches whose work is in another one already (Developer+). Those that are not, or not any more, stay: something was pushed since, a merge request was opened, they are protected.
+/// Delete branches whose work the default one has already (Developer+). Those that are not, or not any more, stay: something was pushed since, a merge request was opened, they are protected.
 #[utoipa::path(post, path = "/api/v1/projects/{id}/repository/merged_branches/delete", request_body = DeleteMergedBranches, responses((status = 200, body = DeletedBranches)), tag = "repository")]
 pub async fn delete_merged_branches(
     State(state): State<AppState>,
@@ -1121,8 +1138,10 @@ pub async fn tags(
 ) -> ApiResult<Response> {
     let p = readable(&state, &v, &id).await?;
     let refs = state.storage.refs(p.id, TAGS).await?;
-    let latest = if q.details { Versions::of(&tagged(&refs)).newest().map(|t| t.name.clone()) } else { None };
-    let (page, total) = page_refs(refs, TAGS, &q, false);
+    let all = if q.details { tagged(&refs) } else { vec![] };
+    let versions = Versions::of(&all);
+    let latest = versions.newest().map(|t| &t.name);
+    let (page, total) = page_refs(refs, TAGS, &q, q.details);
     let names: Vec<String> = page.iter().map(|r| r.name.trim_start_matches(TAGS).to_string()).collect();
     let releases = forgust_db::releases::for_tags(&state.db, p.id, &names).await?;
     // not where an immutable release was: its tag has no other
@@ -1145,8 +1164,8 @@ pub async fn tags(
                 protected: rights.protects(&name),
                 can_release: rights.on(&name) && !retired.iter().any(|k| k.tag_name == name),
                 immutable: release.is_some_and(|x| x.immutable),
-                notable: q.details && Version::of(&name).is_some_and(|v| v.notable()),
-                latest: latest.as_ref() == Some(&name),
+                notable: versions.get(&name).is_some_and(|v| v.notable()),
+                latest: latest == Some(&name),
                 environments: here.cloned().map(Into::into).collect(),
                 name,
                 annotated: r.peeled.is_some(),

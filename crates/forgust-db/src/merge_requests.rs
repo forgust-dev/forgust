@@ -1161,13 +1161,14 @@ pub struct OfBranch {
     pub iid: i64,
     pub title: String,
     pub draft: bool,
+    pub merge_commit_sha: Option<String>,
 }
 
 /// The open merge request (the newest) from each of these branches.
 pub async fn open_per_source_branch(e: impl PgExecutor<'_>, project_id: i64, branches: &[String]) -> Result<Vec<OfBranch>> {
     sqlx::query_as!(
         OfBranch,
-        "SELECT DISTINCT ON (source_branch) source_branch, target_branch, iid, title, draft FROM merge_requests
+        "SELECT DISTINCT ON (source_branch) source_branch, target_branch, iid, title, draft, merge_commit_sha FROM merge_requests
           WHERE project_id = $1 AND state = 'opened' AND source_branch = ANY($2) ORDER BY source_branch, iid DESC",
         project_id,
         branches
@@ -1176,18 +1177,19 @@ pub async fn open_per_source_branch(e: impl PgExecutor<'_>, project_id: i64, bra
     .await
 }
 
-/// The merge request each of these branches was merged by, the last one: none for a branch that is not at one of
-/// `commits` any more (its own, at the same place) as it was then.
+/// The merge requests that merged each of these branches as it is now, at its commit in `commits` (at the same place),
+/// the newest first. What landed is the last version from before the merge (a push during it may have made another; an
+/// import has one alone, whenever that was), or the merge's own commit, where a rebase left the branch.
 pub async fn merged_at(e: impl PgExecutor<'_>, project_id: i64, branches: &[String], commits: &[String]) -> Result<Vec<OfBranch>> {
     sqlx::query_as!(
         OfBranch,
-        r#"SELECT DISTINCT ON (m.source_branch) m.source_branch, m.target_branch, m.iid, m.title, m.draft
+        r#"SELECT m.source_branch, m.target_branch, m.iid, m.title, m.draft, m.merge_commit_sha
              FROM unnest($2::text[], $3::text[]) AS b(name, commit)
              JOIN merge_requests m ON m.project_id = $1 AND m.state = 'merged' AND m.source_branch = b.name
-            CROSS JOIN LATERAL (SELECT head_sha FROM merge_request_diffs
-                                 WHERE merge_request_id = m.id ORDER BY version DESC LIMIT 1) d
-            WHERE d.head_sha = b.commit
-            ORDER BY m.source_branch, m.iid DESC"#,
+             LEFT JOIN LATERAL (SELECT head_sha FROM merge_request_diffs WHERE merge_request_id = m.id
+                                 ORDER BY created_at <= m.merged_at DESC, version DESC LIMIT 1) d ON true
+            WHERE b.commit IN (d.head_sha, m.merge_commit_sha)
+            ORDER BY m.iid DESC"#,
         project_id,
         branches,
         commits
@@ -1203,7 +1205,7 @@ pub struct BranchUses {
     pub bases: HashSet<String>,
     /// Those an open merge request comes from, and its author.
     pub open: HashMap<String, Option<i64>>,
-    /// Those a schedule runs.
+    /// Those a schedule runs, or will once resumed.
     pub scheduled: HashSet<String>,
 }
 
@@ -1212,7 +1214,7 @@ pub async fn branch_uses(e: impl PgExecutor<'_>, project_id: i64) -> Result<Bran
         r#"SELECT DISTINCT target_branch AS "name!", 'base' AS "used!", NULL::bigint AS author_id
              FROM merge_requests WHERE project_id = $1 AND state IN ('opened', 'merged')
            UNION ALL SELECT source_branch, 'open', author_id FROM merge_requests WHERE project_id = $1 AND state = 'opened'
-           UNION ALL SELECT ref, 'schedule', NULL FROM ci_pipeline_schedules WHERE project_id = $1 AND active"#,
+           UNION ALL SELECT ref, 'schedule', NULL FROM ci_pipeline_schedules WHERE project_id = $1"#,
         project_id
     )
     .fetch_all(e)

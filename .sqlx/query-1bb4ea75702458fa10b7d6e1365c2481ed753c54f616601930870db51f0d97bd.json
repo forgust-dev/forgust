@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT target_branch AS \"name!\", 'base' AS \"used!\", NULL::bigint AS author_id\n             FROM merge_requests WHERE project_id = $1 AND state IN ('opened', 'merged')\n           UNION ALL SELECT source_branch, 'open', author_id FROM merge_requests WHERE project_id = $1 AND state = 'opened'\n           UNION ALL SELECT ref, 'schedule', NULL FROM ci_pipeline_schedules WHERE project_id = $1 AND active",
+  "query": "SELECT DISTINCT target_branch AS \"name!\", 'base' AS \"used!\", NULL::bigint AS author_id\n             FROM merge_requests WHERE project_id = $1 AND state IN ('opened', 'merged')\n           UNION ALL SELECT source_branch, 'open', author_id FROM merge_requests WHERE project_id = $1 AND state = 'opened'\n           UNION ALL SELECT ref, 'schedule', NULL FROM ci_pipeline_schedules WHERE project_id = $1",
   "describe": {
     "columns": [
       {
@@ -33,5 +33,5 @@
       null
     ]
   },
-  "hash": "fe385c7abc38be70714237bc0b860537f92773917bfa210f6c840d850429bc4c"
+  "hash": "1bb4ea75702458fa10b7d6e1365c2481ed753c54f616601930870db51f0d97bd"
 }

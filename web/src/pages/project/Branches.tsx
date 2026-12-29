@@ -1,4 +1,4 @@
-/* The branches, by what they are to whoever looks: theirs, those in progress, those whose work is in another branch
+/* The branches, by what they are to whoever looks: theirs, those in progress, those whose work the default branch has
  * already, and how many nobody touched for months. The server sorts them all, however many there are: the page opens on
  * the first ten of each group, `?show=` lists a whole one, and a search goes through all of them. */
 import { useState, type ReactNode } from "react";
@@ -82,12 +82,12 @@ function NewBranch({ ctx, onCreated, onCancel }: { ctx: Ctx; onCreated: (name: s
 
 /** How far it is from the default branch, on both sides of a line: what that one has more on the left, what it has more
  *  on the right. Ten times as many is not ten times as long: one is seen as well as two hundred, up to five hundred. */
-function Distance({ ctx, b, landed }: { ctx: Ctx; b: Branch; landed: boolean }) {
+function Distance({ ctx, b }: { ctx: Ctx; b: Branch }) {
   const { t } = useTranslation("code");
   if (b.default || b.behind == null || b.ahead == null) return <span className="ref-gap" />;
   const { behind, ahead } = b;
   const long = (n: number) => ({ width: 11 + 37 * Math.min(1, Math.log(n) / Math.log(500)) });
-  const says = landed ? t("branches.behind_of", { n: figure(behind), branch: ctx.p.default_branch }) : t("branches.gap", { behind: figure(behind), ahead: figure(ahead), branch: ctx.p.default_branch });
+  const says = behind > 0 && !ahead ? t("branches.behind_of", { n: figure(behind), branch: ctx.p.default_branch }) : t("branches.gap", { behind: figure(behind), ahead: figure(ahead), branch: ctx.p.default_branch });
   return (
     <span className="ref-gap" role="img" title={says} aria-label={says}>
       <span>
@@ -98,8 +98,7 @@ function Distance({ ctx, b, landed }: { ctx: Ctx; b: Branch; landed: boolean }) 
         )}
       </span>
       <span>
-        {/* merged, what it had is there: nothing is ahead any more, whatever a squash made of its commits */}
-        {ahead > 0 && !landed && (
+        {ahead > 0 && (
           <>
             <i style={long(ahead)} /> {figure(ahead)}
           </>
@@ -124,10 +123,10 @@ function Request({ ctx, m, look }: { ctx: Ctx; m: S["BranchMergeRequest"]; look:
 function BranchRow({ ctx, b, fresh, onDelete }: { ctx: Ctx; b: Branch; fresh: string; onDelete: (name: string) => void }) {
   const { t } = useTranslation("code");
   const { web, p } = ctx;
-  const { commit: c, merge_request: open } = b;
+  const { commit: c, merge_request: open, merged } = b;
   const says = b.pipeline && t("branches.pipeline", { iid: b.pipeline.iid, status: statusWord(b.pipeline.status) });
-  // merged, and nothing pushed to it since
-  const landed = !!b.merged && !open;
+  // into another branch than the default one: a fact of it, which still has that one to get to
+  const elsewhere = merged && merged.into !== p.default_branch;
   const items: MenuItem[] = [];
   if (p.default_branch) items.push({ label: t("branches.compare_with", { branch: p.default_branch }), icon: <ArrowLeftRight size={14} />, to: compareLink(web, p.default_branch, b.name) });
   if (p.can_write_repository) {
@@ -161,10 +160,15 @@ function BranchRow({ ctx, b, fresh, onDelete }: { ctx: Ctx; b: Branch; fresh: st
             <span className="ref-when" title={moment(iso(c.committed_at))}>
               {ago(iso(c.committed_at))}
             </span>
+            {elsewhere && (
+              <Link to={`${web}/-/merge_requests/${merged.iid}`} title={merged.title} className="ref-into">
+                {t("branches.merged_into", { iid: merged.iid, branch: merged.into })}
+              </Link>
+            )}
           </div>
         )}
       </div>
-      <Distance ctx={ctx} b={b} landed={landed} />
+      <Distance ctx={ctx} b={b} />
       <div className="branch-next">
         <span className="ref-ci">
           {b.pipeline && (
@@ -176,8 +180,8 @@ function BranchRow({ ctx, b, fresh, onDelete }: { ctx: Ctx; b: Branch; fresh: st
         <span className="ref-request">
           {open ? (
             <Request ctx={ctx} m={open} look={mrLook("opened", open.draft)} />
-          ) : b.merged ? (
-            <Request ctx={ctx} m={b.merged} look={mrLook("merged")} />
+          ) : merged && !elsewhere ? (
+            <Request ctx={ctx} m={merged} look={mrLook("merged")} />
           ) : b.default ? null : b.ahead === 0 ? (
             <span className="ref-nothing">{t("branches.nothing")}</span>
           ) : (
@@ -195,7 +199,7 @@ function BranchRow({ ctx, b, fresh, onDelete }: { ctx: Ctx; b: Branch; fresh: st
   );
 }
 
-/** Deletes the branches whose work is in another one, all of them, once their names were read. What each one is, the
+/** Deletes the branches whose work the default one has, all of them, once their names were read. What each one is, the
  *  server works out again then: one that was pushed to meanwhile stays. */
 function DeleteMerged({ ctx, count }: { ctx: Ctx; count: number }) {
   const { t } = useTranslation("code");
@@ -216,7 +220,7 @@ function DeleteMerged({ ctx, count }: { ctx: Ctx; count: number }) {
       title: t("branches.delete_merged_title", { count: seen.length }),
       body: (
         <>
-          <p>{t("branches.delete_merged_body")}</p>
+          <p>{t("branches.delete_merged_body", { count: seen.length, branch: ctx.p.default_branch })}</p>
           <ul className="ref-names">
             {seen.map((b) => (
               <li key={b.name}>{b.name}</li>
@@ -309,7 +313,8 @@ export function Branches({ ctx }: { ctx: Ctx }) {
     </button>
   );
   const row = (b: Branch) => <BranchRow key={b.name} ctx={ctx} b={b} fresh={fresh.fresh(b.name)} onDelete={remove} />;
-  const says = (g?: Group) => (g === "merged" ? t("branches.merged_says") : undefined);
+  const branch = ctx.p.default_branch;
+  const says = (g: Group | undefined, count: number) => (g === "merged" ? t("branches.merged_says", { count }) : undefined);
   const sweep = (g: Group | undefined, count: number) => g === "merged" && count > 0 && ctx.p.can_write_repository && <DeleteMerged ctx={ctx} count={count} />;
   return (
     <div className="stack list-page">
@@ -345,7 +350,13 @@ export function Branches({ ctx }: { ctx: Ctx }) {
                   {main && <div className="list rows">{row(main)}</div>}
                   {some.map((g, i) => (
                     <section key={g}>
-                      <GroupHead ctx={ctx} title={t(`branches.group.${g}`)} count={groups[g].total} says={says(g)} columns={i === 0}>
+                      <GroupHead
+                        ctx={ctx}
+                        title={t(`branches.group.${g === "active" && groups.mine.total ? "others" : g}`, { branch })}
+                        count={groups[g].total}
+                        says={says(g, groups[g].total)}
+                        columns={i === 0}
+                      >
                         {sweep(g, groups[g].total)}
                       </GroupHead>
                       <div className="list rows">
@@ -381,7 +392,13 @@ export function Branches({ ctx }: { ctx: Ctx }) {
                   <Empty>{listed.search ? t("branches.no_match", { search: listed.search }) : t("branches.none_there")}</Empty>
                 ) : (
                   <section>
-                    <GroupHead ctx={ctx} title={listed.group ? t(`branches.group.${listed.group}`) : t("branches.found", { count: total })} count={listed.group && total} says={says(listed.group)} columns>
+                    <GroupHead
+                      ctx={ctx}
+                      title={listed.group ? t(`branches.group.${listed.group}`, { branch }) : t("branches.found", { count: total })}
+                      count={listed.group && total}
+                      says={says(listed.group, total)}
+                      columns
+                    >
                       {!listed.search && sweep(listed.group, total)}
                     </GroupHead>
                     <div className="list rows">{rows.map(row)}</div>

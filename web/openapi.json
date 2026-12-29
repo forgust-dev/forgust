@@ -8438,7 +8438,7 @@
         "tags": [
           "repository"
         ],
-        "summary": "The repository's branches in groups, worked out over all of them: the default one, the viewer's, those in progress and those already merged (the first ten of each, the last changed first), and how many are quiet.",
+        "summary": "The repository's branches in groups, worked out over all of them: the default one, the viewer's, those in progress and those whose work the default one has already (the first ten of each, the last changed first), and how many are quiet.",
         "operationId": "branch_groups",
         "responses": {
           "200": {
@@ -9419,7 +9419,7 @@
         "tags": [
           "repository"
         ],
-        "summary": "Delete branches whose work is in another one already (Developer+). Those that are not, or not any more, stay: something was pushed since, a merge request was opened, they are protected.",
+        "summary": "Delete branches whose work the default one has already (Developer+). Those that are not, or not any more, stay: something was pushed since, a merge request was opened, they are protected.",
         "operationId": "delete_merged_branches",
         "requestBody": {
           "content": {
@@ -14617,7 +14617,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "With `details`: commits on this branch that the default branch has not.",
+            "description": "With `details`: commits on this branch that the default branch has not. None of them once it was merged there,\nwhatever a squash made of its commits.",
             "minimum": 0
           },
           "behind": {
@@ -14657,7 +14657,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/BranchMergeRequest",
-                "description": "With `details`: the merge request this branch was merged by (the last one), as long as nothing was pushed to it since."
+                "description": "With `details`: the merge request this branch was merged by (into the default one, else the last one), as long as\nnothing was pushed to it since and its work is still there."
               },
               {
                 "type": "null"
@@ -14720,7 +14720,7 @@
           },
           "merged": {
             "$ref": "#/components/schemas/BranchesOfGroup",
-            "description": "Those whose work is in another branch already: deleting them loses nothing (`merged_branches/delete`)."
+            "description": "Those whose work the default branch has already: deleting them loses nothing (`merged_branches/delete`)."
           },
           "mine": {
             "$ref": "#/components/schemas/BranchesOfGroup",
@@ -14738,7 +14738,8 @@
         "required": [
           "iid",
           "title",
-          "draft"
+          "draft",
+          "into"
         ],
         "properties": {
           "draft": {
@@ -14747,6 +14748,10 @@
           "iid": {
             "type": "integer",
             "format": "int64"
+          },
+          "into": {
+            "type": "string",
+            "description": "The branch it goes into, or went into."
           },
           "title": {
             "type": "string"
@@ -17461,7 +17466,7 @@
       },
       "DeletedBranches": {
         "type": "object",
-        "description": "Which of the merged branches went, and which stayed.",
+        "description": "Which of the branches went, and which stayed.",
         "required": [
           "deleted",
           "kept"

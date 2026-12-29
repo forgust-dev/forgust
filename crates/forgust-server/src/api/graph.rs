@@ -24,7 +24,7 @@ use crate::services::bot::labels::{is_breaking, title_type};
 use crate::services::graph::{AT_ONCE, Ahead, Branch, Change, LINE, Line, MANY, Named, is_update, kept, squashed_beside};
 use crate::services::mr::{MergeStatus, conflicts_between, merge_status};
 use crate::services::reach::{self, ReachNext, Standing};
-use crate::services::versions::{Tagged, Version, Versions};
+use crate::services::versions::{Tagged, Versions};
 use crate::state::{AppState, ResponseCache};
 
 const PER_PAGE: usize = 40;
@@ -662,7 +662,7 @@ pub async fn versions(
     let of_tag = async |r: RefInfo| {
         let (name, commit) = (r.name.strip_prefix(TAGS)?, r.commit?.id);
         let since = versions.before(name);
-        if since.is_none() && (Version::of(name).is_none() || oldest != Some(commit.as_str())) {
+        if since.is_none() && (versions.get(name).is_none() || oldest != Some(commit.as_str())) {
             return None;
         }
         // one whose commits git no longer has costs its row, not the page; one that goes back, or stays
