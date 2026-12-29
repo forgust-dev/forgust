@@ -10197,7 +10197,7 @@
         "tags": [
           "projects"
         ],
-        "summary": "Search projects, issues and merge requests by title, only what the caller may see (`scope`, `state`, paging).",
+        "summary": "Search projects, issues and merge requests by title, only what the caller may see (`scope`, `state`, paging):\neverywhere, or in one project (`project_id`) or one group and its subgroups (`group_id`).",
         "operationId": "search",
         "responses": {
           "200": {
@@ -14371,7 +14371,8 @@
         "required": [
           "id",
           "name",
-          "full_path"
+          "full_path",
+          "kind"
         ],
         "properties": {
           "full_path": {
@@ -14380,6 +14381,10 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`group`, or `user`: a person's own space."
           },
           "name": {
             "type": "string"

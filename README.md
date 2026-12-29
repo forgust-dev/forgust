@@ -107,7 +107,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Fast browsing: tree, blame, history, compare
 - A branch's commits, a row per merge request, which unfolds its own, squashed or not: what production doesn't have yet, what broke the branch and for how long, what changed the Smart View's map, what is new since your last visit; and as a tree, the merge requests on their way in, the next one first, those that conflict with each other, each reviewed and merged in its place
 - A project's languages and its lines of code, in all and per language, on its Overview
-- Code search across projects
+- Search issues, merge requests and projects by title, and the code by its text: in the project you are in, in its organization or everywhere
 - Go to definition and find references (exact with SCIP, else tree-sitter)
 - Previews of 3D models and CSV files
 - Markdown as GitHub renders it, with Mermaid and math

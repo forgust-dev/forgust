@@ -118,6 +118,14 @@ pub struct Breadcrumb {
     pub id: i64,
     pub name: String,
     pub full_path: String,
+    /// `group`, or `user`: a person's own space.
+    pub kind: String,
+}
+
+impl From<&Namespace> for Breadcrumb {
+    fn from(n: &Namespace) -> Self {
+        Breadcrumb { id: n.id, name: n.name.clone(), full_path: n.full_path.clone(), kind: n.kind.clone() }
+    }
 }
 
 #[derive(Serialize, ToSchema)]

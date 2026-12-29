@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, r.path AS \"full_path!\", p.name, p.description, p.visibility, p.last_activity_at, p.avatar_at, p.archived_at\n             FROM projects p JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id\n            WHERE (p.name ILIKE '%' || $3 || '%' ESCAPE '\\' OR r.path ILIKE '%' || $3 || '%' ESCAPE '\\')\n              AND ($2 OR p.visibility = 20 OR (p.visibility = 10 AND $6)\n                   OR EXISTS (SELECT 1 FROM listed_project_authorizations a WHERE a.project_id = p.id AND a.user_id = $1))\n            ORDER BY p.last_activity_at DESC, p.id DESC LIMIT $4 OFFSET $5",
+  "query": "SELECT p.id, r.path AS \"full_path!\", p.name, p.description, p.visibility, p.last_activity_at, p.avatar_at, p.archived_at\n             FROM projects p JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id\n            WHERE (p.name ILIKE '%' || $3 || '%' ESCAPE '\\' OR r.path ILIKE '%' || $3 || '%' ESCAPE '\\')\n              AND ($2 OR p.visibility = 20 OR (p.visibility = 10 AND $6)\n                   OR EXISTS (SELECT 1 FROM listed_project_authorizations a WHERE a.project_id = p.id AND a.user_id = $1))\n              AND $7::bigint IS NULL AND ($8::text IS NULL OR lower(r.path) LIKE lower($8) || '/%' ESCAPE '\\')\n            ORDER BY p.last_activity_at DESC, p.id DESC LIMIT $4 OFFSET $5",
   "describe": {
     "columns": [
       {
@@ -99,7 +99,9 @@
         "Text",
         "Int8",
         "Int8",
-        "Bool"
+        "Bool",
+        "Int8",
+        "Text"
       ]
     },
     "nullable": [
@@ -113,5 +115,5 @@
       true
     ]
   },
-  "hash": "8d500c227c5da0cbf6cac8273eed98b8daf48c2d0555740b096b1b31ef81dec1"
+  "hash": "6e033690e6716b51ff711c79e35abe14fbd50b4d254f1d38971a36a586180b20"
 }

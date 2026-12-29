@@ -63,12 +63,11 @@
     },
     "issue": "Incidencia #{{iid}}",
     "merge_request": "Merge request !{{iid}}",
+    "search_for": "Buscar «{{term}}»",
     "code_in_folder": "Buscar «{{term}}» en el código de {{folder}}/",
     "code_in_folder_on": "Buscar «{{term}}» en el código de {{folder}}/ en {{branch}}",
     "code_in_project": "Buscar «{{term}}» en el código de {{project}}",
     "code_in_project_on": "Buscar «{{term}}» en el código de {{project}} en {{branch}}",
-    "code_all": "Buscar «{{term}}» en todo el código",
-    "everything": "Buscar «{{term}}» en todo",
     "more_one": "{{count}} más",
     "more_many": "{{count}} más",
     "more_other": "{{count}} más",
@@ -86,10 +85,8 @@
       "move": "<keys/> moverse",
       "section": "<keys/> sección",
       "open": "<keys/> abrir",
-      "all": "<keys/> buscar en todo",
       "folder": "<keys/> buscar en esta carpeta",
-      "here": "<keys/> buscar en el código de aquí",
-      "code": "<keys/> buscar en el código"
+      "here": "<keys/> buscar en el código de aquí"
     }
   },
   "page": {
@@ -97,6 +94,7 @@
     "field": "Buscar…",
     "empty": "Busca en los títulos de las incidencias, merge requests y proyectos que puedes ver, y en el código de sus ramas predeterminadas.",
     "what": "Qué",
+    "where": "Dónde buscar",
     "state": "Estado",
     "about": {
       "issues": {
@@ -127,6 +125,12 @@
       "projects": "Ningún proyecto coincide con «{{term}}»."
     },
     "nothing": "Nada tiene «{{term}}» en el título. <a>Busca en el código</a>.",
+    "nothing_in": "En {{place}} nada tiene «{{term}}» en el título. <a>Busca en el código</a>.",
+    "nothing_in_titles": "En {{place}} nada tiene «{{term}}» en el título.",
+    "gone": {
+      "project": "El proyecto de esta búsqueda ya no existe o no puedes verlo. <a>Busca en todas partes</a>.",
+      "group": "La organización o el grupo de esta búsqueda ya no existe o no tienes acceso. <a>Busca en todas partes</a>."
+    },
     "by": "por {{name}}",
     "filter": {
       "issues": {
@@ -168,8 +172,6 @@
     "file": "Nombre del archivo",
     "language": "Lenguaje",
     "any_language": "Cualquier lenguaje",
-    "in": "en {{place}}",
-    "everywhere": "Buscar en todas partes",
     "not_indexed_one": "{{count}} proyecto aún no está indexado: su código se encontrará cuando el índice se ponga al día.",
     "not_indexed_many": "{{count}} de proyectos aún no están indexados: su código se encontrará cuando el índice se ponga al día.",
     "not_indexed_other": "{{count}} proyectos aún no están indexados: su código se encontrará cuando el índice se ponga al día.",
@@ -216,5 +218,11 @@
     "branch_gone": "Ya no existe (eliminada o fusionada).",
     "branch": "Rama<default> · predeterminada</default><protected> · <icon/> protegida</protected>",
     "committed": "commit hecho por {{who}} {{when}}"
+  },
+  "place": {
+    "in": "En {{place}}",
+    "everywhere": "En todas partes",
+    "code_in": "En el código de {{place}}",
+    "all_code": "En todo el código"
   }
 }

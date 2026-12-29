@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { useQuery } from "../api/query";
-import { api, qs, type S } from "../api/client";
+import { api, enc, isRefusal, qs, type S } from "../api/client";
 import { ago } from "../words";
 import { Empty, FilterTabs, ListHead, Marked, Q, SearchField, Pager, Spinner, useDebounced } from "../components/ui";
 import { Segmented } from "../components/controls";
@@ -10,18 +10,46 @@ import { ProjectRow } from "./Dashboard";
 import { CodeSearch } from "./SearchCode";
 import { StateMark, issueLook, mrLook } from "../components/states";
 import { unlessLeft } from "../shell/arrive";
+import { pathFrom, placesFrom, type Origin } from "../shell/places";
 
 type Scope = "projects" | "issues" | "merge_requests" | "code";
 const SCOPES: readonly Scope[] = ["issues", "merge_requests", "projects", "code"];
 const PER_PAGE = 20;
+/** What says where the search looks, in the address of its page (`shell/places.ts`). */
+const WHERE = ["project_id", "group_id", "in"];
 
-/** Projects, issues and merge requests across the instance, by title; code by its text. */
+/** The project or the group the search started from (`project_id` or `group_id` in the address): whoever
+ *  comes from its pages has it already, by its id. A link from before may hold a project's path. */
+function useOrigin(params: URLSearchParams) {
+  const project = params.get("project_id");
+  const said = project || params.get("group_id") || "";
+  const id = /^\d+$/.test(said) ? Number(said) : enc(said);
+  const kind = project ? "project" : "group"; // not words: a kind
+  const read = useQuery({
+    queryKey: [kind, id],
+    queryFn: () => api.get<Origin["it"]>(`/${kind}s/${id}`),
+    enabled: !!said,
+    staleTime: 60_000,
+  });
+  const origin = said && read.data ? ({ kind, it: read.data } as Origin) : null;
+  return { origin, kind, read, asked: !!said } as const;
+}
+
+/** Projects, issues and merge requests by title, code by its text: across the instance, or in the
+ *  project, the group or the organization the search started from. */
 export function SearchPage() {
   const { t } = useTranslation(["search", "nav"]);
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
+  const { origin, kind, read, asked } = useOrigin(params);
+  const places = placesFrom(origin);
+  const place = places.find((p) => p.at.in === (params.get("in") ?? undefined)) ?? places[0];
+  // everywhere needs to know nothing of where it started
+  const unknown = asked && !origin && params.get("in") !== "everywhere";
+  // a project holds no other, and its code may not be for whoever searches
+  const scopes = SCOPES.filter((s) => (s !== "projects" || !place.asks.project_id) && (s !== "code" || place.code));
   // the tab picked; none: the first that finds something, as the server picks it
-  const picked = SCOPES.find((s) => s === params.get("scope")) ?? null;
+  const picked = scopes.find((s) => s === params.get("scope")) ?? null;
   const state = params.get("state") ?? "all";
   const page = Number(params.get("page") ?? "1");
   const [term, setTerm] = useState(q);
@@ -30,10 +58,11 @@ export function SearchPage() {
   const settled = useDebounced(term.trim(), 300);
   useEffect(() => {
     if (settled === q) return;
-    // the filters of a code search stay while its text changes, as a tab picked does;
-    // else the new text opens on what it finds
-    const next = new URLSearchParams(picked === "code" ? params : {});
+    // where it looks stays, and the filters of a code search, while its text changes, as a tab
+    // picked does; else the new text opens on what it finds
+    const next = new URLSearchParams(params);
     next.delete("page");
+    if (picked !== "code") for (const k of [...next.keys()]) if (!WHERE.includes(k)) next.delete(k);
     if (settled) {
       next.set("q", settled);
       if (picked) next.set("scope", picked);
@@ -47,8 +76,8 @@ export function SearchPage() {
     else next.delete(k);
     next.delete("page");
     if (k === "scope") next.delete("state");
-    // a state is the shown tab's: it stays on it
-    else if (!picked) next.set("scope", scope);
+    // a state is the shown tab's: it stays on it; so does another place, unless this one had nothing
+    else if (!picked && (k !== "in" || items)) next.set("scope", scope);
     setParams(next, { replace: true });
   };
   // on the code tab this only fetches the counts of the other tabs (titles
@@ -56,9 +85,9 @@ export function SearchPage() {
   // None picked: one request, the server answers the first tab that finds something
   const titles = picked === "code" ? "all" : (picked ?? "first");
   const r = useQuery({
-    queryKey: ["search", q, titles, state, page],
-    queryFn: () => api.get<S["SearchResults"]>(`/search${qs({ q, scope: titles, state: titles === "projects" || titles === "all" ? undefined : state, page, per_page: PER_PAGE })}`),
-    enabled: !!q && q.length <= 200,
+    queryKey: ["search", q, place.asks, titles, state, page],
+    queryFn: () => api.get<S["SearchResults"]>(`/search${qs({ q, ...place.asks, scope: titles, state: titles === "projects" || titles === "all" ? undefined : state, page, per_page: PER_PAGE })}`),
+    enabled: !!q && q.length <= 200 && !unknown,
     placeholderData: (prev) => prev,
   });
   // none picked: the tab answered, and while another term loads, the one shown (no
@@ -75,8 +104,25 @@ export function SearchPage() {
         <ListHead title={t("page.title")} />
         <div className="search-page-field">
           <SearchField value={term} onChange={setTerm} placeholder={t("page.field")} autoFocus={!q} />
+          {places.length > 1 && (
+            <nav className="scope-chips" aria-label={t("page.where")}>
+              {places.map((p) => (
+                <button key={p.at.in ?? "here"} type="button" aria-pressed={p === place} title={p.name} onClick={() => set("in", p.at.in ?? "")}>
+                  <span className="ellipsis">{p.name ? t("place.in", { place: p.name }) : t("place.everywhere")}</span>
+                </button>
+              ))}
+            </nav>
+          )}
         </div>
-        {!q ? (
+        {unknown ? (
+          isRefusal(read.error) ? (
+            <Empty>
+              <Trans t={t} i18nKey={`page.gone.${kind}`} components={{ a: <Link to={`/search${qs({ q, scope: picked })}`} /> }} />
+            </Empty>
+          ) : (
+            <Q q={read}>{() => null}</Q>
+          )
+        ) : !q ? (
           <Empty>{t("page.empty")}</Empty>
         ) : (
           <>
@@ -88,13 +134,13 @@ export function SearchPage() {
                 options={[
                   { value: "issues", label: t("nav:menu.issues"), count: r.data?.counts.issues },
                   { value: "merge_requests", label: t("nav:menu.merge_requests"), count: r.data?.counts.merge_requests },
-                  { value: "projects", label: t("nav:menu.projects"), count: r.data?.counts.projects },
-                  { value: "code", label: t("nav:menu.code") },
+                  ...(scopes.includes("projects") ? [{ value: "projects" as const, label: t("nav:menu.projects"), count: r.data?.counts.projects }] : []),
+                  ...(scopes.includes("code") ? [{ value: "code" as const, label: t("nav:menu.code") }] : []),
                 ]}
               />
             </div>
             {scope === "code" ? (
-              <CodeSearch params={params} set={set} />
+              <CodeSearch params={params} place={place} set={set} />
             ) : (
               <>
                 {/* as tall on every tab as the code's filters are: the list stays put */}
@@ -126,7 +172,7 @@ export function SearchPage() {
                       const none = d.counts.issues + d.counts.merge_requests + d.counts.projects === 0;
                       return none ? (
                         <Empty>
-                          <Trans t={t} i18nKey="page.nothing" values={{ term: q }} components={{ a: <Link to={`/search${qs({ q, scope: "code" })}`} /> }} />
+                          <Trans t={t} i18nKey={!place.name ? "page.nothing" : place.code ? "page.nothing_in" : "page.nothing_in_titles"} values={{ term: q, place: place.name }} components={{ a: <Link to={`/search${qs({ q, ...place.at, scope: "code" })}`} /> }} />
                         </Empty>
                       ) : (
                         <Empty>{t(`page.none.${listed}`, { term: q })}</Empty>
@@ -159,7 +205,7 @@ export function SearchPage() {
                               </div>
                               <div className="row-meta">
                                 <span>
-                                  {i.project_path}
+                                  {pathFrom(place.path, i.project_path)}
                                   {sigil}
                                   {i.iid}
                                 </span>

@@ -897,6 +897,72 @@ async fn instance_search_sees_only_what_it_may(pool: sqlx::PgPool) {
     assert_eq!(rep.ok_get("/api/v1/search?q=launch").await["scope"], "all");
 }
 
+/// The same search in one project, or in one group and its subgroups: only what is there, and only
+/// for who may see the place.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_search_looks_in_one_project_or_one_group(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, rep, proj, work) = setup(&srv).await;
+    let (guest, stranger) = (srv.user("gus", false).await, srv.user("sam", false).await);
+    owner.ok_post(&format!("/api/v1/projects/{proj}/members"), json!({ "username": "gus", "access_level": "guest" })).await;
+    push_branch(&srv, &work, "vat", "vat.txt").await;
+    dev.ok_post(&format!("/api/v1/projects/{proj}/merge_requests"), json!({ "source_branch": "vat", "title": "VAT here" })).await;
+    // an issue in each: the project, one in a subgroup of its organization, one in an organization
+    // whose path starts the same, one whose path a LIKE would take for the subgroup's
+    let detail = owner.ok_get(&format!("/api/v1/projects/{proj}")).await;
+    let org = detail["ancestors"][0].clone();
+    assert_eq!((&org["kind"], &org["full_path"]), (&json!("group"), &json!("acme")), "{detail}");
+    let group = async |path: &str, parent: &serde_json::Value| {
+        owner.ok_post("/api/v1/groups", json!({ "name": path, "path": path, "parent_id": parent })).await["id"].clone()
+    };
+    let project = async |group: &serde_json::Value, name: &str| {
+        let p = owner.ok_post("/api/v1/projects", json!({ "name": name, "path": "vat-api", "namespace_id": group })).await;
+        owner.ok_post(&format!("/api/v1/projects/{}/issues", p["id"]), json!({ "title": format!("VAT in {name}") })).await;
+    };
+    owner.ok_post(&format!("/api/v1/projects/{proj}/issues"), json!({ "title": "VAT in the project" })).await;
+    project(&group("back_end", &org["id"]).await, "the subgroup").await;
+    project(&group("backxend", &org["id"]).await, "its neighbour").await;
+    project(&group("acme-labs", &json!(null)).await, "another organization").await;
+    let titles = |r: &serde_json::Value| -> Vec<String> {
+        let mut found: Vec<_> =
+            r["issues"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()["VAT in ".len()..].to_owned()).collect();
+        found.sort();
+        found
+    };
+    let counts = |r: &serde_json::Value| ["issues", "merge_requests", "projects"].map(|k| r["counts"][k].as_i64().unwrap());
+
+    // the project, by its path or its id: no project is found in a project, even by its own name
+    for id in [REPO.replace('/', "%2F"), proj.to_string()] {
+        let r = owner.ok_get(&format!("/api/v1/search?q=vat&project_id={id}")).await;
+        assert_eq!((titles(&r), counts(&r)), (vec!["the project".into()], [1, 1, 0]), "{r}");
+        let named = owner.ok_get(&format!("/api/v1/search?q={}&scope=first&project_id={id}", REPO.rsplit('/').next().unwrap())).await;
+        assert_eq!((&named["scope"], &named["counts"]["projects"]), (&json!("issues"), &json!(0)), "{named}");
+        assert!(
+            owner.ok_get(&format!("/api/v1/search?q=a&scope=projects&project_id={id}")).await["projects"].as_array().unwrap().is_empty()
+        );
+    }
+    // its organization, subgroups included; one of these; everywhere
+    let r = owner.ok_get("/api/v1/search?q=vat&group_id=acme").await;
+    assert_eq!((titles(&r), counts(&r)), (vec!["its neighbour".into(), "the project".into(), "the subgroup".into()], [3, 1, 2]), "{r}");
+    assert_eq!(r["projects"].as_array().unwrap().len(), 2, "{r}");
+    let r = owner.ok_get("/api/v1/search?q=vat&group_id=ACME%2Fback_end").await;
+    assert_eq!((titles(&r), counts(&r)), (vec!["the subgroup".into()], [1, 0, 1]), "{r}");
+    assert_eq!(counts(&owner.ok_get("/api/v1/search?q=vat").await), [4, 1, 3]);
+
+    // what a Guest of the project may read there: its issues, not its merge requests
+    let here = format!("/api/v1/search?q=vat&project_id={proj}");
+    assert_eq!(counts(&guest.ok_get(&here).await), [1, 0, 0]);
+    assert_eq!(counts(&rep.ok_get(&here).await), [1, 1, 0]);
+    assert_eq!(counts(&guest.ok_get("/api/v1/search?q=vat&group_id=acme").await), [1, 0, 0]);
+    // a place one may not see is not there
+    for (who, at) in
+        [(&stranger, "group_id=acme".to_owned()), (&stranger, format!("project_id={proj}")), (&guest, "group_id=acme-labs".into())]
+    {
+        assert_eq!(who.get(&format!("/api/v1/search?q=vat&{at}")).await.0, 404, "{at}");
+    }
+    assert_eq!(owner.get("/api/v1/search?q=vat&project_id=acme%2Fgone").await.0, 404);
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn protected_tags(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;

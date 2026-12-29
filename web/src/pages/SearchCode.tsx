@@ -2,17 +2,20 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useInfiniteQuery, useQuery } from "../api/query";
-import { CaseSensitive, FileCode, Regex, X } from "lucide-react";
+import { CaseSensitive, FileCode, Regex } from "lucide-react";
 import { api, qs, refLink, type S } from "../api/client";
 import { Empty, ErrorBox, MoreFailed, readError, Spinner, useDebounced } from "../components/ui";
 import { Combobox } from "../components/controls";
 import { unlessLeft } from "../shell/arrive";
+import { pathFrom, type Place } from "../shell/places";
 
 const PER_PAGE = 20;
 
-/** The lines of one file that match, with their real numbers, linked to the file. */
-function FileHit({ f }: { f: S["CodeHit"] }) {
+/** The lines of one file that match, with their real numbers, linked to the file; its project as one
+ *  says it from the place searched (`from`), nothing in that project. */
+function FileHit({ f, from }: { f: S["CodeHit"]; from?: string }) {
   const { t } = useTranslation("search");
+  const project = pathFrom(from, f.project_path);
   const blob = refLink(`/${f.project_path}`, "blob", f.ref, f.path);
   const shown = f.chunks.reduce((n, c) => n + c.lines.filter((l) => l.includes("<mark>")).length, 0);
   return (
@@ -20,10 +23,14 @@ function FileHit({ f }: { f: S["CodeHit"] }) {
       <header className="code-hit-head">
         <FileCode size={15} className="faint" />
         <span className="code-hit-path">
-          <Link to={`/${f.project_path}`} className="muted">
-            {f.project_path}
-          </Link>
-          <span className="faint"> / </span>
+          {project && (
+            <>
+              <Link to={`/${f.project_path}`} className="muted">
+                {project}
+              </Link>
+              <span className="faint"> / </span>
+            </>
+          )}
           <Link to={blob}>{f.path}</Link>
         </span>
         {f.language && <span className="badge">{f.language}</span>}
@@ -57,11 +64,10 @@ function FilterInput({ value, onChange, placeholder, width }: { value: string; o
 }
 
 /**
- * Text inside the files of default branches. `params` is the address: `q`,
- * `regex`, `case`, `path`, `file`, `lang`, and `project_id` or `group_id` to search one
- * place. `set` changes one of them ("" removes it).
+ * Text inside the files of default branches. `params` is the address: `q`, `regex`, `case`,
+ * `path`, `file`, `lang`; `set` changes one of them ("" removes it). `place`: where it looks.
  */
-export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: string, v: string) => void }) {
+export function CodeSearch({ params, place, set }: { params: URLSearchParams; place: Place; set: (k: string, v: string) => void }) {
   const { t } = useTranslation(["search", "common"]);
   const q = params.get("q") ?? "";
   const regex = params.get("regex") === "1";
@@ -69,13 +75,11 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
   const path = params.get("path") ?? "";
   const file = params.get("file") ?? "";
   const lang = params.get("lang") ?? "";
-  const project = params.get("project_id") ?? "";
-  const group = params.get("group_id") ?? "";
   const r = useInfiniteQuery({
-    queryKey: ["search-code", q, regex, exact, path, file, lang, project, group],
+    queryKey: ["search-code", q, regex, exact, path, file, lang, place.asks],
     queryFn: ({ pageParam }) =>
       api.get<S["CodeResults"]>(
-        `/search/code${qs({ q, regex: regex || undefined, case_sensitive: exact || undefined, path, filename: file, language: lang, project_id: project, group_id: group, after: pageParam, per_page: PER_PAGE })}`,
+        `/search/code${qs({ q, regex: regex || undefined, case_sensitive: exact || undefined, path, filename: file, language: lang, ...place.asks, after: pageParam, per_page: PER_PAGE })}`,
       ),
     initialPageParam: "",
     getNextPageParam: (last) => last.next ?? undefined,
@@ -106,14 +110,6 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
           style={{ width: 170 }}
           options={[{ value: "", label: t("code.any_language") }, ...(languages.data ?? []).map((l) => ({ value: l.toLowerCase(), label: l }))]}
         />
-        {(project || group) && (
-          <span className="pill">
-            {t("code.in", { place: project || group })}
-            <button type="button" className="icon-btn" aria-label={t("code.everywhere")} title={t("code.everywhere")} onClick={() => set(project ? "project_id" : "group_id", "")}>
-              <X size={12} />
-            </button>
-          </span>
-        )}
       </div>
       {notIndexed > 0 && (
         <p className="small muted" style={{ margin: 0 }}>
@@ -129,7 +125,7 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
       ) : (
         <>
           {files.map((f) => (
-            <FileHit key={`${f.project_id}:${f.path}`} f={f} />
+            <FileHit key={`${f.project_id}:${f.path}`} f={f} from={place.path} />
           ))}
           {partial && <p className="small muted">{t("code.partial")}</p>}
           <MoreFailed q={r} />

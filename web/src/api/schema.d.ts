@@ -5797,7 +5797,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Search projects, issues and merge requests by title, only what the caller may see (`scope`, `state`, paging). */
+        /**
+         * Search projects, issues and merge requests by title, only what the caller may see (`scope`, `state`, paging):
+         *     everywhere, or in one project (`project_id`) or one group and its subgroups (`group_id`).
+         */
         get: operations["search"];
         put?: never;
         post?: never;
@@ -7835,6 +7838,8 @@ export interface components {
             full_path: string;
             /** Format: int64 */
             id: number;
+            /** @description `group`, or `user`: a person's own space. */
+            kind: string;
             name: string;
         };
         /**

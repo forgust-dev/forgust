@@ -22,6 +22,15 @@ pub struct Viewer {
     pub internal: bool,
 }
 
+/// Where to look: one project, a group and its subgroups, or (neither) everywhere. That the viewer
+/// may see the place is checked before; what they may see in it is still worked out here.
+#[derive(Debug, Clone, Default)]
+pub struct Place {
+    pub project_id: Option<i64>,
+    /// The group's full path, LIKE-escaped.
+    pub group: Option<String>,
+}
+
 /// A project found: what its row in a list shows (its stars are counted apart, `stars::counts`).
 #[derive(Debug, Clone)]
 pub struct ProjectHit {
@@ -47,8 +56,8 @@ pub struct ItemHit {
     pub updated_at: DateTime<Utc>,
 }
 
-/// `pattern` is already LIKE-escaped (`like_escape`).
-pub async fn projects(e: impl PgExecutor<'_>, v: Viewer, pattern: &str, limit: i64, offset: i64) -> Result<Vec<ProjectHit>> {
+/// `pattern` is already LIKE-escaped (`like_escape`). There is none in a project.
+pub async fn projects(e: impl PgExecutor<'_>, v: Viewer, at: &Place, pattern: &str, limit: i64, offset: i64) -> Result<Vec<ProjectHit>> {
     sqlx::query_as!(
         ProjectHit,
         r#"SELECT p.id, r.path AS "full_path!", p.name, p.description, p.visibility, p.last_activity_at, p.avatar_at, p.archived_at
@@ -56,20 +65,31 @@ pub async fn projects(e: impl PgExecutor<'_>, v: Viewer, pattern: &str, limit: i
             WHERE (p.name ILIKE '%' || $3 || '%' ESCAPE '\' OR r.path ILIKE '%' || $3 || '%' ESCAPE '\')
               AND ($2 OR p.visibility = 20 OR (p.visibility = 10 AND $6)
                    OR EXISTS (SELECT 1 FROM listed_project_authorizations a WHERE a.project_id = p.id AND a.user_id = $1))
+              AND $7::bigint IS NULL AND ($8::text IS NULL OR lower(r.path) LIKE lower($8) || '/%' ESCAPE '\')
             ORDER BY p.last_activity_at DESC, p.id DESC LIMIT $4 OFFSET $5"#,
         v.user_id,
         v.admin,
         pattern,
         limit,
         offset,
-        v.internal
+        v.internal,
+        at.project_id,
+        at.group.as_deref()
     )
     .fetch_all(e)
     .await
 }
 
 /// `state`: opened, closed or all.
-pub async fn issues(e: impl PgExecutor<'_>, v: Viewer, pattern: &str, state: &str, limit: i64, offset: i64) -> Result<Vec<ItemHit>> {
+pub async fn issues(
+    e: impl PgExecutor<'_>,
+    v: Viewer,
+    at: &Place,
+    pattern: &str,
+    state: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<ItemHit>> {
     sqlx::query_as!(
         ItemHit,
         r#"SELECT i.project_id, r.path AS "project_path!", i.iid, i.title, i.state, u.username AS "author_username?", i.updated_at
@@ -79,6 +99,7 @@ pub async fn issues(e: impl PgExecutor<'_>, v: Viewer, pattern: &str, state: &st
             WHERE i.title ILIKE '%' || $3 || '%' ESCAPE '\' AND ($4 = 'all' OR i.state = $4) AND issue_visible(i, $1, $2)
               AND ($2 OR p.visibility = 20 OR (p.visibility = 10 AND $7)
                    OR EXISTS (SELECT 1 FROM listed_project_authorizations a WHERE a.project_id = p.id AND a.user_id = $1))
+              AND ($8::bigint IS NULL OR p.id = $8) AND ($9::text IS NULL OR lower(r.path) LIKE lower($9) || '/%' ESCAPE '\')
             ORDER BY i.updated_at DESC, i.id DESC LIMIT $5 OFFSET $6"#,
         v.user_id,
         v.admin,
@@ -86,7 +107,9 @@ pub async fn issues(e: impl PgExecutor<'_>, v: Viewer, pattern: &str, state: &st
         state,
         limit,
         offset,
-        v.internal
+        v.internal,
+        at.project_id,
+        at.group.as_deref()
     )
     .fetch_all(e)
     .await
@@ -96,6 +119,7 @@ pub async fn issues(e: impl PgExecutor<'_>, v: Viewer, pattern: &str, state: &st
 pub async fn merge_requests(
     e: impl PgExecutor<'_>,
     v: Viewer,
+    at: &Place,
     pattern: &str,
     state: &str,
     limit: i64,
@@ -110,6 +134,7 @@ pub async fn merge_requests(
             WHERE m.title ILIKE '%' || $3 || '%' ESCAPE '\' AND ($4 = 'all' OR m.state = $4)
               AND ($2 OR p.visibility = 20 OR (p.visibility = 10 AND $7)
                    OR EXISTS (SELECT 1 FROM listed_project_authorizations a WHERE a.project_id = p.id AND a.user_id = $1 AND a.access_level >= 20))
+              AND ($8::bigint IS NULL OR p.id = $8) AND ($9::text IS NULL OR lower(r.path) LIKE lower($9) || '/%' ESCAPE '\')
             ORDER BY m.updated_at DESC, m.id DESC LIMIT $5 OFFSET $6"#,
         v.user_id,
         v.admin,
@@ -117,7 +142,9 @@ pub async fn merge_requests(
         state,
         limit,
         offset,
-        v.internal
+        v.internal,
+        at.project_id,
+        at.group.as_deref()
     )
     .fetch_all(e)
     .await
@@ -130,18 +157,20 @@ pub struct Counts {
     pub merge_requests: i64,
 }
 
-/// How many of each the viewer may see (all states).
-pub async fn counts(e: impl PgExecutor<'_>, v: Viewer, pattern: &str) -> Result<Counts> {
+/// How many of each the viewer may see there (all states).
+pub async fn counts(e: impl PgExecutor<'_>, v: Viewer, at: &Place, pattern: &str) -> Result<Counts> {
     let r = sqlx::query!(
         r#"WITH seen AS (
                SELECT p.id, p.name, r.path,
                       ($2 OR p.visibility = 20 OR (p.visibility = 10 AND $4)
                        OR EXISTS (SELECT 1 FROM listed_project_authorizations a WHERE a.project_id = p.id AND a.user_id = $1 AND a.access_level >= 20)) AS code
                  FROM projects p JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
-                WHERE $2 OR p.visibility = 20 OR (p.visibility = 10 AND $4)
-                   OR EXISTS (SELECT 1 FROM listed_project_authorizations a WHERE a.project_id = p.id AND a.user_id = $1)
+                WHERE ($2 OR p.visibility = 20 OR (p.visibility = 10 AND $4)
+                       OR EXISTS (SELECT 1 FROM listed_project_authorizations a WHERE a.project_id = p.id AND a.user_id = $1))
+                  AND ($5::bigint IS NULL OR p.id = $5) AND ($6::text IS NULL OR lower(r.path) LIKE lower($6) || '/%' ESCAPE '\')
            )
-           SELECT (SELECT count(*) FROM seen WHERE seen.name ILIKE '%' || $3 || '%' ESCAPE '\' OR seen.path ILIKE '%' || $3 || '%' ESCAPE '\') AS "projects!",
+           SELECT (SELECT count(*) FROM seen WHERE $5 IS NULL
+                      AND (seen.name ILIKE '%' || $3 || '%' ESCAPE '\' OR seen.path ILIKE '%' || $3 || '%' ESCAPE '\')) AS "projects!",
                   (SELECT count(*) FROM issues i JOIN seen ON seen.id = i.project_id
                     WHERE i.title ILIKE '%' || $3 || '%' ESCAPE '\' AND issue_visible(i, $1, $2)) AS "issues!",
                   (SELECT count(*) FROM merge_requests m JOIN seen ON seen.id = m.project_id AND seen.code
@@ -149,7 +178,9 @@ pub async fn counts(e: impl PgExecutor<'_>, v: Viewer, pattern: &str) -> Result<
         v.user_id,
         v.admin,
         pattern,
-        v.internal
+        v.internal,
+        at.project_id,
+        at.group.as_deref()
     )
     .fetch_one(e)
     .await?;

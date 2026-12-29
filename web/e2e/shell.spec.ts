@@ -151,16 +151,47 @@ test("command palette jumps to projects and files", async ({ page }) => {
   await expect(help).toBeHidden();
 });
 
+test("the palette finds a project by what is typed, by its letters when nothing has that; Enter waits for the list", async ({ page }) => {
+  // the list of your projects takes its time
+  let come = () => {};
+  const answer = new Promise<void>((r) => (come = r));
+  await page.route(/\/api\/v1\/user\/projects\?/, async (route) => {
+    await answer;
+    await route.continue();
+  });
+  await page.goto("/profile");
+  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+  await page.keyboard.press("Control+k");
+  const dialog = page.getByRole("dialog", { name: "Search" });
+  await dialog.locator("input").fill("e2e/shop");
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeVisible();
+  come();
+  await at(page, P);
+  await expect(page.locator(".page-head h1")).toBeVisible();
+  await page.keyboard.press("Control+k");
+  const chosen = dialog.getByRole("option", { selected: true });
+  await dialog.locator("input").fill("e2shp");
+  await expect(chosen).toContainText("e2e/shop");
+  // once something has it as it is typed, only what does
+  const projects = dialog.getByRole("group", { name: "Projects" }).getByRole("option");
+  await dialog.locator("input").fill("shop");
+  await expect(projects.first()).toContainText("e2e/shop");
+  for (const name of await projects.allInnerTexts()) expect(name.toLowerCase()).toContain("shop");
+});
+
 test("pages and numbers in the palette", async ({ page }) => {
   await page.goto(P);
   await expect(page.locator(".page-head h1")).toBeVisible();
   // a page of the project by its name, or by another one
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog", { name: "Search" });
+  // what Enter opens: the first of what is found, after where to search
+  const chosen = dialog.getByRole("option", { selected: true });
   await dialog.locator("input").fill("pipe");
-  await expect(dialog.getByRole("option").first()).toHaveText("Pipelines");
+  await expect(chosen).toHaveText("Pipelines");
   await dialog.locator("input").fill("mr");
-  await expect(dialog.getByRole("option").first()).toHaveText("Merge requests");
+  await expect(chosen).toHaveText("Merge requests");
   await page.keyboard.press("Enter");
   await at(page, `${P}/-/merge_requests`);
   // a page of your settings
@@ -174,7 +205,7 @@ test("pages and numbers in the palette", async ({ page }) => {
   await expect(page.locator(".page-head h1")).toBeVisible();
   await page.keyboard.press("Control+k");
   await dialog.locator("input").fill("deploy key");
-  await expect(dialog.getByRole("option").first()).toHaveText("Settings › Machine access");
+  await expect(chosen).toHaveText("Settings › Machine access");
   await page.keyboard.press("Enter");
   await at(page, `${P}/-/settings/machine_access`);
   await expect(page.locator("#machine-access")).toBeInViewport();
@@ -306,7 +337,7 @@ test("moving to another project forgets the previous project's branch", async ({
   await expect(page.locator(".sidebar").getByRole("link", { name: "Commits" })).toHaveAttribute("href", `${P}/-/commits/feature/checkout`);
   await page.keyboard.press("Control+k");
   await page.getByRole("dialog", { name: "Search" }).locator("input").fill("e2e/blog");
-  await expect(page.getByRole("dialog", { name: "Search" }).getByRole("option").first()).toContainText("e2e/blog");
+  await expect(page.getByRole("dialog", { name: "Search" }).getByRole("option", { selected: true })).toContainText("e2e/blog");
   await page.keyboard.press("Enter");
   await at(page, "/e2e/blog");
   // a project opened shows its menu; Code shows its pages, on the default branch
@@ -410,20 +441,39 @@ test("on a phone the tree is a folder's page: a folder opens in place, its name 
   await expect(page.locator(".blame-gut.start").first()).toBeVisible();
 });
 
-test("search issues and merge requests across projects", async ({ page }) => {
+test("search issues and merge requests: in the project, its organization, everywhere", async ({ page }) => {
   await page.goto(P);
   await expect(page.locator(".page-head h1")).toBeVisible();
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog", { name: "Search" });
   await dialog.locator("input").fill("discounts");
-  await expect(dialog.getByRole("option", { name: /Checkout with discounts/ })).toBeVisible();
-  await dialog.getByRole("option", { name: /Search everything for “discounts”/ }).click();
-  await expect(page).toHaveURL(/\/search\?q=discounts/);
+  // where to search for it, over what is found, which Enter opens: this project's by its short reference
+  const places = dialog.getByRole("group", { name: "Search for “discounts”" }).getByRole("option");
+  await expect(places).toHaveText([/^In Shop/, "In E2E", "Everywhere", /^Code in Shop/]);
+  await expect(dialog.getByRole("option", { name: /Checkout with discounts/ })).toHaveText(/!1$/);
+  await expect(dialog.getByRole("option", { selected: true })).toHaveText(/Checkout with discounts/);
+  await page.keyboard.press("Shift+Enter");
+  await expect(page).toHaveURL(/\/search\?q=discounts&project_id=\d+$/);
+  const where = page.getByRole("navigation", { name: "Where" }).getByRole("button");
+  await expect(where).toHaveText(["In Shop", "In E2E", "Everywhere"]);
+  await expect(where.first()).toHaveAttribute("aria-pressed", "true");
+  // a project has no Projects tab
+  await expect(page.getByRole("button", { name: /^Projects/ })).toHaveCount(0);
   // no issue has it in its title: the page opens on the merge requests, the word marked
   await expect(page.getByRole("button", { name: /Merge requests/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("link", { name: "Checkout with discounts" }).locator("mark")).toHaveText("discounts");
   await page.getByRole("radio", { name: "Merged" }).click();
   await expect(page.getByText("No merged merge request matches “discounts”.")).toBeVisible();
+  // further, and still while something else is typed; then the way back
+  await where.nth(1).click();
+  await expect(page).toHaveURL(/in=organization/);
+  await page.getByRole("searchbox", { name: "Search…" }).fill("e2e/shop");
+  await expect(page).toHaveURL(/\/search\?project_id=\d+&in=organization&q=e2e%2Fshop/);
+  await page.getByRole("button", { name: /^Projects/ }).click();
+  await expect(page.locator(".project-row", { hasText: "e2e/shop" }).first()).toBeVisible();
+  await where.first().click();
+  await expect(page.getByRole("button", { name: /^Projects/ })).toHaveCount(0);
+  await expect(page.getByText("Nothing in Shop has “e2e/shop” in its title.")).toBeVisible();
   // a project found is its row of the Projects page: its picture, its address with the word marked, who can see it
   const project = `${SEED.group}/${SEED.project}`;
   await page.goto(`/search?q=${SEED.project}&scope=projects`);
@@ -440,6 +490,105 @@ test("search issues and merge requests across projects", async ({ page }) => {
   await page.getByRole("searchbox", { name: "Search…" }).fill("no-such-title-anywhere");
   await page.getByRole("link", { name: "Search the code" }).click();
   await expect(page).toHaveURL(/scope=code/);
+  // a group of its own starts from itself
+  await page.goto(`/${SEED.group}`);
+  await expect(page.getByRole("heading", { name: "E2E" })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await dialog.locator("input").fill("discounts");
+  await expect(places).toHaveText([/^In E2E/, "Everywhere", /^Code in E2E/]);
+  await expect(dialog.getByRole("option", { name: /Checkout with discounts/ })).toHaveText(/shop!1$/);
+  // what is not there is said, with the way to all the rest (a link from before holds a path)
+  await page.goto("/search?q=discounts&project_id=e2e%2Fgone");
+  await page.getByRole("link", { name: "Search everywhere" }).click();
+  await expect(page).toHaveURL(/\/search\?q=discounts$/);
+  await expect(page.getByRole("link", { name: "Checkout with discounts" })).toBeVisible();
+  await expect(where).toHaveCount(0);
+});
+
+test("a search follows a project that moved, into an organization called by a number", async ({ page }) => {
+  const api = await apiCall(page);
+  const n = `${1_000_000 + (Date.now() % 1_000_000)}`;
+  const was = await api("post", "/groups", { name: `Was ${n}`, path: `was-${n}` });
+  const now = await api("post", "/groups", { name: `Now ${n}`, path: n });
+  const project = await api("post", "/projects", { name: "Lamp", path: "lamp", namespace_id: was.id });
+  try {
+    await api("post", `/projects/${project.id}/issues`, { title: `A lantern ${n}` });
+    const found = page.getByRole("link", { name: `A lantern ${n}` });
+    const where = page.getByRole("navigation", { name: "Where" }).getByRole("button");
+    await page.goto(`/search?q=lantern&project_id=${project.id}&in=organization`);
+    await expect(where).toHaveText(["In Lamp", `In Was ${n}`, "Everywhere"]);
+    await expect(found).toBeVisible();
+    await api("post", `/projects/${project.id}/transfer`, { namespace_id: now.id });
+    await page.reload();
+    await expect(where).toHaveText(["In Lamp", `In Now ${n}`, "Everywhere"]);
+    await expect(where.nth(1)).toHaveAttribute("aria-pressed", "true");
+    await expect(found).toBeVisible();
+    // and from the organization itself
+    await page.goto(`/${n}`);
+    await expect(page.getByRole("heading", { name: `Now ${n}` })).toBeVisible();
+    await page.keyboard.press("Control+k");
+    await page.getByRole("dialog", { name: "Search" }).locator("input").fill("lantern");
+    await page.keyboard.press("Shift+Enter");
+    await expect(page).toHaveURL(new RegExp(`group_id=${now.id}$`));
+    await expect(found).toBeVisible();
+  } finally {
+    await page.goto("about:blank");
+    await api("delete", `/projects/${project.id}`);
+    for (const g of [was, now]) await api("delete", `/groups/${g.id}`);
+  }
+});
+
+test("whoever does not read a project's code is not offered to search it", async ({ page, browser }) => {
+  const api = await apiCall(page);
+  const n = Date.now() % 1_000_000;
+  const username = `guest${n}`;
+  const pw = "a-long-test-password";
+  const group = await api("post", "/groups", { name: `Attic ${n}`, path: `attic-${n}` });
+  const project = await api("post", "/projects", { name: "Trunk", path: "trunk", namespace_id: group.id });
+  const user = await api("post", "/admin/users", { username, email: `${username}@example.com`, password: pw });
+  const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  try {
+    await api("post", `/projects/${project.id}/members`, { username, access_level: "guest" });
+    const g = await ctx.newPage();
+    await g.goto("/login");
+    await g.getByLabel("Username or email").fill(username);
+    await g.getByLabel("Password").fill(pw);
+    await g.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect.poll(() => g.evaluate(() => location.pathname)).not.toBe("/login");
+    await g.goto(`/${project.full_path}`);
+    await expect(g.locator(".page-head h1")).toBeVisible();
+    await g.keyboard.press("Control+k");
+    await g.getByRole("dialog", { name: "Search" }).locator("input").fill("needle");
+    // the code of the nearest place where they may read some
+    const places = g.getByRole("group", { name: "Search for “needle”" }).getByRole("option");
+    await expect(places).toHaveText([/^In Trunk/, `In Attic ${n}`, "Everywhere", new RegExp(`^Code in Attic ${n}`)]);
+    await g.keyboard.press("Shift+Enter");
+    await expect(g.getByText("Nothing in Trunk has “needle” in its title.")).toBeVisible();
+    await expect(g.getByRole("link", { name: "Search the code" })).toHaveCount(0);
+    const code = g.getByRole("button", { name: "Code", exact: true });
+    await expect(code).toHaveCount(0);
+    // where it is offered, it answers: from the page, then from Ctrl+K
+    await g.getByRole("button", { name: `In Attic ${n}` }).click();
+    await expect(g.getByText(`Nothing in Attic ${n} has “needle” in its title.`)).toBeVisible();
+    await code.click();
+    const none = g.getByText("No code matches “needle”.");
+    await expect(none).toBeVisible();
+    await g.goto(`/${project.full_path}`);
+    await expect(g.locator(".page-head h1")).toBeVisible();
+    await g.keyboard.press("Control+k");
+    await g.getByRole("dialog", { name: "Search" }).locator("input").fill("needle");
+    await expect(places).toHaveCount(4);
+    await g.keyboard.press("Control+Enter");
+    await expect(g).toHaveURL(new RegExp(`project_id=${project.id}&in=organization&scope=code`));
+    await expect(none).toBeVisible();
+    await expect(g.locator("main .alert.error")).toHaveCount(0);
+  } finally {
+    await ctx.close();
+    await api("delete", `/admin/users/${user.id}`);
+    await page.goto("about:blank");
+    await api("delete", `/projects/${project.id}`);
+    await api("delete", `/groups/${group.id}`);
+  }
 });
 
 test("tips go with a click, and do not come back when a popover closes", async ({ page }) => {

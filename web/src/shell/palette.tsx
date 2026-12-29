@@ -5,6 +5,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { useQuery } from "../api/query";
 import { Archive, CircleDot, FileSearch, FileText, GitMerge, Search, CornerDownLeft } from "lucide-react";
 import { AS_TYPED, PlacePath, StateBadge, Tile, useDebounced, useStyleWords } from "../components/ui";
+import { issueLook, mrLook, StateMark } from "../components/states";
 import { Visibility, visibilityOf } from "../components/visibility";
 import type en from "../locales/en/search.json";
 import { api, escapeRe, qs, refLink, type S } from "../api/client";
@@ -13,6 +14,7 @@ import { useNav } from "./nav";
 import { fetchers, keys, useGroups, useMyProjects } from "../prefetch";
 import { useRecentProjects } from "./recent";
 import { globalPages, groupPages, newItems, projectPages, type Item } from "./navItems";
+import { originOf, pathFrom, placesFrom } from "./places";
 import { IS_MAC, MOD, composing } from "./platform";
 import { useMedia } from "./media";
 
@@ -87,11 +89,12 @@ export function openPalette(mode: Mode = "all") {
 }
 
 /** `hint`: faint, on the right; `file`: a path, its folder faint; `place`: a project or a group, drawn as in its list. */
-type Entry = { key: string; label: string; hint?: string; file?: boolean; place?: Place; icon: ReactElement; to: string };
+type Entry = { key: string; label: string; hint?: string; file?: boolean; place?: Seen; icon: ReactElement; to: string };
 /** Who can see it (not known of one only visited), and whether it is archived. */
-type Place = { visibility?: number | string; archived?: boolean };
-/** A titled run of entries; `more` counts the matches left out, `moreHint` how to reach them. */
-type Section = { key: string; title: string; entries: Entry[]; more?: number; moreHint?: MoreHint; start?: number };
+type Seen = { visibility?: number | string; archived?: boolean };
+/** A titled run of entries; `more` counts the matches left out, `moreHint` how to reach them. `where`: the
+ *  places what is typed can be searched in, on one line over the others. */
+type Section = { key: string; title: string; entries: Entry[]; more?: number; moreHint?: MoreHint; start?: number; where?: boolean };
 /** To go on typing, or to open the file finder (`palette.more_<it>`). */
 type MoreHint = "narrow" | "finder";
 
@@ -103,11 +106,10 @@ function fuzzy(needle: string, hay: string): number {
   if (!needle) return 1;
   const n = needle.toLowerCase();
   const h = hay.toLowerCase();
-  const idx = h.indexOf(n);
-  if (idx >= 0) {
-    const base = h.lastIndexOf("/") + 1;
-    return 1000 - idx + (idx >= base ? 500 : 0) - h.length / 100;
-  }
+  const base = h.lastIndexOf("/") + 1;
+  // in its name, when the folder has it too
+  const idx = h.includes(n, base) ? h.indexOf(n, base) : h.indexOf(n);
+  if (idx >= 0) return 1000 - idx + (idx >= base ? 500 : 0) - h.length / 100;
   let score = 0;
   let j = 0;
   let last = -2;
@@ -139,13 +141,21 @@ function best<T>(items: readonly T[], score: (t: T) => number, cap: number): { t
   return { top: top.map((h) => h.it), more: hits - top.length };
 }
 
-/** The best `cap` of `items` for `term` (in their order when nothing is typed). One or
- *  two letters scattered through a path name nearly anything: those have to follow
- *  each other ("re" finds README.md, not partners). */
-function ranked<T>(items: readonly T[], term: string, hay: (t: T) => string, cap: number): { top: T[]; more: number } {
+/** The best `cap` of `items` for `term` (in their order when nothing is typed): those whose path has it as
+ *  it is typed ("cart" finds test_cart.py, not marketplace), or `loose`, its letters in their order, even
+ *  scattered ("mrdiff" finds mr/Diff.tsx); one or two letters always follow each other: scattered, they
+ *  name nearly anything. Those under `near` come first of those as well named. */
+function ranked<T>(items: readonly T[], term: string, path: (t: T) => string, cap: number, { loose, near }: { loose?: boolean; near?: string } = {}): { top: T[]; more: number } {
   if (!term) return { top: items.slice(0, cap), more: Math.max(0, items.length - cap) };
   const lc = term.toLowerCase();
-  return best(items, (it) => (term.length < 3 && !hay(it).toLowerCase().includes(lc) ? -1 : fuzzy(term, hay(it))), cap);
+  const whole = !loose || term.length < 3;
+  const score = (p: string) => {
+    if (whole && !p.toLowerCase().includes(lc)) return -1;
+    const s = fuzzy(term, p);
+    // more than how far in its path the term is, less than being in its name
+    return s >= 0 && near && p.startsWith(`${near}/`) ? s + 200 : s;
+  };
+  return best(items, (it) => score(path(it)), cap);
 }
 
 
@@ -165,6 +175,12 @@ function pageScore(term: string, it: Item): number {
   // its English name too, in another language
   const words = ` ${it.name?.toLowerCase() ?? ""} ${it.words ?? ""} `;
   return words.includes(` ${term} `) || (term.length >= 3 && words.includes(` ${term}`)) ? 500 - label.length / 100 : -1;
+}
+
+/** What is found here, then the rest. */
+function nearFirst(here: S["ItemHit"][] = [], all: S["ItemHit"][]): S["ItemHit"][] {
+  const has = new Set(here.map((i) => `${i.project_id}:${i.iid}`));
+  return [...here, ...all.filter((i) => !has.has(`${i.project_id}:${i.iid}`))];
 }
 
 type Jump = { kind: "issue" | "mr"; path: string; iid: number };
@@ -191,7 +207,7 @@ function FilePath({ path }: { path: string }) {
 }
 
 /** A project or a group as its row in a list says it: its address, then who can see it. */
-function PlaceName({ path, place }: { path: string; place: Place }) {
+function PlaceName({ path, place }: { path: string; place: Seen }) {
   const { t } = useTranslation("dashboard");
   return (
     <span className="grow palette-place">
@@ -237,16 +253,26 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
   // the dashboard's request
   const projects = useMyProjects("", !!user && mode === "all");
   const groups = useGroups(!!user && mode === "all");
-  // issues and merge requests across the instance, once typing settles
+  // issues and merge requests, once typing settles: those of the project or the group shown, then
+  // the whole instance's, in one answer: none comes over one already read
   const q = term.trim();
   const settled = useDebounced(q, 200);
+  const places = useMemo(() => placesFrom(originOf(nav)), [nav]);
+  const near = places.length > 1 ? places[0] : undefined;
   const found = useQuery({
-    queryKey: ["palette-search", settled],
-    queryFn: () => api.get<S["SearchResults"]>(`/search${qs({ q: settled })}`),
+    queryKey: ["palette-search", settled, near?.asks],
+    queryFn: async () => {
+      const search = (asks?: object) => api.get<S["SearchResults"]>(`/search${qs({ q: settled, ...asks })}`);
+      // moved or gone since this page opened: the rest is still found
+      const [all, here] = await Promise.all([search(), near && search(near.asks).catch(() => undefined)]);
+      return { ...all, issues: nearFirst(here?.issues, all.issues), merge_requests: nearFirst(here?.merge_requests, all.merge_requests) };
+    },
     enabled: mode === "all" && settled.length >= 2,
     staleTime: 30_000,
     placeholderData: (prev) => prev,
   });
+  // for what is typed now, not for the letters before
+  const answered = q.length >= 2 && settled === q && !found.isPlaceholderData && (!!found.data || found.isError);
 
   // `#12`: the title of that issue, once typing settles (the hover cards' requests)
   const jump = mode === "all" ? jumpOf(settled, project) : null;
@@ -283,13 +309,13 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
 
   // the files on their own: a search response must not rank the whole repository again
   // the finder's code rows come after its files, and in view: fewer files then
-  const withCode = mode === "files" && !inIde && q.length >= 3;
+  const withCode = mode === "files" && !inIde && !!project?.can_read_code && q.length >= 3;
   const fileHits = useMemo(() => {
     if (!project || !files.data || (mode === "all" && !q)) return null;
-    return ranked(files.data.paths, q, (f) => f, mode === "files" ? (withCode ? CAP.finderWithCode : CAP.finder) : CAP.files);
+    return ranked(files.data.paths, q, (f) => f, mode === "files" ? (withCode ? CAP.finderWithCode : CAP.finder) : CAP.files, { loose: mode === "files" });
   }, [project, files.data, q, mode, withCode]);
 
-  const { sections, entries, searchAll, searchCode } = useMemo(() => {
+  const { sections, entries, searchHere, searchCode } = useMemo(() => {
     const out: Section[] = [];
     const push = (key: string, title: string, entries: Entry[], more?: number, moreHint?: MoreHint) => {
       if (entries.length) out.push({ key, title, entries, more, moreHint });
@@ -297,7 +323,7 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
     // from the web IDE, a file opens in it
     const kind = inIde ? "ide" : "blob";
     const fileEntry = (f: string): Entry => ({ key: `f:${f}`, label: f, file: true, icon: <FileText size={15} />, to: refLink(`/${project!.full_path}`, kind, ref, f) });
-    const projectEntry = (p: { id: number; name: string; full_path: string; avatar_url?: string | null } & Place): Entry => ({
+    const projectEntry = (p: { id: number; name: string; full_path: string; avatar_url?: string | null } & Seen): Entry => ({
       key: `p:${p.id}`,
       label: p.full_path,
       place: { visibility: p.visibility, archived: p.archived },
@@ -308,7 +334,7 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
     // your projects as they are now (renamed, moved, archived)
     const mine = new Map((projects.data ?? []).map((p) => [p.id, p]));
     const lc = q.toLowerCase();
-    let searchAll: Entry | undefined;
+    let searchHere: Entry | undefined;
     let searchCode: Entry | undefined;
 
     if (mode === "files") {
@@ -324,7 +350,7 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
           key,
           label,
           icon: <FileSearch size={15} />,
-          to: `/search${qs({ q, scope: "code", project_id: project.full_path, path })}`,
+          to: `/search${qs({ q, scope: "code", project_id: project.id, path })}`,
         });
         const rows = [...(folder ? [code("code-folder", t(notDefault ? "palette.code_in_folder_on" : "palette.code_in_folder", at), `${folder}/`)] : []), code("code-here", t(notDefault ? "palette.code_in_project_on" : "palette.code_in_project", at))];
         searchCode = rows[0];
@@ -346,6 +372,23 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
         push("groups", t("palette.section.groups"), (groups.data ?? []).slice(0, 5).map(groupEntry));
       }
     } else {
+      // where to search for it, always in view; Shift+Enter and Ctrl/⌘+Enter open the nearest (its
+      // titles, its code) from anywhere in the list
+      const where: Entry[] = places.map((p, i) => ({
+        key: `search:${i}`,
+        label: p.name ? t("place.in", { place: p.name }) : t("place.everywhere"),
+        icon: <Search size={14} />,
+        to: `/search${qs({ q, ...p.at })}`,
+      }));
+      searchHere = where[0];
+      searchHere.hint = `${SHIFT}↵`;
+      if (q.length >= 3) {
+        // the nearest whose code is theirs to read
+        const of = places.find((p) => p.code)!;
+        searchCode = { key: "code", label: of.name ? t("place.code_in", { place: of.name }) : t("place.all_code"), hint: `${MOD}↵`, icon: <FileSearch size={14} />, to: `/search${qs({ q, ...of.at, scope: "code" })}` };
+        where.push(searchCode);
+      }
+      out.push({ key: "where", title: t("palette.search_for", { term: q }), entries: where, where: true });
       const typed = mode === "all" ? jumpOf(q, project) : null;
       if (typed && !jumpGone) {
         const sigil = typed.kind === "issue" ? "#" : "!";
@@ -366,38 +409,34 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
       }
       const hits = best(pages, (it) => pageScore(lc, it), CAP.pages);
       push("pages", t("palette.section.pages"), hits.top.map(pageEntry), hits.more);
-      if (fileHits) push("files", t("palette.section.files"), fileHits.top.map(fileEntry), fileHits.more, "finder");
-      // yours first, then those the search finds that you are not a member of
-      const pr = ranked(projects.data ?? [], q, (p) => p.full_path, CAP.projects);
-      // not the last term's answer while this one's comes: those would not match
-      const others = q.length >= 2 && settled === q && !found.isPlaceholderData ? (found.data?.projects ?? []).filter((p) => !mine.has(p.id)) : [];
-      const room = Math.max(0, CAP.projects - pr.top.length);
-      push("projects", t("palette.section.projects"), [...pr.top, ...others.slice(0, room)].map(projectEntry), pr.more + Math.max(0, others.length - room));
-      const gr = ranked(groups.data ?? [], q, (g) => g.full_path, CAP.groups);
-      push("groups", t("palette.section.groups"), gr.top.map(groupEntry), gr.more);
+      const from = near?.path;
+      const paths = (files: typeof fileHits, loose = false) => {
+        if (files) push("files", t("palette.section.files"), files.top.map(fileEntry), files.more, "finder");
+        const as = { loose, near: from?.split("/")[0] };
+        // yours first, by their path, then those the search finds: the others, and yours by their name
+        const pr = ranked(projects.data ?? [], q, (p) => p.full_path, CAP.projects, as);
+        // not the last term's answer while this one's comes: those would not match
+        const others = answered ? (found.data?.projects ?? []).filter((p) => !(mine.has(p.id) && p.full_path.toLowerCase().includes(lc))) : [];
+        const room = Math.max(0, CAP.projects - pr.top.length);
+        push("projects", t("palette.section.projects"), [...pr.top, ...others.slice(0, room)].map(projectEntry), pr.more + Math.max(0, others.length - room));
+        const gr = ranked(groups.data ?? [], q, (g) => g.full_path, CAP.groups, as);
+        push("groups", t("palette.section.groups"), gr.top.map(groupEntry), gr.more);
+      };
+      paths(fileHits);
       if (q.length >= 2 && found.data) {
         push(
           "issues",
           t("palette.section.issues"),
-          (found.data.issues ?? []).slice(0, CAP.found).map((i) => ({ key: `i:${i.project_id}:${i.iid}`, label: i.title, hint: `${i.project_path}#${i.iid}`, icon: <CircleDot size={15} />, to: `/${i.project_path}/-/issues/${i.iid}` })),
+          found.data.issues.slice(0, CAP.found).map((i) => ({ key: `i:${i.project_id}:${i.iid}`, label: i.title, hint: `${pathFrom(from, i.project_path)}#${i.iid}`, icon: <StateMark look={issueLook(i.state)} size={15} />, to: `/${i.project_path}/-/issues/${i.iid}` })),
         );
         push(
           "mrs",
           t("palette.section.merge_requests"),
-          (found.data.merge_requests ?? []).slice(0, CAP.found).map((m) => ({ key: `m:${m.project_id}:${m.iid}`, label: m.title, hint: `${m.project_path}!${m.iid}`, icon: <GitMerge size={15} />, to: `/${m.project_path}/-/merge_requests/${m.iid}` })),
+          found.data.merge_requests.slice(0, CAP.found).map((m) => ({ key: `m:${m.project_id}:${m.iid}`, label: m.title, hint: `${pathFrom(from, m.project_path)}!${m.iid}`, icon: <StateMark look={mrLook(m.state)} size={15} />, to: `/${m.project_path}/-/merge_requests/${m.iid}` })),
         );
       }
-      // Shift+Enter and Ctrl/⌘+Enter open these from anywhere in the list
-      searchAll = { key: "search", label: t("palette.everything", { term: q }), hint: "⇧↵", icon: <Search size={15} />, to: `/search${qs({ q })}` };
-      const search = [searchAll];
-      if (q.length >= 3) {
-        const codeAll: Entry = { key: "code", label: t("palette.code_all", { term: q }), icon: <FileSearch size={15} />, to: `/search${qs({ q, scope: "code" })}` };
-        // in a project: its code first
-        searchCode = project ? { key: "code-here", label: t("palette.code_in_project", { project: project.name, term: q }), icon: <FileSearch size={15} />, to: `/search${qs({ q, scope: "code", project_id: project.full_path })}` } : codeAll;
-        searchCode.hint = `${MOD}↵`;
-        search.push(...(project ? [searchCode, codeAll] : [codeAll]));
-      }
-      push("search", t("page.title"), search);
+      // nothing has it as it is typed: a path that has its letters, rather than nothing
+      if (answered && out.length === 1) paths(project && files.data ? ranked(files.data.paths, q, (f) => f, CAP.files, { loose: true }) : null, true);
     }
 
     let n = 0;
@@ -405,11 +444,14 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
       s.start = n;
       n += s.entries.length;
     }
-    return { sections: out, entries: out.flatMap((s) => s.entries), searchAll, searchCode };
-  }, [q, mode, fileHits, withCode, projects.data, groups.data, found.data, found.isPlaceholderData, settled, project, ref, inIde, folder, here, pages, recent, jumpTitle, jumpGone, t]);
+    return { sections: out, entries: out.flatMap((s) => s.entries), searchHere, searchCode };
+  }, [q, mode, fileHits, withCode, projects.data, groups.data, found.data, answered, places, near, project, ref, inIde, folder, here, pages, recent, jumpTitle, jumpGone, t]);
 
   useEffect(() => setSelKey(null), [term]);
-  const sel = Math.max(0, entries.findIndex((e) => e.key === selKey));
+  // the first of what is found; with nothing found, the search in the nearest place
+  const first = sections.find((s) => !s.where)?.start ?? 0;
+  const chosen = entries.findIndex((e) => e.key === selKey);
+  const sel = chosen < 0 ? first : chosen;
   const setSel = (i: number) => setSelKey(entries[i]?.key ?? null);
   useEffect(() => {
     listRef.current?.querySelector(`[data-i="${sel}"]`)?.scrollIntoView({ block: "nearest" });
@@ -430,6 +472,12 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
   };
   const loading = files.isLoading || (mode === "all" && projects.isLoading);
   const searching = mode === "all" && q.length >= 2 && (settled !== q || found.isFetching || item.isFetching);
+  // Enter pressed before anything is found opens what then comes first, or, with nothing found, the search
+  const [entered, setEntered] = useState(false);
+  const waiting = (loading || searching) && !sections.some((s) => !s.where && s.key !== "search");
+  useEffect(() => {
+    if (entered && !waiting) go(entries[sel]);
+  }, [entered, waiting]);
   const placeholder =
     mode === "files" && project
       ? inIde
@@ -443,6 +491,33 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
           ? t("palette.placeholder.project")
           : t("palette.placeholder.all");
 
+  const where = sections.find((s) => s.where);
+  const lists = sections.filter((s) => !s.where);
+  const option = (e: Entry, n: number) => {
+    const seen = visibilityOf(e.place?.visibility);
+    return (
+      <button
+        key={e.key}
+        // an address drawn in two boxes is read out whole
+        aria-label={e.place && (seen ? `${e.label}, ${t(`common:visibility.${seen}`)}` : e.label)}
+        id={`pal-${n}`}
+        data-i={n}
+        role="option"
+        tabIndex={-1}
+        aria-selected={n === sel}
+        className={`palette-item ${n === sel ? "active" : ""}`}
+        onMouseMove={() => setSel(n)}
+        onClick={() => go(e)}
+      >
+        {e.icon}
+        {e.file ? <FilePath path={e.label} /> : e.place ? <PlaceName path={e.label} place={e.place} /> : <span className="grow ellipsis">{e.label}</span>}
+        {e.hint && <span className="faint small ellipsis palette-hint">{e.hint}</span>}
+        {/* not on the line of places, which it would push */}
+        {n === sel && n >= (where?.entries.length ?? 0) && <CornerDownLeft size={14} className="faint" />}
+      </button>
+    );
+  };
+
   return (
     <div className="dialog-backdrop" onMouseDown={close}>
       <div className="palette" role="dialog" aria-modal="true" aria-label={t("page.title")} onMouseDown={(e) => e.stopPropagation()} ref={box}>
@@ -452,7 +527,10 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
           {...AS_TYPED}
           placeholder={placeholder}
           value={term}
-          onChange={(e) => setTerm(e.target.value)}
+          onChange={(e) => {
+            setTerm(e.target.value);
+            setEntered(false);
+          }}
           aria-controls="palette-list"
           aria-activedescendant={entries[sel] ? `pal-${sel}` : undefined}
           onKeyDown={(e) => {
@@ -475,47 +553,34 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
               setSel(sections[next].start!);
             } else if (e.key === "Enter") {
               e.preventDefault();
-              go(e.shiftKey && searchAll ? searchAll : (e.ctrlKey || e.metaKey) && searchCode ? searchCode : entries[sel]);
+              const asked = e.shiftKey ? searchHere : e.ctrlKey || e.metaKey ? searchCode : undefined;
+              // a second Enter waits no longer
+              if (!asked && waiting && !entered && chosen < 0) setEntered(true);
+              else go(asked ?? entries[sel]);
             }
           }}
         />
-        <div className="palette-list" id="palette-list" role="listbox" ref={listRef}>
-          {sections.map((s, si) => (
-            <div key={s.key} role="group" aria-labelledby={`${uid}-${si}`} className="palette-group">
-              <div className="palette-group-title" id={`${uid}-${si}`}>
-                {s.title}
-              </div>
-              {s.entries.map((e, j) => {
-                const n = s.start! + j;
-                const seen = visibilityOf(e.place?.visibility);
-                return (
-                  <button
-                    key={e.key}
-                    // an address drawn in two boxes is read out whole
-                    aria-label={e.place && (seen ? `${e.label}, ${t(`common:visibility.${seen}`)}` : e.label)}
-                    id={`pal-${n}`}
-                    data-i={n}
-                    role="option"
-                    tabIndex={-1}
-                    aria-selected={n === sel}
-                    className={`palette-item ${n === sel ? "active" : ""}`}
-                    onMouseMove={() => setSel(n)}
-                    onClick={() => go(e)}
-                  >
-                    {e.icon}
-                    {e.file ? <FilePath path={e.label} /> : e.place ? <PlaceName path={e.label} place={e.place} /> : <span className="grow ellipsis">{e.label}</span>}
-                    {e.hint && <span className="faint small ellipsis palette-hint">{e.hint}</span>}
-                    {n === sel && <CornerDownLeft size={14} className="faint" />}
-                  </button>
-                );
-              })}
-              {!!s.more && (
-                <div className="palette-more faint small">{t(s.moreHint ? `palette.more_${s.moreHint}` : "palette.more", { count: s.more })}</div>
-              )}
+        <div className="palette-results" id="palette-list" role="listbox">
+          {where && (
+            <div role="group" aria-label={where.title} className="palette-where">
+              {where.entries.map((e, j) => option(e, where.start! + j))}
             </div>
-          ))}
-          {entries.length === 0 && <div className="palette-empty muted">{loading ? t("common:loading") : t("palette.none")}</div>}
-          {mode === "files" && files.data?.truncated && <div className="palette-empty faint small">{t("palette.truncated", { count: files.data.paths.length })}</div>}
+          )}
+          <div className="palette-list" ref={listRef}>
+            {lists.map((s, si) => (
+              <div key={s.key} role="group" aria-labelledby={`${uid}-${si}`} className="palette-group">
+                <div className="palette-group-title" id={`${uid}-${si}`}>
+                  {s.title}
+                </div>
+                {s.entries.map((e, j) => option(e, s.start! + j))}
+                {!!s.more && (
+                  <div className="palette-more faint small">{t(s.moreHint ? `palette.more_${s.moreHint}` : "palette.more", { count: s.more })}</div>
+                )}
+              </div>
+            ))}
+            {lists.length === 0 && !searching && <div className="palette-empty muted">{loading ? t("common:loading") : t("palette.none")}</div>}
+            {mode === "files" && files.data?.truncated && <div className="palette-empty faint small">{t("palette.truncated", { count: files.data.paths.length })}</div>}
+          </div>
         </div>
         <div className="palette-foot faint small">
           <span>
@@ -537,14 +602,10 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
           <span>
             <Trans t={t} i18nKey="palette.foot.open" components={{ keys: <kbd>↵</kbd> }} />
           </span>
-          {searchAll && (
+          {/* the places to search in say their own */}
+          {mode === "files" && searchCode && (
             <span>
-              <Trans t={t} i18nKey="palette.foot.all" components={{ keys: <kbd>⇧ ↵</kbd> }} />
-            </span>
-          )}
-          {searchCode && (
-            <span>
-              <Trans t={t} i18nKey={searchCode.key === "code-folder" ? "palette.foot.folder" : searchCode.key === "code-here" ? "palette.foot.here" : "palette.foot.code"} components={{ keys: <kbd>{MOD} ↵</kbd> }} />
+              <Trans t={t} i18nKey={searchCode.key === "code-folder" ? "palette.foot.folder" : "palette.foot.here"} components={{ keys: <kbd>{MOD} ↵</kbd> }} />
             </span>
           )}
           {searching && <span className="grow palette-busy">{t("common:select.searching")}</span>}

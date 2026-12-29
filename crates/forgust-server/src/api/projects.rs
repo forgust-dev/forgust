@@ -164,7 +164,7 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
         can_admin: p.direct_user().is_some() && role.level >= forgust_db::access::MAINTAINER && !proj.archived(),
         can_own: p.direct_user().is_some() && role.level >= forgust_db::access::OWNER,
         empty_repo: empty,
-        ancestors: ancestors.iter().map(|a| Breadcrumb { id: a.id, name: a.name.clone(), full_path: a.full_path.clone() }).collect(),
+        ancestors: ancestors.iter().map(Breadcrumb::from).collect(),
         redirects: if role.level >= forgust_db::access::MAINTAINER {
             forgust_db::routes::redirects_for(&state.db, "project", proj.id).await?
         } else {
