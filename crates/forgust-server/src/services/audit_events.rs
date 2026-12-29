@@ -360,6 +360,14 @@ pub const EVENTS: &[EventType] = &[
     e("branch_unprotected", ACCESS, P, &["id", "name", "previous"], "A branch rule was removed."),
     e("tag_protected", ACCESS, P, &["name", "create", "deploy_keys", "previous_create"], "A tag rule was added or changed."),
     e("tag_unprotected", ACCESS, P, &["id", "name", "previous_create"], "A tag rule was removed."),
+    e("immutable_releases_enabled", ACCESS, P, &[], "The releases made in a project from now on are immutable."),
+    e(
+        "immutable_releases_disabled",
+        ACCESS,
+        P,
+        &[],
+        "The releases made in a project from now on are no longer immutable; the others stay so.",
+    ),
     e("environment_protected", ACCESS, P, &["name", "level", "previous_level"], "An environment rule was added or changed."),
     e("environment_unprotected", ACCESS, P, &["id", "name", "previous_level"], "An environment rule was removed."),
     e(

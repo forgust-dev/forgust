@@ -398,6 +398,73 @@ async fn tags_uploads_and_releases(pool: sqlx::PgPool) {
     assert!(srv.state.blobs.size(&key).await.unwrap().is_none());
 }
 
+/// An immutable release keeps its tag and its links, whoever asks and however; its words may change.
+/// Deleted, its tag may go, and never comes back.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn immutable_releases(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, _rep, proj, work) = setup(&srv).await;
+    let base = format!("/api/v1/projects/{proj}");
+    let (setting, releases) = (format!("{base}/immutable_releases"), format!("{base}/releases"));
+    let url = srv.http_url("olivia", REPO);
+    let link = |name: &str| json!({ "name": name, "url": format!("https://example.com/{name}") });
+
+    // off at first; a Maintainer's to turn on; what was made before stays as it is
+    owner.ok_post(&releases, json!({ "tag_name": "v0", "ref": "main" })).await;
+    assert_eq!(owner.ok_get(&setting).await["enabled"], false);
+    assert_eq!(dev.put(&setting, json!({ "enabled": true })).await.0, 403);
+    for _ in 0..2 {
+        assert_eq!(owner.ok_put(&setting, json!({ "enabled": true })).await["enabled"], true);
+    }
+    assert_eq!(srv.audit_events("immutable_releases_enabled").await.len(), 1, "said once");
+    assert_eq!(owner.ok_get(&format!("{releases}/v0")).await["immutable"], false);
+    owner.ok_post(&format!("{releases}/v0/links"), link("late")).await;
+
+    // made with its links, which stay; its words change
+    let made = owner.ok_post(&releases, json!({ "tag_name": "v1", "ref": "main", "links": [link("app")] })).await;
+    assert_eq!((made["immutable"].as_bool(), made["links"].as_array().unwrap().len()), (Some(true), 1), "{made}");
+    let v1 = format!("{releases}/v1");
+    assert_eq!(owner.post(&format!("{v1}/links"), link("more")).await.0, 403);
+    assert_eq!(owner.delete(&format!("{v1}/links/{}", made["links"][0]["id"])).await.0, 403);
+    let v4 = format!("/api/v4/projects/{proj}");
+    assert_eq!(owner.post(&format!("{v4}/releases/v1/assets/links"), link("more")).await.0, 403);
+    assert_eq!(owner.ok_put(&v1, json!({ "description": "Better said" })).await["description"], "Better said");
+
+    // its tag neither moves nor goes: by a push, by either API, with the setting off again
+    assert_eq!(owner.ok_put(&setting, json!({ "enabled": false })).await["enabled"], false);
+    commit_file(&work, "next.txt", "next\n", "next").await;
+    let moved = git(&work, &["push", "-f", &url, "HEAD:refs/tags/v1"]).await;
+    assert!(!moved.ok && moved.stderr.contains("its release is immutable"), "{}", moved.stderr);
+    let gone = git(&work, &["push", &url, ":refs/tags/v1"]).await;
+    assert!(!gone.ok && gone.stderr.contains("its release is immutable"), "{}", gone.stderr);
+    let tag = format!("{base}/repository/tags/v1");
+    assert_eq!(owner.delete(&tag).await.0, 403);
+    assert_eq!(owner.delete(&format!("{v4}/repository/tags/v1")).await.0, 403);
+    // nor once a rule protects it, which lets Maintainers delete the others
+    owner.ok_post(&format!("{base}/protected_tags"), json!({ "name": "v*", "create_access_level": "maintainer" })).await;
+    assert_eq!(owner.delete(&tag).await.0, 403);
+    let tags = owner.ok_get(&format!("{base}/repository/tags")).await;
+    let of = |name: &str| tags.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap()["immutable"].as_bool().unwrap();
+    assert!(of("v1") && !of("v0"), "{tags}");
+
+    // deleted: the tag has no other release, does not move, may go, and does not come back
+    assert_eq!(owner.delete(&v1).await.0, 204);
+    let tags = owner.ok_get(&format!("{base}/repository/tags")).await;
+    let left = tags.as_array().unwrap().iter().find(|t| t["name"] == "v1").unwrap();
+    assert_eq!((left["immutable"].as_bool(), left["can_release"].as_bool()), (Some(false), Some(false)), "{left}");
+    assert_eq!(owner.post(&releases, json!({ "tag_name": "v1" })).await.0, 409);
+    assert!(!git(&work, &["push", "-f", &url, "HEAD:refs/tags/v1"]).await.ok);
+    assert!(matches!(owner.delete(&tag).await.0, 200 | 204));
+    wait_jobs(&srv.state).await;
+    let again = git(&work, &["push", &url, "HEAD:refs/tags/v1"]).await;
+    assert!(!again.ok && again.stderr.contains("cannot be used again"), "{}", again.stderr);
+    assert_eq!(owner.post(&releases, json!({ "tag_name": "v1", "ref": "main" })).await.0, 409);
+    assert!(owner.post(&format!("{base}/repository/tags"), json!({ "tag_name": "v1", "ref": "main" })).await.0 >= 400);
+    // the others do as before
+    must(git(&work, &["push", "-q", &url, "HEAD:refs/tags/w1"]).await);
+    must(git(&work, &["push", "-q", "-f", &url, "main~1:refs/tags/w1"]).await);
+}
+
 fn rand_suffix() -> String {
     format!("{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())
 }

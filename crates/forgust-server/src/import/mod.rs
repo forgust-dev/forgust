@@ -762,10 +762,17 @@ impl<'a> Runner<'a> {
         }
         if self.existing {
             for (aside, real) in [("refs/import/heads/", "refs/heads/"), ("refs/import/tags/", "refs/tags/")] {
-                for r in self.state.storage.refs(p.id, aside).await.map_err(other)? {
-                    let name = format!("{real}{}", r.name.trim_prefix(aside));
+                let found = self.state.storage.refs(p.id, aside).await.map_err(other)?;
+                let names: Vec<String> = found.iter().map(|r| format!("{real}{}", r.name.trim_prefix(aside))).collect();
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                let kept = crate::services::releases::KeptTags::among(self.state, p.id, &refs).await.map_err(other)?;
+                for (r, name) in found.iter().zip(&names) {
+                    // the tag of an immutable release that was deleted does not come back
+                    if kept.refusal(name, false).is_some() {
+                        continue;
+                    }
                     // only where nothing is, nor in the way: an existing branch or tag stays as it is
-                    match self.state.storage.update_ref(p.id, &name, &r.target, Some(forgust_storage::ZERO_OID)).await {
+                    match self.state.storage.update_ref(p.id, name, &r.target, Some(forgust_storage::ZERO_OID)).await {
                         Ok(()) | Err(forgust_storage::StorageError::RefChanged(_) | forgust_storage::StorageError::RefInTheWay { .. }) => {}
                         Err(e) => return Err(other(e)),
                     }

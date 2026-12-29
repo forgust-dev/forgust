@@ -356,7 +356,7 @@ export function Tags({ ctx }: { ctx: Ctx }) {
                     </a>
                   </div>
                   <span className="ref-slot">
-                    {ctx.p.can_write_repository && (tag.protected ? ctx.p.can_admin : ctx.p.can_push) && (
+                    {ctx.p.can_write_repository && !tag.immutable && (tag.protected ? ctx.p.can_admin : ctx.p.can_push) && (
                       <button className="icon-btn" title={t("edit.delete", { name: tag.name })} aria-label={t("tags.delete_named", { name: tag.name })} onClick={() => remove(tag)}>
                         <Trash2 size={15} />
                       </button>

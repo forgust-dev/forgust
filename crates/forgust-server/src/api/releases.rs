@@ -242,6 +242,31 @@ pub async fn delete_link(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct ImmutableReleases {
+    pub enabled: bool,
+}
+
+/// Whether the releases made in the project from now on are immutable.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/immutable_releases", responses((status = 200, body = ImmutableReleases)), tag = "releases")]
+pub async fn immutable(State(state): State<AppState>, Viewer(v): Viewer, Path(id): Path<String>) -> ApiResult<Json<ImmutableReleases>> {
+    let p = project_for(&state, &v, &id, ProjectAction::Read).await?;
+    Ok(Json(ImmutableReleases { enabled: forgust_db::releases::immutable(&state.db, p.id).await? }))
+}
+
+/// Make the project's releases immutable from now on, or not (Maintainers). An immutable release keeps its tag and its links, all given as it is created: a tool that adds them after is refused. Its name, notes and date may change. Once it is deleted, its tag's name can't be used again. The releases already made stay as they are.
+#[utoipa::path(put, path = "/api/v1/projects/{id}/immutable_releases", request_body = ImmutableReleases, responses((status = 200, body = ImmutableReleases)), tag = "releases")]
+pub async fn set_immutable(
+    State(state): State<AppState>,
+    SignedIn(_, v): SignedIn,
+    Path(id): Path<String>,
+    Json(b): Json<ImmutableReleases>,
+) -> ApiResult<Json<ImmutableReleases>> {
+    let p = project_for(&state, &v, &id, ProjectAction::Admin).await?;
+    svc::set_immutable(&state, &v, &p, b.enabled).await?;
+    Ok(Json(b))
+}
+
 #[derive(Deserialize, ToSchema)]
 pub struct HideReminder {
     /// For good, rather than until the project's next release.

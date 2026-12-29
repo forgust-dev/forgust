@@ -15,6 +15,7 @@ import { composing } from "../../shell/platform";
 import { useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import type { Ctx } from "./Project";
+import { immutableReleasesQuery } from "./immutableReleases";
 import { Markdown } from "../../components/Markdown";
 import { DetailHead } from "../../components/DetailHead";
 import { usePageTitle } from "../../shell/title";
@@ -36,7 +37,7 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
   const confirm = useConfirm();
   const page = `${ctx.web}/-/releases/${enc(r.tag_name)}`;
   const remove = async () => {
-    if (!(await confirm({ title: t("releases.delete_title", { name: r.name }), body: t("releases.delete_body", { tag: r.tag_name }), action: t("releases.delete_action"), danger: true }))) return;
+    if (!(await confirm({ title: t("releases.delete_title", { name: r.name }), body: t(r.immutable ? "releases.delete_body_immutable" : "releases.delete_body", { tag: r.tag_name }), action: t("releases.delete_action"), danger: true }))) return;
     try {
       await api.del(`/projects/${ctx.p.id}/releases/${enc(r.tag_name)}`);
       toast.ok(t("releases.deleted", { name: r.name }));
@@ -66,6 +67,11 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
       {t("releases.upcoming")}
     </StateBadge>
   ) : null;
+  const immutable = r.immutable ? (
+    <span title={t("releases.immutable_hint")}>
+      <Badge>{t("releases.immutable")}</Badge>
+    </span>
+  ) : null;
   const when = (
     <span title={moment(r.released_at)}>
       {r.author_username ? (
@@ -84,6 +90,7 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
     <div className="row wrap small muted" style={{ gap: 10 }}>
       {refs}
       {upcoming}
+      {immutable}
       {when}
     </div>
   );
@@ -134,6 +141,7 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
             <>
               {upcoming}
               {refs}
+              {immutable}
               {when}
             </>
           }
@@ -194,6 +202,7 @@ function ReleaseRow({ ctx, r }: { ctx: Ctx; r: S["ReleaseDto"] }) {
         </div>
         <div className="row-meta">
           <span>{r.tag_name}</span>
+          {r.immutable && <span>{t("releases.immutable")}</span>}
           {r.commit && <span>{r.commit.short_id}</span>}
           {r.author_username && <span>{t("releases.by", { name: r.author_username })}</span>}
           <span className="row-when" title={moment(r.released_at)}>
@@ -360,10 +369,16 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
   const [notes, setNotes] = useState(r?.description ?? "");
   const [date, setDate] = useState(r ? toLocal(r.released_at) : "");
   const [links, setLinks] = useState<PendingLink[]>(() => (r?.links ?? []).map((l) => ({ key: `l${l.id}`, id: l.id, name: l.name, url: l.url, direct_asset_path: l.direct_asset_path, link_type: l.link_type })));
+  // what it had as the form opened: a link that came since (the SBOM's) is not one taken out here
+  const [had] = useState(r?.links ?? []);
   const [adding, setAdding] = useState<NewLink | null>(null);
   const [uploading, setUploading] = useState(0);
   const [uploadError, setUploadError] = useState<unknown>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  // it keeps the files it has; a new one will, where the project says so
+  const locked = !!r?.immutable;
+  const willLock = useQuery({ ...immutableReleasesQuery(ctx.p.id), enabled: !r }).data?.enabled;
 
   const known = tags.data ?? [];
   // said once the tags of that name are there: one that exists is not called new meanwhile
@@ -409,7 +424,7 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
       // the field shows minutes: a date left as it was keeps its seconds; emptied, it is now
       const dateChanged = date !== toLocal(r.released_at);
       await api.put(path, { name: name.trim() || undefined, description: notes, released_at: dateChanged ? (released_at ?? new Date().toISOString()) : undefined });
-      for (const old of r.links) if (!links.some((l) => l.id === old.id)) await api.del(`${path}/links/${old.id}`);
+      for (const old of had) if (!links.some((l) => l.id === old.id)) await api.del(`${path}/links/${old.id}`);
       for (const l of every) if (l.id == null) await api.post(`${path}/links`, linkBody(l));
     }
     qc.invalidateQueries({ queryKey: ["releases", ctx.p.id] });
@@ -488,39 +503,47 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
                   {l.name} {l.size != null && <span className="faint small">{size(l.size)}</span>}
                   {!l.url.startsWith("/-/") && <span className="faint small"> · {l.url}</span>}
                 </span>
-                <button type="button" className="icon-btn" aria-label={t("release_form.remove_named", { name: l.name })} title={t("release_form.remove")} onClick={() => setLinks((ls) => ls.filter((x) => x.key !== l.key))}>
-                  <Trash2 size={14} />
-                </button>
+                {!locked && (
+                  <button type="button" className="icon-btn" aria-label={t("release_form.remove_named", { name: l.name })} title={t("release_form.remove")} onClick={() => setLinks((ls) => ls.filter((x) => x.key !== l.key))}>
+                    <Trash2 size={14} />
+                  </button>
+                )}
               </div>
             ))}
           </div>
         )}
-        {adding ? (
-          <AddLink
-            link={adding}
-            onChange={setAdding}
-            onAdd={() => {
-              const l = typedLink(adding);
-              if (l) setLinks((ls) => [...ls, l]);
-              setAdding(null);
-            }}
-            onCancel={() => setAdding(null)}
-          />
-        ) : (
-          <div className="row">
-            <button type="button" className="btn small" onClick={() => fileInput.current?.click()}>
-              <Paperclip size={13} /> {t("release_form.upload")}
-            </button>
-            <button type="button" className="btn small" onClick={() => setAdding({ name: "", url: "", link_type: "other" })}>
-              <Link2 size={13} /> {t("release_form.add_link")}
-            </button>
-            {uploading > 0 && (
-              <span className="muted small" role="status">
-                {t("release_form.uploading", { count: uploading })}
-              </span>
-            )}
-          </div>
+        {(locked || willLock) && (
+          <p className="small muted" style={{ margin: 0 }}>
+            {t(locked ? "release_form.locked" : "release_form.will_lock")}
+          </p>
         )}
+        {!locked &&
+          (adding ? (
+            <AddLink
+              link={adding}
+              onChange={setAdding}
+              onAdd={() => {
+                const l = typedLink(adding);
+                if (l) setLinks((ls) => [...ls, l]);
+                setAdding(null);
+              }}
+              onCancel={() => setAdding(null)}
+            />
+          ) : (
+            <div className="row">
+              <button type="button" className="btn small" onClick={() => fileInput.current?.click()}>
+                <Paperclip size={13} /> {t("release_form.upload")}
+              </button>
+              <button type="button" className="btn small" onClick={() => setAdding({ name: "", url: "", link_type: "other" })}>
+                <Link2 size={13} /> {t("release_form.add_link")}
+              </button>
+              {uploading > 0 && (
+                <span className="muted small" role="status">
+                  {t("release_form.uploading", { count: uploading })}
+                </span>
+              )}
+            </div>
+          ))}
         <ErrorBox error={uploadError} />
         <input
           ref={fileInput}

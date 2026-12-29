@@ -130,6 +130,11 @@
     "unprotect_pattern": "Unprotect the tags {{name}}?",
     "unprotect_body": "Its rule goes: whoever can push to the project can create and delete matching tags."
   },
+  "immutable": {
+    "description": "A release whose tag and files can never change: what people downloaded is what stays there.",
+    "enable": "Make new releases immutable",
+    "existing": "Give every file when creating the release: a tool that adds them afterwards is refused. The title, notes and date can still be edited. Once such a release is deleted, its tag's name can't be used again. Releases already made stay as they are, whether you turn this on or off."
+  },
   "push_rules": {
     "max_size": "Largest file (MB)",
     "signed_hint": "Commits made in the browser pass only when this instance signs them (an administrator sets that up).",

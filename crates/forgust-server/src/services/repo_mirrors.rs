@@ -108,7 +108,8 @@ fn git_error(e: StorageError) -> String {
 
 /// Bring the source's branches and tags over: those gone there are deleted,
 /// then new and moved ones set (diverged ones too: the source wins), each in
-/// one transaction.
+/// one transaction. The tags of immutable releases stay as they are here: the rest follows, and
+/// the update says so.
 /// Returns what changed here, and why the pull stopped when it failed: a
 /// failure midway (the deletions done, the rest refused) still changed refs,
 /// and those changes get their follow-up like any other.
@@ -170,6 +171,12 @@ async fn apply_pull(state: &AppState, p: &Project, m: &Mirror) -> Result<(), Str
             new: Some(target.clone()),
             old: Some(before.get(name).cloned().unwrap_or_else(|| ZERO_OID.to_string())),
         }));
+        let names: Vec<&str> = changes.iter().map(|c| c.name.as_str()).collect();
+        let kept = super::releases::KeptTags::among(state, p.id, &names).await.map_err(|e| e.to_string())?;
+        let held: Vec<RefChange> = changes.extract_if(.., |c| kept.refusal(&c.name, c.new.is_none()).is_some()).collect();
+        // git has no `v1/x` beside a `v1` that stays
+        use super::stored_secrets::is_under;
+        changes.retain(|c| c.new.is_none() || !held.iter().any(|h| is_under(&c.name, &h.name) || is_under(&h.name, &c.name)));
         if !changes.is_empty() {
             // what came must fit: past the quota, nothing is applied (the
             // fetched objects go with the next maintenance)
@@ -185,6 +192,16 @@ async fn apply_pull(state: &AppState, p: &Project, m: &Mirror) -> Result<(), Str
             st.transact_refs(p.id, &deletes).await.map_err(err)?;
             st.transact_refs(p.id, &sets).await.map_err(err)?;
             follow_default_branch(state, p, &url, &cfg).await.map_err(|e| e.to_string())?;
+        }
+        if !held.is_empty() {
+            let mut names: Vec<&str> = held.iter().map(|c| &c.name["refs/tags/".len()..]).collect();
+            names.sort_unstable();
+            let more = if names.len() > 5 { format!(" and {} more", names.len() - 5) } else { String::new() };
+            names.truncate(5);
+            return Err(format!(
+                "the source changed tags that immutable releases keep: {}{more} stayed as they were, the rest is up to date",
+                names.join(", ")
+            ));
         }
         Ok(())
     }

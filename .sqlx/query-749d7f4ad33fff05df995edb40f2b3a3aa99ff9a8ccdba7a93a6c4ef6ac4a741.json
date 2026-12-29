@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH made AS (\n               INSERT INTO releases (project_id, tag_name, name, description, author_id, released_at)\n               SELECT $1, $2, $3, $4, $5, coalesce($6, now())\n                WHERE NOT EXISTS (SELECT 1 FROM immutable_release_tags WHERE project_id = $1 AND tag_name = $2)\n               ON CONFLICT (project_id, tag_name) DO NOTHING RETURNING id),\n           kept AS (INSERT INTO immutable_release_tags (project_id, tag_name) SELECT $1, $2 FROM made WHERE $7)\n           SELECT id AS \"id!\" FROM made",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "releases",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Timestamptz",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "749d7f4ad33fff05df995edb40f2b3a3aa99ff9a8ccdba7a93a6c4ef6ac4a741"
+}

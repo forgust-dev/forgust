@@ -195,6 +195,7 @@
     "danger_zone": "Danger zone",
     "protected_branches": "Protected branches",
     "protected_tags": "Protected tags",
+    "immutable_releases": "Immutable releases",
     "push_rules": "Push rules",
     "locked_files": "Locked files",
     "mirroring": "Mirroring",

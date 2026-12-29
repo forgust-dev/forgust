@@ -374,13 +374,16 @@ async fn tags_get_an_sbom_on_their_release(pool: sqlx::PgPool) {
     assert_eq!(sbom_links(&seen).len(), 2, "who reads the code does");
     assert_eq!(reporter.get_bytes(links[0].1.trim_start_matches(&srv.base)).await.0, 200);
 
-    // a release made with its tag: the SBOM joins it once the job passed
+    // a release made with its tag: the SBOM joins it once the job passed, though the release is immutable
+    let immutable = format!("/api/v1/projects/{p}/immutable_releases");
+    owner.ok_put(&immutable, json!({ "enabled": true })).await;
     owner.ok_post(&format!("/api/v1/projects/{p}/releases"), json!({ "tag_name": "v2.0", "ref": "main", "name": "Two" })).await;
     wait_jobs(&srv.state).await;
     let job = sbom_job(&srv, &mut runner).await.expect("an sbom job for the tag the release made");
     assert_eq!(job.get("CI_COMMIT_TAG").as_deref(), Some("v2.0"));
     finish(&srv, job, Some(sbom_zip(&srv.work_dir("z2"), "v2.0").await)).await;
-    release_with_sboms(&owner, p, "v2.0", 2).await;
+    assert_eq!(release_with_sboms(&owner, p, "v2.0", 2).await["immutable"], true);
+    owner.ok_put(&immutable, json!({ "enabled": false })).await;
 
     let kept = || async {
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM uploads WHERE project_id = $1 AND requires_code")

@@ -980,6 +980,8 @@ pub struct TagDto {
     pub protected: bool,
     /// The viewer may give it a release, and change the one it has.
     pub can_release: bool,
+    /// Its release is immutable: it can be neither moved nor deleted.
+    pub immutable: bool,
 }
 
 /// The repository's tags, a page at a time, filtered by name; `x-total` gives how many match.
@@ -995,15 +997,20 @@ pub async fn tags(
     let (page, total) = page_refs(refs, "refs/tags/", &q);
     let names: Vec<String> = page.iter().map(|r| r.name.trim_start_matches("refs/tags/").to_string()).collect();
     let releases = forgust_db::releases::for_tags(&state.db, p.id, &names).await?;
+    // not where an immutable release was: its tag has no other
+    let bare: Vec<String> = names.into_iter().filter(|n| !releases.iter().any(|r| r.tag_name == *n)).collect();
+    let retired = if bare.is_empty() { Vec::new() } else { forgust_db::releases::kept_tags(&state.db, p.id, &bare).await? };
     let rights = crate::services::releases::rights(&state, &v, &p).await?;
     let out: Vec<TagDto> = page
         .into_iter()
         .map(|r| {
             let name = r.name.trim_start_matches("refs/tags/").to_string();
+            let release = releases.iter().find(|x| x.tag_name == name);
             TagDto {
-                release: releases.iter().find(|x| x.tag_name == name).map(|x| x.name.clone()),
+                release: release.map(|x| x.name.clone()),
                 protected: rights.protects(&name),
-                can_release: rights.on(&name),
+                can_release: rights.on(&name) && !retired.iter().any(|k| k.tag_name == name),
+                immutable: release.is_some_and(|x| x.immutable),
                 name,
                 annotated: r.peeled.is_some(),
                 target: r.target,

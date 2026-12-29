@@ -355,6 +355,8 @@
       "nobody": "<who/> protected the tags <ref>{{name}}</ref><in> in <about/></in>: no one can create them"
     },
     "tag_unprotected": "<who/> removed the rule of the tags <ref>{{name}}</ref><in> in <about/></in>",
+    "immutable_releases_enabled": "<who/> made new releases immutable<in> in <about/></in>",
+    "immutable_releases_disabled": "<who/> stopped making new releases immutable<in> in <about/></in>",
     "environment_protected": {
       "roles": "<who/> protected the environment {{name}}<in> in <about/></in>: {{role}}s can deploy",
       "nobody": "<who/> protected the environment {{name}}<in> in <about/></in>: no one can deploy"
