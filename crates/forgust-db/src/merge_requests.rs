@@ -1,8 +1,10 @@
 //! Merge requests, their versions, notes and approvals (M3).
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::{PgConnection, PgExecutor, Row};
+use sqlx::{PgConnection, PgExecutor};
 
 use crate::Result;
 
@@ -1151,18 +1153,87 @@ pub async fn count_by_state(e: impl PgExecutor<'_>, project_id: i64, search: &st
     Ok((r.opened, r.merged, r.closed))
 }
 
-/// The open merge request (the newest) from each of these branches: (branch, iid, title). Checked
-/// at run time.
-pub async fn open_per_source_branch(e: impl PgExecutor<'_>, project_id: i64, branches: &[String]) -> Result<Vec<(String, i64, String)>> {
-    let rows = sqlx::query(
-        "SELECT DISTINCT ON (source_branch) source_branch, iid, title FROM merge_requests
+/// A merge request, by the branch it comes from.
+#[derive(Debug, Clone)]
+pub struct OfBranch {
+    pub source_branch: String,
+    pub target_branch: String,
+    pub iid: i64,
+    pub title: String,
+    pub draft: bool,
+    pub merge_commit_sha: Option<String>,
+}
+
+/// The open merge request (the newest) from each of these branches.
+pub async fn open_per_source_branch(e: impl PgExecutor<'_>, project_id: i64, branches: &[String]) -> Result<Vec<OfBranch>> {
+    sqlx::query_as!(
+        OfBranch,
+        "SELECT DISTINCT ON (source_branch) source_branch, target_branch, iid, title, draft, merge_commit_sha FROM merge_requests
           WHERE project_id = $1 AND state = 'opened' AND source_branch = ANY($2) ORDER BY source_branch, iid DESC",
+        project_id,
+        branches
     )
-    .bind(project_id)
-    .bind(branches)
+    .fetch_all(e)
+    .await
+}
+
+/// The merge requests that merged each of these branches as it is now, at its commit in `commits` (at the same place),
+/// the newest first. What landed is the last version from before the merge (a push during it may have made another; an
+/// import has one alone, whenever that was), or the merge's own commit, where a rebase left the branch.
+pub async fn merged_at(e: impl PgExecutor<'_>, project_id: i64, branches: &[String], commits: &[String]) -> Result<Vec<OfBranch>> {
+    sqlx::query_as!(
+        OfBranch,
+        r#"SELECT m.source_branch, m.target_branch, m.iid, m.title, m.draft, m.merge_commit_sha
+             FROM unnest($2::text[], $3::text[]) AS b(name, commit)
+             JOIN merge_requests m ON m.project_id = $1 AND m.state = 'merged' AND m.source_branch = b.name
+             LEFT JOIN LATERAL (SELECT head_sha FROM merge_request_diffs WHERE merge_request_id = m.id
+                                 ORDER BY created_at <= m.merged_at DESC, version DESC LIMIT 1) d ON true
+            WHERE b.commit IN (d.head_sha, m.merge_commit_sha)
+            ORDER BY m.iid DESC"#,
+        project_id,
+        branches,
+        commits
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// What a project's branches are used for.
+#[derive(Debug, Default)]
+pub struct BranchUses {
+    /// Those merge requests go into, or went into.
+    pub bases: HashSet<String>,
+    /// Those an open merge request comes from, and its author.
+    pub open: HashMap<String, Option<i64>>,
+    /// Those a schedule runs, or will once resumed.
+    pub scheduled: HashSet<String>,
+}
+
+pub async fn branch_uses(e: impl PgExecutor<'_>, project_id: i64) -> Result<BranchUses> {
+    let rows = sqlx::query!(
+        r#"SELECT DISTINCT target_branch AS "name!", 'base' AS "used!", NULL::bigint AS author_id
+             FROM merge_requests WHERE project_id = $1 AND state IN ('opened', 'merged')
+           UNION ALL SELECT source_branch, 'open', author_id FROM merge_requests WHERE project_id = $1 AND state = 'opened'
+           UNION ALL SELECT ref, 'schedule', NULL FROM ci_pipeline_schedules WHERE project_id = $1"#,
+        project_id
+    )
     .fetch_all(e)
     .await?;
-    rows.into_iter().map(|r| Ok((r.try_get("source_branch")?, r.try_get("iid")?, r.try_get("title")?))).collect()
+    let mut uses = BranchUses::default();
+    for r in rows {
+        match r.used.as_str() {
+            "base" => {
+                uses.bases.insert(r.name);
+            }
+            "open" => {
+                uses.open.insert(r.name, r.author_id);
+            }
+            _ => {
+                uses.scheduled.insert(r.name);
+            }
+        }
+    }
+    Ok(uses)
 }
 
 // ------------------------------------------------------------------ links

@@ -139,9 +139,15 @@ pub trait Storage: Send + Sync + 'static {
     async fn tags_on(&self, repo: i64, commits: &[String]) -> Result<Vec<(String, String)>>;
     /// Those of `tags` whose commit `rev` has, or without it all that are there: (tag, commit).
     async fn tags_in(&self, repo: i64, rev: Option<&str>, tags: &[String]) -> Result<Vec<(String, String)>>;
+    /// The branches whose last commit `rev` has: (branch, commit).
+    async fn branches_in(&self, repo: i64, rev: &str) -> Result<Vec<(String, String)>>;
     async fn is_ancestor(&self, repo: i64, ancestor: &str, descendant: &str) -> Result<bool>;
     /// Those of `among` that have `commit`: itself, and what came after it. One git does not have is left out.
     async fn having(&self, repo: i64, commit: &str, among: &[String]) -> Result<Vec<String>>;
+    /// Those of `commits` that `rev` has. One git does not have is left out.
+    async fn had_by(&self, repo: i64, rev: &str, commits: &[String]) -> Result<Vec<String>>;
+    /// Those of `commits` that are on the own line (from first parent to first parent) of one of `heads`.
+    async fn on_lines(&self, repo: i64, heads: &[String], commits: &[String]) -> Result<Vec<String>>;
     async fn merge_base(&self, repo: i64, a: &str, b: &str) -> Result<Option<String>>;
     /// A working copy of `commit` written at `dest`, a folder that does not exist yet: a clone
     /// that borrows the repository's objects (every commit of it can be read there), at that

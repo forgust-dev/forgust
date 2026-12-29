@@ -1569,14 +1569,14 @@ async fn prepare_mr(
 ) -> Result<Option<PreparedMr>> {
     let st = &state.storage;
     let exists = |sha: String| async move { !sha.is_empty() && st.commit(p.id, &sha).await.ok().flatten().is_some() };
-    // the head: as the source says, else what its MR ref points to
-    let head = if exists(mr.head_sha.clone()).await {
-        mr.head_sha.clone()
-    } else {
-        match st.resolve(p.id, &format!("refs/import/mr/{}", mr.iid)).await.map_err(other)? {
-            Some(h) => h,
-            None => return Ok(None),
-        }
+    // the head: as the source says, else what its MR ref points to; for a merged one, its ref first, which stays at
+    // what was merged (Gitea says where its branch is now, which may have been pushed to since)
+    let aside = st.resolve(p.id, &format!("refs/import/mr/{}", mr.iid)).await.map_err(other)?;
+    let head = match aside {
+        Some(head) if mr.state == MrState::Merged => head,
+        _ if exists(mr.head_sha.clone()).await => mr.head_sha.clone(),
+        Some(head) => head,
+        None => return Ok(None),
     };
     let threads = async { if skip_threads { Ok(Vec::new()) } else { src.mr_threads(sp, mr).await } };
     let version = async {

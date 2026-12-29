@@ -422,6 +422,13 @@ pub const EVENTS: &[EventType] = &[
     ),
     e("branch_created", CODE, P, &["branch", "sha"], "A branch was created from the web or the API."),
     e("branch_deleted", CODE, P, &["branch"], "A branch was deleted from the web or the API."),
+    e(
+        "merged_branches_deleted",
+        CODE,
+        P,
+        &["count", "branches"],
+        "Branches whose work is in another one already were deleted together (`branches`: their names).",
+    ),
     e("tag_created", CODE, P, &["tag", "commit"], "A tag was created from the web or the API."),
     e("tag_deleted", CODE, P, &["tag"], "A tag was deleted from the web or the API."),
     e("web_commit", CODE, P, &["branch", "sha", "files"], "A commit made in the browser or through the API."),

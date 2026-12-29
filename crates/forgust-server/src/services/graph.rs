@@ -28,7 +28,7 @@ const SEARCH: Duration = Duration::from_secs(3);
 /// The commits read one by one: a merge request's, those production does not have.
 pub const MANY: usize = 1000;
 /// The commits of a line that are counted, and read at once.
-const LINE: usize = 20_000;
+pub const LINE: usize = 20_000;
 /// The releases among which the branch's last one is looked for.
 const RELEASES: i64 = 20;
 

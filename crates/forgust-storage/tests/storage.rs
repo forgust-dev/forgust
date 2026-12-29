@@ -337,6 +337,19 @@ async fn own_line_of_commits(format: RefFormat, object: ObjectFormat) {
     assert_eq!(has(&beside).await, [ids[0].clone(), beside.clone()]);
     assert!(st.having(1, &ids[0], &[]).await.unwrap().is_empty());
     assert!(matches!(st.having(1, "main", &among).await, Err(StorageError::Invalid(_))));
+    // the other way round: which of them one has; and which are on its own line, what it merged left out
+    let had = async |rev: &str| st.had_by(1, rev, &among).await.unwrap();
+    assert_eq!(had("main").await, among[..4]);
+    assert_eq!(had(&ids[2]).await, [ids[2].clone(), ids[3].clone()]);
+    assert_eq!(had("beside").await, [ids[3].clone(), beside.clone()]);
+    assert!(st.had_by(1, "main", &[]).await.unwrap().is_empty());
+    let on = async |heads: &[&String]| {
+        let heads: Vec<String> = heads.iter().map(|h| h.to_string()).collect();
+        st.on_lines(1, &heads, &among).await.unwrap()
+    };
+    assert_eq!(on(&[&ids[0]]).await, [ids[0].clone(), ids[2].clone(), ids[3].clone()]);
+    assert_eq!(on(&[&ids[2], &beside]).await, [ids[2].clone(), ids[3].clone(), beside.clone()]);
+    assert!(on(&[]).await.is_empty());
 
     // the files each changed, a merge's as one change
     let files = st.files_changed(1, &[ids[1].clone(), ids[4].clone(), ids[0].clone()]).await.unwrap();

@@ -69,6 +69,26 @@ pub async fn pushed_branches(
     .await
 }
 
+/// The branches of a project someone pushed to after `since`, and when they last did. Not one merged since: under its
+/// name, there may be another one by now.
+pub async fn branches_of(e: impl PgExecutor<'_>, user_id: i64, project_id: i64, since: DateTime<Utc>) -> Result<Vec<PushedBranch>> {
+    sqlx::query_as!(
+        PushedBranch,
+        r#"SELECT b.name AS "name!", b.pushed_at AS "pushed_at!"
+             FROM (SELECT substr(ref_name, length('refs/heads/') + 1) AS name, max(created_at) AS pushed_at
+                     FROM push_events
+                    WHERE user_id = $1 AND created_at >= $3 AND project_id = $2 AND starts_with(ref_name, 'refs/heads/')
+                    GROUP BY ref_name) b
+            WHERE NOT EXISTS (SELECT 1 FROM merge_requests m WHERE m.project_id = $2 AND m.state = 'merged'
+                              AND m.source_branch = b.name AND m.merged_at >= b.pushed_at)"#,
+        user_id,
+        project_id,
+        since
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// Who is looking: `None` for anonymous visitors.
 #[derive(Debug, Clone, Copy)]
 pub struct Viewer {

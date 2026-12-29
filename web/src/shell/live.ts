@@ -163,6 +163,29 @@ export function useMapLive(pid: number) {
 }
 
 /**
+ * Read a project's Branches or Tags page again when somebody pushes; the branches also when a merge request
+ * or a pipeline changes, which their rows say. Several events at once, once: every two seconds at most for the
+ * pipelines, which go on and on.
+ */
+export function useRefsLive(pid: number, of: "branches" | "tags") {
+  const qc = useQueryClient();
+  const next = useRef<{ at: number; timer: number }>(undefined);
+  useEffect(() => () => window.clearTimeout(next.current?.timer), []);
+  useProjectEvents(pid, (ev) => {
+    if (ev.type !== "push" && !(of === "branches" && (ev.type === "merge_request" || ev.type === "pipeline"))) return;
+    const wait = ev.type === "pipeline" ? 2000 : 250;
+    const at = Date.now() + wait;
+    if (next.current && next.current.at <= at) return;
+    window.clearTimeout(next.current?.timer);
+    const read = () => {
+      next.current = undefined;
+      void qc.invalidateQueries({ queryKey: [of, pid, "page"] });
+    };
+    next.current = { at, timer: window.setTimeout(read, wait) };
+  });
+}
+
+/**
  * Read again what is shown of this project's registry when something is pushed to it or deleted: its
  * pages, the image on the Overview, what a job pushed, and the menu's entries for it.
  */

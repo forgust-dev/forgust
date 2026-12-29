@@ -1218,7 +1218,7 @@ async fn run_first(c: &Caller, name: &str, a: &Value, more: &mut bool) -> R {
             let id = project_arg(a)?;
             let query = q(json!({ "search": s(a, "search").unwrap_or_default(), "per_page": 100 }))?;
             let v = if name == "list_branches" {
-                call_api(api::repo::branches(st(c), viewer(c), Path(id), query).await).await?
+                call_api(api::repo::branches(st(c), viewer(c), crate::auth::ClientIp(None), Path(id), query).await).await?
             } else {
                 call_api(api::repo::tags(st(c), viewer(c), Path(id), query).await).await?
             };

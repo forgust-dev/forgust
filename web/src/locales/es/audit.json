@@ -346,6 +346,9 @@
     "webhook_added": "<who/> añadió un webhook a {{url}}<in> en <about/></in>",
     "branch_created": "<who/> creó la rama <ref>{{branch}}</ref><in> en <about/></in>",
     "branch_deleted": "<who/> eliminó la rama <ref>{{branch}}</ref><in> en <about/></in>",
+    "merged_branches_deleted_one": "<who/> eliminó {{count, number}} rama fusionada<in> en <about/></in>",
+    "merged_branches_deleted_many": "<who/> eliminó {{count, number}} de ramas fusionadas<in> en <about/></in>",
+    "merged_branches_deleted_other": "<who/> eliminó {{count, number}} ramas fusionadas<in> en <about/></in>",
     "tag_created": "<who/> creó el tag <ref>{{tag}}</ref><in> en <about/></in>",
     "tag_deleted": "<who/> eliminó el tag <ref>{{tag}}</ref><in> en <about/></in>",
     "web_commit": {

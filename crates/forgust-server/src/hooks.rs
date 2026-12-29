@@ -477,10 +477,8 @@ async fn merge_request_links(state: &AppState, project_id: i64, updates: &[HookU
     let open = forgust_db::merge_requests::open_per_source_branch(&state.db, project_id, &branches).await?;
     let mut out = String::from("\n");
     for b in &branches {
-        match open.iter().find(|(branch, ..)| branch == b) {
-            Some((_, iid, _)) => {
-                out.push_str(&format!("View merge request !{iid} for {b}:\n  {}\n\n", state.cfg.mr_url(&p.full_path, *iid)))
-            }
+        match open.iter().find(|m| m.source_branch == *b) {
+            Some(m) => out.push_str(&format!("View merge request !{} for {b}:\n  {}\n\n", m.iid, state.cfg.mr_url(&p.full_path, m.iid))),
             None => {
                 let new = format!("merge_requests/new?source={}", url::form_urlencoded::byte_serialize(b.as_bytes()).collect::<String>());
                 out.push_str(&format!("To create a merge request for {b}, visit:\n  {}\n\n", state.cfg.project_page(&p.full_path, &new)));

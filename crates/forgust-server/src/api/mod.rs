@@ -235,6 +235,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/repository/graph/conflicts", get(graph::conflicts))
         .route("/projects/{id}/repository/graph/reach", get(graph::reach))
         .route("/projects/{id}/repository/graph/open", get(graph::open))
+        .route("/projects/{id}/repository/graph/versions", get(graph::versions))
         .route("/projects/{id}/repository/commits/{sha}/revert", post(repo::revert_commit))
         .route("/projects/{id}/repository/commits/{sha}/cherry_pick", post(repo::cherry_pick_commit))
         .route("/projects/{id}/repository/commits/{sha}/signature", get(review::commit_signature))
@@ -284,6 +285,9 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/lfs_locks/{lock_id}", delete(review::unlock))
         .route("/projects/{id}/repository/commits/{sha}/diff", get(repo::commit_diff))
         .route("/projects/{id}/repository/compare", get(repo::compare))
+        // not under `branches/`: a branch may have any name there
+        .route("/projects/{id}/repository/branch_groups", get(repo::branch_groups))
+        .route("/projects/{id}/repository/merged_branches/delete", post(repo::delete_merged_branches))
         .route("/projects/{id}/repository/branches", get(repo::branches).post(repo::create_branch))
         .route("/projects/{id}/repository/branches/{*branch}", delete(repo::delete_branch))
         .route("/projects/{id}/repository/tags", get(repo::tags).post(repo::create_tag))

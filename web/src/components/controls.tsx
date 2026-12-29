@@ -447,11 +447,12 @@ export function Boxes({ lines }: { lines: BoxLine[] }) {
   );
 }
 
-/** An entry of a `Menu`: an action, a page to open (`to`: a link, which opens in a new tab too), one to
- *  come (`soon`: what it says at its end; greyed, and read as unavailable), or a rule. */
+/** An entry of a `Menu`: an action, a page to open (`to`: a link, which opens in a new tab too), a file to
+ *  download (`href`), one to come (`soon`: what it says at its end; greyed, and read as unavailable), or a rule. */
 export type MenuItem =
   | { label: ReactNode; icon?: ReactNode; onSelect: () => void; danger?: boolean; disabled?: boolean }
   | { label: ReactNode; icon?: ReactNode; to: string }
+  | { label: ReactNode; icon?: ReactNode; href: string }
   | { label: ReactNode; icon?: ReactNode; soon: string }
   | "separator";
 
@@ -464,6 +465,11 @@ export function Menu({ trigger, items, align = "end", title }: { trigger: ReactE
       <BMenu.Separator key={i} className="dropdown-sep" />
     ) : "to" in it ? (
       <BMenu.LinkItem key={i} className="dropdown-item" closeOnClick render={<Link to={it.to} />}>
+        {it.icon}
+        {it.label}
+      </BMenu.LinkItem>
+    ) : "href" in it ? (
+      <BMenu.LinkItem key={i} className="dropdown-item" closeOnClick href={it.href}>
         {it.icon}
         {it.label}
       </BMenu.LinkItem>

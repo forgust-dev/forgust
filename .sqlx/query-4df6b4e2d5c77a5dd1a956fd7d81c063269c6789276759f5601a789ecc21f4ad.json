@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.name AS \"name!\", b.pushed_at AS \"pushed_at!\"\n             FROM (SELECT substr(ref_name, length('refs/heads/') + 1) AS name, max(created_at) AS pushed_at\n                     FROM push_events\n                    WHERE user_id = $1 AND created_at >= $3 AND project_id = $2 AND starts_with(ref_name, 'refs/heads/')\n                    GROUP BY ref_name) b\n            WHERE NOT EXISTS (SELECT 1 FROM merge_requests m WHERE m.project_id = $2 AND m.state = 'merged'\n                              AND m.source_branch = b.name AND m.merged_at >= b.pushed_at)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "pushed_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "4df6b4e2d5c77a5dd1a956fd7d81c063269c6789276759f5601a789ecc21f4ad"
+}

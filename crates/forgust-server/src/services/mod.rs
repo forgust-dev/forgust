@@ -9,6 +9,7 @@ pub mod avatars;
 pub mod awards;
 pub mod blob_scan;
 pub mod bot;
+pub mod branches;
 pub mod builtin;
 pub mod chat;
 pub mod codeowners;
@@ -57,6 +58,7 @@ pub mod suggestions;
 pub mod updates;
 pub mod uploads;
 pub mod users;
+pub mod versions;
 pub mod vulnerability_dbs;
 pub mod webhooks;
 

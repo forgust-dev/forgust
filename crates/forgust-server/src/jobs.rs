@@ -151,6 +151,9 @@ pub struct PostReceive {
     /// did not push them (no push events or webhook author for them).
     #[serde(default)]
     pub from_mirror: bool,
+    /// Its push events are kept already ([`Self::kept`]).
+    #[serde(default)]
+    pub kept: bool,
 }
 
 /// Where a pushed ref's new commits start: its old commit, or for a new ref
@@ -214,12 +217,18 @@ fn own_null_ids(mut updates: Vec<RefUpdate>) -> Vec<RefUpdate> {
 impl PostReceive {
     /// Someone pushed (git, or a change made here): pipelines run as them.
     pub fn pushed(project_id: i64, updates: Vec<RefUpdate>, principal: String) -> PostReceive {
-        PostReceive { project_id, updates: own_null_ids(updates), principal: Some(principal), from_mirror: false }
+        PostReceive { project_id, updates: own_null_ids(updates), principal: Some(principal), from_mirror: false, kept: false }
+    }
+
+    /// Whoever made the change had it kept as theirs with it (a branch created here, which shows among
+    /// theirs at once): the job does not keep it again.
+    pub fn kept(self) -> PostReceive {
+        PostReceive { kept: true, ..self }
     }
 
     /// A pull mirror brought the changes; pipelines run as `runs_as`, if anyone.
     pub fn mirrored(project_id: i64, updates: Vec<RefUpdate>, runs_as: Option<String>) -> PostReceive {
-        PostReceive { project_id, updates: own_null_ids(updates), principal: runs_as, from_mirror: true }
+        PostReceive { project_id, updates: own_null_ids(updates), principal: runs_as, from_mirror: true, kept: false }
     }
 
     pub fn request(self) -> JobRequest {
@@ -272,6 +281,7 @@ impl PostReceive {
                 let from = if u.is_delete() { None } else { push_base(state, &p, u).await };
                 let (commits, total) = push_commits(state, &p, u, from.as_deref()).await;
                 if let Some(user) = person
+                    && !self.kept
                     && !u.is_delete()
                     && (u.name.starts_with("refs/heads/") || u.name.starts_with("refs/tags/"))
                 {
