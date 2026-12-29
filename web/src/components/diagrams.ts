@@ -97,15 +97,5 @@ export function diagramLook(dark: boolean) {
     theme: "base" as const,
     themeVariables: all,
     journey: { titleFontFamily: sans, taskFontFamily: sans },
-    // what no variable reaches: a timeline's axis (it takes its labels' color), a board's columns, the
-    // flows of a sankey (they only darken what is under them: nothing in the dark), a person's shadow,
-    // the links of a C4 (one grey, lost in the dark), the words of a treemap (on a color half drawn)
-    themeCSS: `.lineWrapper line { stroke: ${v("--text-muted")}; }
-      .sections .cluster rect { fill: ${v("--chip-bg")}; stroke: ${v("--chip-bg")}; }
-      .link { mix-blend-mode: normal !important; }
-      .actor { filter: none; }
-      :is(line, path)[stroke="#444444"] { stroke: ${v("--text-muted")}; }
-      text[fill="#444444"] { fill: ${text}; }
-      :is(.treemapLabel, .treemapValue, .treemapSectionLabel, .treemapSectionValue) { fill: ${text} !important; }`,
   };
 }
