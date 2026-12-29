@@ -37,6 +37,8 @@ export type Review = {
   threads: Map<LineKey, ReactNode>;
   /** Keys holding at least one unresolved thread, for `n` / `p`. */
   unresolved?: Set<LineKey>;
+  /** The old side is not the merge request's base (another push's code): its lines take no comment. */
+  newSide?: boolean;
   composer: (key: LineKey, pos: NewComment, close: () => void) => ReactNode;
 };
 
@@ -80,9 +82,9 @@ function label(f: F) {
   return f.new_path || f.old_path;
 }
 
-function keyOf(f: F, l: L): LineKey | null {
+function keyOf(f: F, l: L, newSide?: boolean): LineKey | null {
   if (l.new != null) return lineKey(f.new_path || f.old_path, "n", l.new);
-  if (l.old != null) return lineKey(f.old_path || f.new_path, "o", l.old);
+  if (l.old != null && !newSide) return lineKey(f.old_path || f.new_path, "o", l.old);
   return null;
 }
 
@@ -122,7 +124,7 @@ function rows(t: T, diff: S["Diff"], split: boolean, review?: Review, composing?
       out.push({ kind: "hunk", id: `h${at}`, text: h.header, fi });
       if (!split) {
         h.lines.forEach((l, li) => {
-          const key = keyOf(f, l);
+          const key = keyOf(f, l, review?.newSide);
           out.push({ kind: "line", id: `l${at}:${li}`, line: l, file: f, key, fi });
           extras([key], fi);
           if (l.kind === "del") say(l.old);
@@ -140,7 +142,7 @@ function rows(t: T, diff: S["Diff"], split: boolean, review?: Review, composing?
           while (i < ls.length && ls[i].kind === "del") dels.push(ls[i++]);
           while (i < ls.length && ls[i].kind === "add") adds.push(ls[i++]);
           for (let k = 0; k < Math.max(dels.length, adds.length); k++) {
-            const left = dels[k] ? { line: dels[k], key: keyOf(f, dels[k]) } : null;
+            const left = dels[k] ? { line: dels[k], key: keyOf(f, dels[k], review?.newSide) } : null;
             const right = adds[k] ? { line: adds[k], key: keyOf(f, adds[k]) } : null;
             out.push({ kind: "pair", id: `p${at}:${first}:${k}`, left, right, file: f, fi });
             extras([left?.key ?? null, right?.key ?? null], fi);

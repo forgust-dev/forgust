@@ -4,6 +4,8 @@
 //! protected-branch merge rules itself, holds the repo lock like a push, updates the
 //! target with compare-and-swap, and enqueues the same post-receive job a push does.
 
+use std::collections::HashSet;
+
 use forgust_db::access::{DEVELOPER, MAINTAINER};
 use forgust_db::merge_requests::{self as mrdb, MergeRequest, MrDiff, NewDiff, NewMergeRequest, Note, Position};
 use forgust_db::projects::Project;
@@ -130,7 +132,7 @@ pub async fn create(state: &AppState, principal: &Principal, p: &Project, req: C
     .await?;
     tx.commit().await?;
     state.storage.update_ref(p.id, &head_ref(iid), &source, None).await?;
-    add_version(state, p.id, id, iid, &target, &source).await?;
+    add_version(state, p.id, id, iid, &target, &source, Some(user.id)).await?;
 
     let mut mr = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
     if let Some(parent) = req.stack_on {
@@ -210,6 +212,8 @@ pub async fn update_details(state: &AppState, principal: &Principal, p: &Project
         // they were for what it brought to the old target: against another, the same head may
         // bring commits nobody looked at
         mrdb::reset_approvals(&mut *tx, m.id).await?;
+        let msg = format!("changed the target branch to `{target}`");
+        mrdb::add_note(&mut *tx, m.id, principal.direct_user().map(|u| u.id), None, &msg, true, false, Position::default()).await?;
     }
     tx.commit().await?;
     if let Some(user) = principal.direct_user()
@@ -228,9 +232,14 @@ pub async fn update_details(state: &AppState, principal: &Principal, p: &Project
             tracing::warn!(mr = m.id, error = %e, "retargeted merge request not taken off its merge train");
         }
         let head = state.storage.resolve(p.id, &head_ref(m.iid)).await?.unwrap_or_default();
-        on_push(state, p.id, &[crate::jobs::RefUpdate { old: head.clone(), new: head, name: format!("refs/heads/{}", m.source_branch) }])
-            .await
-            .map_err(ApiError::Internal)?;
+        on_push(
+            state,
+            p.id,
+            &[crate::jobs::RefUpdate { old: head.clone(), new: head, name: format!("refs/heads/{}", m.source_branch) }],
+            None,
+        )
+        .await
+        .map_err(ApiError::Internal)?;
     }
     // ready: the bot asks for its review, if it has not yet; another type in
     // the title, or the rules of another branch: it labels it again
@@ -242,7 +251,33 @@ pub async fn update_details(state: &AppState, principal: &Principal, p: &Project
     Ok(())
 }
 
-/// Record a version for (target head, source head) unless it is the latest already.
+/// How many commits a push added to a merge request, and whether it was forced. `own` are those it has
+/// now: counted are the ones it had not, so none of its target's when a merge of it came along.
+async fn push_size(state: &AppState, project_id: i64, before: &str, head: &str, own: &[String]) -> (usize, bool) {
+    let came: HashSet<String> = match state.storage.rev_list(project_id, before, head, false).await {
+        Ok(v) => v.into_iter().collect(),
+        // the commit it was at is gone: all of them are new
+        Err(_) => own.iter().cloned().collect(),
+    };
+    let forced = !state.storage.is_ancestor(project_id, before, head).await.unwrap_or(false);
+    (own.iter().filter(|c| came.contains(*c)).count(), forced)
+}
+
+/// That push in words, for the activity: "pushed 2 commits", after the name of who did; a sentence
+/// of its own when nobody is known to have (a mirror, a deploy key).
+fn push_words((commits, forced): (usize, bool), someone: bool) -> String {
+    let pushed = if forced { "force-pushed" } else { "pushed" };
+    let (s, were) = if commits == 1 { ("", "was") } else { ("s", "were") };
+    match (commits, someone) {
+        (0, true) => "updated the branch".into(),
+        (0, false) => "the branch was updated".into(),
+        (n, true) => format!("{pushed} {n} commit{s}"),
+        (n, false) => format!("{n} commit{s} {were} {pushed}"),
+    }
+}
+
+/// Record a version for (target head, source head) unless it is the latest already; `by` pushed it,
+/// when that is known.
 pub(crate) async fn add_version(
     state: &AppState,
     project_id: i64,
@@ -250,10 +285,18 @@ pub(crate) async fn add_version(
     iid: i64,
     start: &str,
     head: &str,
+    by: Option<i64>,
 ) -> ApiResult<Option<MrDiff>> {
     let base =
         state.storage.merge_base(project_id, start, head).await?.ok_or_else(|| ApiError::bad("the branches have no common history"))?;
-    let commits = state.storage.rev_list(project_id, &base, head, false).await?.len() as i32;
+    let own = state.storage.rev_list(project_id, &base, head, false).await?;
+    let commits = own.len() as i32;
+    // read before the lock, as what git says of it
+    let before = mrdb::latest_diff(&state.db, mr_id).await?;
+    let pushed = match &before {
+        Some(d) if d.head_sha != head => Some(push_size(state, project_id, &d.head_sha, head, &own).await),
+        _ => None,
+    };
     let stats =
         state.storage.diff(project_id, Some(&base), head, DiffOptions { offset: 0, limit: 1, max_lines_per_file: 1, paths: None }).await?;
     let mut tx = state.db.begin().await?;
@@ -277,13 +320,17 @@ pub(crate) async fn add_version(
         None,
     )
     .await?;
-    if let Some(prev) = &latest {
-        if prev.head_sha != head {
-            // new commits invalidate approvals (documented API behavior)
-            mrdb::reset_approvals(&mut *tx, mr_id).await?;
-        }
-        let msg = format!("added version {} ({} commit{})", d.version, commits, if commits == 1 { "" } else { "s" });
-        mrdb::add_note(&mut *tx, mr_id, None, None, &msg, true, false, Position::default()).await?;
+    // against another target alone, nothing was pushed
+    if let Some(prev) = &latest
+        && prev.head_sha != head
+    {
+        // new commits invalidate approvals (documented API behavior)
+        mrdb::reset_approvals(&mut *tx, mr_id).await?;
+        // another version came meanwhile: what this one brought to it was not worked out
+        let same = before.as_ref().is_some_and(|b| b.id == prev.id);
+        let words = push_words(pushed.filter(|_| same).unwrap_or_default(), by.is_some());
+        let msg = format!("{words} (version {})", d.version);
+        mrdb::add_note(&mut *tx, mr_id, by, None, &msg, true, false, Position::default()).await?;
     }
     mrdb::touch(&mut *tx, mr_id).await?;
     tx.commit().await?;
@@ -298,8 +345,9 @@ pub(crate) async fn add_version(
 /// Safe to repeat and to run late: the version is for the branch as it is now,
 /// read once the merge request is known (a head read before it was opened may
 /// be older than its first version), and `add_version` skips one that is
-/// already the latest.
-pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate]) -> anyhow::Result<()> {
+/// already the latest. `by` pushed, when that is known: said when the branch is
+/// still where that push left it.
+pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate], by: Option<i64>) -> anyhow::Result<()> {
     let mut project: Option<forgust_db::projects::Project> = None;
     for u in updates {
         let Some(branch) = u.name.strip_prefix("refs/heads/") else { continue };
@@ -319,7 +367,7 @@ pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate]) -
             // one merge request that cannot follow (a force push of commits with
             // no history in common with its target) leaves the others, and the
             // push's merge trains, pipelines and webhooks, to go on
-            if let Err(e) = follow_push(state, project_id, &mr, &mut project).await {
+            if let Err(e) = follow_push(state, project_id, &mr, &u.new, by, &mut project).await {
                 tracing::warn!(project_id, mr = mr.id, error = %e, "merge request not updated after a push");
             }
         }
@@ -327,11 +375,13 @@ pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate]) -
     Ok(())
 }
 
-/// [`on_push`] for one open merge request whose source branch moved.
+/// [`on_push`] for one open merge request whose source branch moved, to `pushed`.
 async fn follow_push(
     state: &AppState,
     project_id: i64,
     mr: &MergeRequest,
+    pushed: &str,
+    by: Option<i64>,
     project: &mut Option<forgust_db::projects::Project>,
 ) -> anyhow::Result<()> {
     let Some(head) = branch_head(state, project_id, &mr.source_branch).await? else { return Ok(()) };
@@ -344,7 +394,9 @@ async fn follow_push(
     {
         mrdb::set_stack_base(&state.db, mr.id, &start).await?;
     }
-    let added = add_version(state, project_id, mr.id, mr.iid, &start, head).await;
+    // somebody else may have pushed since: what is there now is not to be said this one's
+    let by = by.filter(|_| head == pushed);
+    let added = add_version(state, project_id, mr.id, mr.iid, &start, head, by).await;
     // new commits cancel a pending auto-merge (the check, once the version is
     // recorded, sees the new head and the reset approvals)
     super::auto_merge::poke(state, project_id, mr.iid).await;
@@ -692,7 +744,7 @@ pub async fn merge(
         && may_merge_into(state, principal, p, &mr.target_branch).await?
     {
         let update = RefUpdate { old: h.clone(), new: h, name: format!("refs/heads/{}", mr.source_branch) };
-        if let Err(e) = on_push(state, p.id, &[update]).await {
+        if let Err(e) = on_push(state, p.id, &[update], None).await {
             // still unrecorded: the status below does not count the approvals
             tracing::warn!(mr = mr.id, error = %e, "merge: the source's new commits not recorded");
         }
@@ -848,7 +900,7 @@ pub async fn merge(
 
     let merged = mrdb::find(&state.db, p.id, mr.iid).await?.ok_or(ApiError::NotFound)?;
     if let Some((n, _, n_head)) = &next {
-        if let Err(e) = add_version(state, p.id, n.id, n.iid, &new_target, n_head).await {
+        if let Err(e) = add_version(state, p.id, n.id, n.iid, &new_target, n_head, None).await {
             tracing::warn!(iid = n.iid, error = %e, "stack: no new version after retarget");
         }
         state.events.publish(Event::MergeRequest { project_id: p.id, iid: n.iid });
@@ -1026,7 +1078,7 @@ pub async fn set_open(state: &AppState, principal: &Principal, p: &Project, mr: 
         // closed MRs): a version for them, which also resets the approvals
         if let (Some(start), Some(head)) =
             (branch_head(state, p.id, &mr.target_branch).await?, branch_head(state, p.id, &mr.source_branch).await?)
-            && let Err(e) = add_version(state, p.id, mr.id, mr.iid, &start, &head).await
+            && let Err(e) = add_version(state, p.id, mr.id, mr.iid, &start, &head, None).await
         {
             tracing::warn!(mr = mr.id, error = %e, "reopened merge request: no version for its current head");
         }

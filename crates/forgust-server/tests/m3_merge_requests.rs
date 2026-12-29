@@ -290,6 +290,80 @@ async fn comments_follow_force_pushes(pool: sqlx::PgPool) {
     assert_eq!(cmp["files"][0]["new_path"], "doc.txt");
 }
 
+/// The activity says who pushed what, in words; another target alone is no push.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_activity_says_who_pushed_what(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, proj, work) = setup(&srv).await;
+    let url = srv.http_url("dave", REPO);
+    let push = async |args: &[&str]| {
+        must(git(&work, &[&["push", "-q", &url], args].concat()).await);
+        wait_jobs(&srv.state).await;
+    };
+    must(git(&work, &["checkout", "-q", "-b", "f"]).await);
+    commit_file(&work, "f.txt", "1\n", "one").await;
+    push(&["f"]).await;
+    owner.ok_post(&format!("/api/v1/projects/{proj}/merge_requests"), json!({ "source_branch": "f", "title": "F" })).await;
+    let path = mr_path(proj, 1);
+    let said = async || -> Vec<(String, String)> {
+        let notes = dev.ok_get(&format!("{path}/notes")).await;
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+        notes.as_array().unwrap().iter().map(|n| (text(&n["author_username"]), text(&n["body"]))).collect()
+    };
+    let last = async || said().await.pop().unwrap();
+    let by_dave = |body: &str| ("dave".to_owned(), body.to_owned());
+    // its first version is the merge request itself
+    assert!(said().await.is_empty());
+
+    commit_file(&work, "f.txt", "2\n", "two").await;
+    commit_file(&work, "f.txt", "3\n", "three").await;
+    push(&["f"]).await;
+    assert_eq!(last().await, by_dave("pushed 2 commits (version 2)"));
+
+    // main went on: its commits, merged into the branch, are not the branch's own
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    commit_file(&work, "m.txt", "1\n", "main one").await;
+    commit_file(&work, "m.txt", "2\n", "main two").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main"]).await);
+    must(git(&work, &["checkout", "-q", "f"]).await);
+    must(git(&work, &["merge", "-q", "--no-edit", "main"]).await);
+    push(&["f"]).await;
+    assert_eq!(last().await, by_dave("pushed 1 commit (version 3)"));
+    // nor is what they changed: between the two versions, nothing of the merge request's
+    assert_eq!(dev.ok_get(&format!("{path}/diff?version=3&from_version=2")).await["total_files"], 0);
+    let since_opened = dev.ok_get(&format!("{path}/diff?version=3&from_version=1")).await;
+    assert_eq!((&since_opened["total_files"], &since_opened["files"][0]["new_path"]), (&json!(1), &json!("f.txt")));
+
+    // rewritten, then taken back
+    commit_file(&work, "f.txt", "4\n", "four").await;
+    push(&["f"]).await;
+    must(git(&work, &["commit", "-q", "--amend", "-m", "four, better said"]).await);
+    push(&["-f", "f"]).await;
+    assert_eq!(last().await, by_dave("force-pushed 1 commit (version 5)"));
+    must(git(&work, &["reset", "-q", "--hard", "HEAD~1"]).await);
+    push(&["-f", "f"]).await;
+    assert_eq!(last().await, by_dave("updated the branch (version 6)"));
+
+    // against another branch: a version more, but nobody pushed
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main~1:refs/heads/next"]).await);
+    wait_jobs(&srv.state).await;
+    let before = said().await.len();
+    owner.ok_put(&path, json!({ "target_branch": "next" })).await;
+    assert_eq!(dev.ok_get(&path).await["versions"].as_array().unwrap().len(), 7);
+    let notes = said().await;
+    assert_eq!(notes[before..], [("olivia".to_owned(), "changed the target branch to `next`".to_owned())]);
+
+    // nobody known pushed (a mirror, a deploy key): a sentence without a name to miss
+    commit_file(&work, "f.txt", "5\n", "five").await;
+    commit_file(&work, "f.txt", "6\n", "six").await;
+    push(&["f:refs/heads/spare"]).await;
+    let head = must(git(&work, &["rev-parse", "f"]).await);
+    srv.state.storage.update_ref(proj, "refs/heads/f", &head, None).await.unwrap();
+    let update = forgust_server::jobs::RefUpdate { old: head.clone(), new: head, name: "refs/heads/f".into() };
+    forgust_server::services::mr::on_push(&srv.state, proj, &[update], None).await.unwrap();
+    assert_eq!(last().await, (String::new(), "2 commits were pushed (version 8)".to_owned()));
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn live_updates_and_permissions(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
@@ -439,9 +513,16 @@ async fn source_rewrites_and_late_push_jobs(pool: sqlx::PgPool) {
     };
     let late1 = sneak(1, topic1.clone()).await;
     let update = |new: &str| forgust_server::jobs::RefUpdate { old: topic1.clone(), new: new.into(), name: "refs/heads/topic".into() };
-    forgust_server::services::mr::on_push(&srv.state, proj, &[update(&late1)]).await.unwrap();
-    // the job of an older push running late (or retried) changes nothing
-    forgust_server::services::mr::on_push(&srv.state, proj, &[update(&topic1)]).await.unwrap();
+    // an older push's job, late: the version is of the branch as it is now, which is not said its pusher's
+    let olivia = owner.ok_get("/api/v1/user").await["id"].as_i64();
+    forgust_server::services::mr::on_push(&srv.state, proj, &[update(&topic1)], olivia).await.unwrap();
+    let notes = dev.ok_get(&format!("{path}/notes")).await;
+    let last = notes.as_array().unwrap().last().unwrap();
+    assert_eq!((&last["body"], &last["author_username"]), (&json!("1 commit was pushed (version 2)"), &json!(null)), "{notes}");
+    // the newer one's, then the older one's again, change nothing
+    forgust_server::services::mr::on_push(&srv.state, proj, &[update(&late1)], olivia).await.unwrap();
+    forgust_server::services::mr::on_push(&srv.state, proj, &[update(&topic1)], olivia).await.unwrap();
+    assert_eq!(dev.ok_get(&format!("{path}/notes")).await.as_array().unwrap().len(), notes.as_array().unwrap().len());
     let latest = forgust_db::merge_requests::latest_diff(&srv.state.db, mr_id).await.unwrap().unwrap();
     assert_eq!(latest.head_sha, late1);
 
@@ -917,7 +998,7 @@ async fn a_merge_request_that_cannot_follow_does_not_stop_the_push(pool: sqlx::P
     assert_eq!(into_main["versions"][0]["head_sha"], head.as_str());
     // the push's follow-up succeeds as a whole
     let update = forgust_server::jobs::RefUpdate { old: head.clone(), new: head.clone(), name: "refs/heads/topic".into() };
-    forgust_server::services::mr::on_push(&srv.state, proj, &[update]).await.expect("the push is followed up");
+    forgust_server::services::mr::on_push(&srv.state, proj, &[update], None).await.expect("the push is followed up");
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

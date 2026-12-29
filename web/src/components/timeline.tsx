@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
-import { CalendarClock, Check, CircleCheck, Clock3, Dot, Eye, FileWarning, GitBranchPlus, GitCommitHorizontal, GitMerge, Hand, Layers, Link2, Lock, Milestone, RotateCcw, Tag, UserMinus, UserPlus, X } from "lucide-react";
+import { CalendarClock, Check, CircleCheck, Clock3, Dot, Eye, FileWarning, GitBranch, GitBranchPlus, GitCommitHorizontal, GitMerge, Hand, Layers, Link2, Lock, Milestone, RotateCcw, Tag, UserMinus, UserPlus, X } from "lucide-react";
 import { clock, inLocale, moment } from "../words";
 import { Segmented } from "./controls";
 
@@ -15,12 +15,21 @@ export function dayLabel(at: string) {
   return inLocale(d, { weekday: "short", day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
 }
 
+/** The version of the merge request that a push made, when the note is a push's: "pushed 2 commits
+ *  (version 3)", or, by nobody known, "2 commits were pushed (version 3)" (`push_words`, services/mr.rs);
+ *  an older one says "added version 3 (2 commits)". */
+export function pushOf(body: string): number | undefined {
+  const m = /^(?:(?:force-)?pushed \d+ commits?|\d+ commits? (?:was|were) (?:force-)?pushed|updated the branch|the branch was updated) \(version (\d+)\)$|^added version (\d+) \(\d+ commits?\)$/.exec(body);
+  return m ? Number(m[1] ?? m[2]) : undefined;
+}
+
 /** The icon of a system note (what Forgust writes of a merge request or an issue), and its tone:
  *  a closed issue is done, grey and ticked as its state, a closed merge request is dropped. */
 export function systemEvent(body: string, of: "issue" | "merge request" = "merge request"): { icon: ReactNode; tone: string } { // not words: a kind
   if (body.startsWith("merged")) return { icon: <GitMerge size={12} />, tone: "merged" };
   if (body === "approved") return { icon: <Check size={12} />, tone: "ok-solid" };
-  if (body.startsWith("added version") || body.startsWith("applied a suggestion")) return { icon: <GitCommitHorizontal size={12} />, tone: "" };
+  if (pushOf(body) != null || body.startsWith("applied a suggestion")) return { icon: <GitCommitHorizontal size={12} />, tone: "" };
+  if (body.startsWith("changed the target branch to ")) return { icon: <GitBranch size={12} />, tone: "" };
   if (body === "closed") return of === "issue" ? { icon: <CircleCheck size={12} />, tone: "" } : { icon: <X size={12} />, tone: "bad" };
   if (body.startsWith("assigned") || body.startsWith("requested review from")) return { icon: <UserPlus size={12} />, tone: "" };
   if (body.startsWith("unassigned") || body.startsWith("removed review request for")) return { icon: <UserMinus size={12} />, tone: "" };
@@ -98,7 +107,8 @@ function netBody(kind: string, changes: { on: string[]; off: string[] }[]) {
 /**
  * One person's changes within a minute, in a row: one line for each list they changed (assignees,
  * reviewers, labels) with what changed in the end, at the place of the first; the last milestone and
- * due date they set; the rest as it is. A picker that saves on each click writes a note each.
+ * due date they set; a suggestion applied, not the push of its commit too; the rest as it is. A picker
+ * that saves on each click writes a note each.
  */
 export function mergeRuns<T extends Note>(notes: T[]): T[] {
   const out: T[] = [];
@@ -120,6 +130,7 @@ function mergeRun<T extends Note>(run: T[]): T[] {
   const sets = new Map<string, { at: number; changes: { on: string[]; off: string[] }[] }>();
   const lasts = new Map<string, number>();
   const changes = run.map((n) => setChange(n.body));
+  let suggested = run.filter((n) => n.body.startsWith("applied a suggestion")).length;
   run.forEach((n, i) => {
     const c = changes[i];
     if (c) {
@@ -137,6 +148,10 @@ function mergeRun<T extends Note>(run: T[]): T[] {
       const s = sets.get(c.kind)!;
       if (s.at !== i) return [];
       return s.changes.length === 1 ? [n] : [{ ...n, body: netBody(c.kind, s.changes) }];
+    }
+    if (suggested > 0 && n.body.startsWith("pushed 1 commit ")) {
+      suggested--;
+      return [];
     }
     const k = lastWins(n.body);
     return k && lasts.get(k) !== i ? [] : [n];

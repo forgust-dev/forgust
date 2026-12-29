@@ -246,7 +246,6 @@
     "assignees_updated": "Personas asignadas actualizadas",
     "reviewers_updated": "Revisores actualizados",
     "asked_again": "Nueva revisión solicitada a {{name}}",
-    "versions": "Versiones",
     "labels": "Etiquetas",
     "no_labels": "Ninguna",
     "labels_updated": "Etiquetas actualizadas",
@@ -338,6 +337,7 @@
   "activity": {
     "title": "Actividad",
     "pipeline": "Pipeline #{{iid}}",
+    "what_changed": "Ver qué ha cambiado",
     "leave": "Deja un comentario",
     "leave_internal": "Deja un comentario interno",
     "label": "Comentario",
@@ -367,20 +367,21 @@
   "and_more_many": "y {{count}} más",
   "and_more_other": "y {{count}} más",
   "versions": {
-    "compare": "Comparar",
-    "and": "y",
-    "base": "Versión base",
-    "version": "Versión",
-    "target": "{{target}} (base)",
-    "n": "versión {{n}}",
-    "latest": "versión {{n}} (última)",
-    "no_comments": "Los comentarios se muestran al comparar con la base.",
     "covered": "cubierta",
     "not_covered": "no cubierta",
     "pipeline": "pipeline #{{iid}}",
-    "outdated_one": "{{count}} hilo desactualizado: sus líneas cambiaron en esta versión",
-    "outdated_many": "{{count}} de hilos desactualizados: sus líneas cambiaron en esta versión",
-    "outdated_other": "{{count}} hilos desactualizados: sus líneas cambiaron en esta versión"
+    "which": "Qué cambios",
+    "all": "Todos los cambios",
+    "reviewed": "Desde tu revisión ({{when}})",
+    "one_push": "Un solo push",
+    "pushed": "Subidos {{when}}",
+    "pushed_as": "Subidos {{when}} ({{sha}})",
+    "nothing_pushed": "Ese push no cambió ningún archivo de esta merge request.",
+    "nothing_reviewed": "Ningún archivo de esta merge request ha cambiado desde tu revisión.",
+    "show_new": "Mostrar los commits nuevos",
+    "behind_one": "{{count}} hilo obsoleto: sus líneas han cambiado desde entonces",
+    "behind_many": "{{count}} de hilos obsoletos: sus líneas han cambiado desde entonces",
+    "behind_other": "{{count}} hilos obsoletos: sus líneas han cambiado desde entonces"
   },
   "verb": {
     "now": {

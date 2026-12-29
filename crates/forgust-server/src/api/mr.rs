@@ -512,7 +512,8 @@ pub async fn unapprove(
 #[derive(Deserialize)]
 pub struct VersionQuery {
     version: Option<i32>,
-    /// Compare two versions: the diff from this version's head to `version`'s head.
+    /// Compare two versions: the diff from this version's head to `version`'s head, in the files
+    /// the merge request changes.
     from_version: Option<i32>,
     #[serde(default)]
     offset: usize,
@@ -557,10 +558,11 @@ pub async fn diff(
     let (p, m) = load(&state, &v, &id, iid, ProjectAction::ReadCode).await?;
     let versions = mrdb::diffs(&state.db, m.id).await?;
     let to = pick(&versions, q.version)?;
-    let from_sha = match q.from_version {
-        Some(fv) => pick(&versions, Some(fv))?.head_sha.clone(),
-        None => to.base_sha.clone(),
-    };
+    let from = q.from_version.map(|n| pick(&versions, Some(n))).transpose()?;
+    let from_sha = from.map_or(&to.base_sha, |f| &f.head_sha).clone();
+    // between the two, the target's own commits came along (merged in, or the branch rebased onto
+    // them): what they changed elsewhere is not the merge request's
+    let target_moved = from.filter(|f| f.base_sha != to.base_sha);
     let max = state.cfg.limits.max_diff_files_per_page;
     let opts = DiffOptions {
         offset: q.offset,
@@ -568,8 +570,15 @@ pub async fn diff(
         max_lines_per_file: state.cfg.limits.max_diff_lines_per_file,
         paths: None,
     };
-    let key = ResponseCache::key(p.id, "mrdiff", &[&from_sha, &to.head_sha, &opts.offset.to_string(), &opts.limit.to_string()]);
+    let bases = target_moved.map(|f| format!("{}..{}", f.base_sha, to.base_sha)).unwrap_or_default();
+    let key = ResponseCache::key(p.id, "mrdiff", &[&from_sha, &to.head_sha, &bases, &opts.offset.to_string(), &opts.limit.to_string()]);
     cached(&state, key, || async {
+        let mut opts = opts;
+        if let Some(f) = target_moved {
+            let mut own = state.storage.changed_paths(p.id, None, &f.base_sha, &f.head_sha).await?;
+            own.extend(state.storage.changed_paths(p.id, None, &to.base_sha, &to.head_sha).await?);
+            opts.paths = Some(own);
+        }
         let mut d = state.storage.diff(p.id, Some(&from_sha), &to.head_sha, opts).await?;
         super::repo::highlight_diff(&state, p.id, &mut d).await;
         Ok(d)

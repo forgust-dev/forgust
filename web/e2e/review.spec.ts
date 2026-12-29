@@ -33,19 +33,19 @@ test("] walks to the last file and the list follows", async ({ page }) => {
   await expect(page.locator(".diff-tree-item.active")).toContainText("app.ts");
 });
 
-test("a diff's tools are one line; another version takes the place of the one on screen", async ({ page }) => {
-  const { project, web, api, remove } = await freshProject(page, "versions", { "count.txt": "one\n" });
+test("a diff's tools are one line; what one push changed takes the place of all of it", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "pushes", { "count.txt": "one\n" });
   try {
     const commit = (content: string, from?: string) =>
       api("post", `/projects/${project.id}/repository/commits`, { branch: "count", start_branch: from, commit_message: "Count on", actions: [{ action: "update", file_path: "count.txt", content }] });
     await commit("one\ntwo\n", "main");
     const mr = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "count", title: "Count further" });
     const added = page.locator(".diff-line.add");
-    const base = page.getByRole("combobox", { name: "Base version" });
-    // one version: nothing to compare it with
+    const which = page.getByRole("combobox", { name: "Which changes" });
+    // pushed once: nothing to choose from
     await page.goto(`${web}/-/merge_requests/${mr.iid}/diffs`);
     await expect(added).toHaveCount(1);
-    await expect(base).toHaveCount(0);
+    await expect(which).toHaveCount(0);
     // the keys are in "?"'s window, not beside the tools
     await expect(page.locator(".diff-toolbar kbd")).toHaveCount(0);
     await commit("one\ntwo\nthree\n");
@@ -53,20 +53,20 @@ test("a diff's tools are one line; another version takes the place of the one on
     await page.reload();
     await expect(added).toHaveCount(2);
     if (!isMobile(page)) expect((await page.locator(".diff-toolbar").boundingBox())!.height).toBeLessThan(40);
-    // the first against the second: until it comes, what is there stays, the choice still in hand
+    // the second push alone: until it comes, what is there stays, the choice still in hand
     let come = () => {};
     const held = new Promise<void>((resolve) => (come = resolve));
     await page.route(/from_version=1/, async (route) => (await held, route.continue()));
-    await base.click();
-    await page.getByRole("option", { name: "version 1" }).click();
+    await which.click();
+    await page.getByRole("option", { name: /^Pushed / }).click();
     await expect(page.locator(".diff-layout")).toHaveAttribute("aria-busy", "true");
     await expect(added).toHaveCount(2);
-    await expect(base).toBeFocused();
+    await expect(which).toBeFocused();
     come();
     await expect(added).toHaveCount(1);
     await expect(added).toContainText("three");
     await expect(page.locator(".diff-layout")).not.toHaveAttribute("aria-busy");
-    await expect(base).toBeFocused();
+    await expect(which).toBeFocused();
   } finally {
     await remove();
   }

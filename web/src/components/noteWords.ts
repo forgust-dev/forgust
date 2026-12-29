@@ -86,7 +86,17 @@ const FORMS: [RegExp, (m: RegExpExecArray) => string | undefined][] = [
   [/^opened (!\d+), the backport to (`.+`)$/, (m) => t("note.backport_opened", { ref: m[1], target: m[2] })],
   // "`main`", which SystemText shows as a branch
   [/^merged into (`.+`) \(([0-9a-f]+)\)$/, (m) => t("note.merged", { target: m[1], sha: m[2] })],
-  [/^added version (\d+) \((\d+) commits?\)$/, (m) => t("note.version", { n: m[1], count: Number(m[2]) })],
+  // the version a push made is for its link (`pushOf`), not to be read
+  [/^pushed (\d+) commits? \(version \d+\)$/, (m) => t("note.pushed", { count: Number(m[1]) })],
+  [/^force-pushed (\d+) commits? \(version \d+\)$/, (m) => t("note.forced", { count: Number(m[1]) })],
+  [/^updated the branch \(version \d+\)$/, () => t("note.branch_updated")],
+  // by nobody known (a mirror, a deploy key)
+  [/^(\d+) commits? (?:was|were) pushed \(version \d+\)$/, (m) => t("note.commits_pushed", { count: Number(m[1]) })],
+  [/^(\d+) commits? (?:was|were) force-pushed \(version \d+\)$/, (m) => t("note.commits_forced", { count: Number(m[1]) })],
+  [/^the branch was updated \(version \d+\)$/, () => t("note.branch_was_updated")],
+  // an older note of a push, without who pushed
+  [/^added version \d+ \(\d+ commits?\)$/, () => t("note.new_commits")],
+  [/^changed the target branch to (`.+`)$/, (m) => t("note.new_target", { target: m[1] })],
   [/^applied a suggestion to (`.+`) \(([0-9a-f]+)\)$/, (m) => t("note.suggestion", { path: m[1], sha: m[2] })],
   [/^stacked on (!\d+)$/, (m) => t("note.stacked", { ref: m[1] })],
   [/^(!\d+) stacked on top$/, (m) => t("note.stacked_on_top", { ref: m[1] })],

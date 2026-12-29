@@ -237,12 +237,8 @@ impl PostReceive {
 
 impl PostReceive {
     /// Pipelines, push webhooks and maintenance accounting: never repeated.
-    async fn once(&self, state: &AppState) -> anyhow::Result<()> {
-        let pusher = match &self.principal {
-            Some(p) => crate::hooks::decode_principal(state, p).await.ok(),
-            None => None,
-        };
-        if let Err(e) = crate::ci::on_push(state, self.project_id, &self.updates, pusher.as_ref()).await {
+    async fn once(&self, state: &AppState, pusher: Option<&crate::auth::Principal>) -> anyhow::Result<()> {
+        if let Err(e) = crate::ci::on_push(state, self.project_id, &self.updates, pusher).await {
             tracing::warn!(project_id = self.project_id, error = %e, "CI on push failed");
         }
         if let Some(p) = forgust_db::projects::find(&state.db, self.project_id).await? {
@@ -268,7 +264,7 @@ impl PostReceive {
                 .filter_map(|u| u.name.strip_prefix("refs/tags/").map(|t| (t.to_string(), u.new.clone())))
                 .collect();
             crate::services::sbom::on_tags_pushed(state, &p, &pushed_tags).await;
-            let author = pusher.as_ref().filter(|_| !self.from_mirror);
+            let author = pusher.filter(|_| !self.from_mirror);
             let who = author.and_then(|p| p.user());
             // the contributions calendar: a push event per branch or tag a person pushed
             let person = author.and_then(|p| p.direct_user());
@@ -358,12 +354,17 @@ impl TaskHandler for PostReceive {
         // Only steps that are safe to repeat may fail the job (and retry it);
         // what follows them happens once, so it logs instead.
         crate::services::repos::after_push(state, self.project_id, &self.updates).await.map_err(|e| e.to_string())?;
-        crate::services::mr::on_push(state, self.project_id, &self.updates).await.map_err(|e| e.to_string())?;
+        let pusher = match &self.principal {
+            Some(p) => crate::hooks::decode_principal(state, p).await.ok(),
+            None => None,
+        };
+        let by = pusher.as_ref().filter(|_| !self.from_mirror).and_then(|p| p.user()).map(|u| u.id);
+        crate::services::mr::on_push(state, self.project_id, &self.updates, by).await.map_err(|e| e.to_string())?;
         // merge trains follow their targets and sources
         if let Err(e) = crate::services::merge_train::on_push(state, self.project_id).await {
             tracing::warn!(project_id = self.project_id, error = %e, "merge trains not refreshed");
         }
-        if let Err(e) = self.once(state).await {
+        if let Err(e) = self.once(state, pusher.as_ref()).await {
             tracing::warn!(project_id = self.project_id, error = %e, "post-receive follow-up failed");
         }
         Ok::<(), String>(())

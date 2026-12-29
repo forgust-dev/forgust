@@ -363,6 +363,63 @@ test("hovering a reference or a name shows a card", async ({ page }) => {
   await expect(page.getByRole("tooltip")).toContainText("authored");
 });
 
+test("each push in the activity, what it changed, and what came since a review", async ({ page }) => {
+  const { web, project, mr, api, remove } = await othersMergeRequest(page, "pushes");
+  try {
+    const url = `/projects/${project.id}/merge_requests/${mr.iid}`;
+    const push = async (file: string, version: number) => {
+      await api("post", `/projects/${project.id}/repository/commits`, { branch: "fix-total", commit_message: `Add ${file}`, actions: [{ action: "create", file_path: file, content: `${file}\n` }] });
+      await expect.poll(async () => (await api("get", url)).versions.length).toBe(version);
+    };
+    await api("post", `${url}/approve`, {});
+    await push("one.txt", 2);
+    await push("two.txt", 3);
+    // who pushed, in words, and what that push alone changed
+    await page.goto(`${web}/-/merge_requests/${mr.iid}`);
+    const pushes = page.locator(".tl-row", { hasText: `${ADMIN} pushed 1 commit` });
+    await expect(pushes).toHaveCount(2);
+    await pushes.first().getByRole("link", { name: "See what changed" }).click();
+    const added = page.locator(".diff-line.add");
+    await expect(added).toHaveText([/one\.txt/]);
+    const which = page.getByRole("combobox", { name: "Which changes" });
+    await expect(which).toContainText("Pushed");
+    // both, since the approval
+    await which.click();
+    await page.getByRole("option", { name: /^Since your review/ }).click();
+    await expect(added).toHaveText([/one\.txt/, /two\.txt/]);
+    if (!isMobile(page)) {
+      // a comment written there stays there, and is with all the changes too
+      await added.last().hover();
+      await added.last().getByRole("button", { name: "Comment on this line" }).click();
+      await page.getByRole("textbox", { name: "Line comment" }).fill("Is this one needed?");
+      await page.getByRole("button", { name: "Comment", exact: true }).click();
+      await expect(page.locator(".thread", { hasText: "Is this one needed?" })).toBeVisible();
+      await expect(which).toContainText("Since your review");
+      await expect(added).toHaveCount(2);
+    }
+    await which.click();
+    await page.getByRole("option", { name: "All changes" }).click();
+    await expect(added).toHaveCount(3);
+    if (!isMobile(page)) await expect(page.locator(".thread", { hasText: "Is this one needed?" })).toBeVisible();
+    // the notes of before said "added version N" for another target too, where nothing was pushed
+    await api("post", `/projects/${project.id}/repository/commits`, { branch: "release", start_branch: "main", commit_message: "Cut", actions: [{ action: "create", file_path: "CUT", content: "1\n" }] });
+    await api("put", url, { target_branch: "release" });
+    await expect.poll(async () => (await api("get", url)).versions.length).toBe(4);
+    await page.route(/\/merge_requests\/\d+\/notes/, async (route) => {
+      const response = await route.fetch();
+      const notes = await response.json();
+      const before = (version: number) => ({ ...notes[0], id: 1e9 + version, system: true, body: `added version ${version} (1 commit)`, author_username: null });
+      await route.fulfill({ response, json: [...notes, before(3), before(4)] });
+    });
+    await page.goto(`${web}/-/merge_requests/${mr.iid}`);
+    await expect(pushes).toHaveCount(2);
+    await expect(page.locator(".tl-row", { hasText: "New commits were pushed" })).toHaveCount(1);
+    await expect(page.locator(".tl-row", { hasText: "changed the target branch to release" })).toHaveCount(1);
+  } finally {
+    await remove();
+  }
+});
+
 test("suggest a change on a line, then apply it", async ({ page }) => {
   test.skip(isMobile(page), "the file list is desktop-only");
   await page.goto(`${MR}/1/diffs`);
