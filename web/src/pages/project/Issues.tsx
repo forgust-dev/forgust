@@ -60,7 +60,7 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
   const askTemplates = () => void qc.prefetchQuery(templatesOf(ctx.p.id, "issue"));
   const newIssue = user && (
     <Link className="btn primary" to={`${ctx.web}/-/issues/new`} onMouseEnter={askTemplates} onFocus={askTemplates}>
-      <Plus size={14} /> {t("new")}
+      <Plus size={14} /> <span className="btn-words">{t("new")}</span>
     </Link>
   );
   return (
@@ -97,8 +97,11 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
               style={{ width: 170 }}
             />
           )}
-          <SearchField value={typed} onChange={setTyped} placeholder={t("filter.search")} />
-          {named && newIssue}
+          {/* the search and the button keep together as the row wraps */}
+          <span className="toolbar-find">
+            <SearchField value={typed} onChange={setTyped} placeholder={t("filter.search")} />
+            {named && newIssue}
+          </span>
         </div>
       </div>
       <Q q={q}>

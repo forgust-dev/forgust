@@ -4,8 +4,8 @@ import { test, expect, P, at, isMobile, freshProject } from "./fixtures";
 
 test("a project opens on its Overview, and Code holds only its code", async ({ page }) => {
   await page.goto(P);
-  const menu = page.locator(".sidebar");
-  if (!isMobile(page)) await expect(menu.locator(".side-link.active")).toHaveText(/Overview/);
+  const menu = page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar");
+  await expect(menu.locator(".active")).toHaveText(/Overview/);
   // the README, and what the project holds
   await expect(page.locator("#readme")).toContainText("A fixture project");
   await expect(page.getByRole("complementary", { name: "About this project" })).toBeVisible();
@@ -20,18 +20,10 @@ test("a project opens on its Overview, and Code holds only its code", async ({ p
   // what it looks like, at a glance: the root's folders and files, each into Files (read there)
   await expect(page.getByRole("region", { name: "Code" }).getByRole("link", { name: "src", exact: true })).toHaveAttribute("href", `${P}/-/tree/main/src`);
   await expect(page.locator(".tree-row")).toHaveCount(0);
-  // on a phone the bar keeps to the sections
-  if (isMobile(page)) await expect(page.locator(".bottom-bar")).not.toContainText("Overview");
 
   // Code: the files and the README, at an address of their own, without the project's head
-  if (isMobile(page)) await page.getByLabel("Open navigation").click();
   await menu.getByRole("link", { name: "Code" }).click();
   await at(page, `${P}/-/tree/main`);
-  // on a phone the drawer stays open on Code's pages: a page closes it
-  if (isMobile(page)) {
-    await menu.getByRole("link", { name: "Files" }).click();
-    await expect(menu).not.toBeInViewport();
-  }
   await expect(page.getByRole("link", { name: "src", exact: true }).first()).toBeVisible();
   // its README is the Overview's: not here again
   await expect(page.locator("#readme")).toHaveCount(0);
@@ -97,8 +89,9 @@ test("For you: what waits on whoever can act on it, nothing for a guest or a rep
     await expect(g.locator(".page-head h1")).toBeVisible();
     await expect(g.getByText("You can see this project but not its code")).toBeVisible();
     // their menu holds what they may open: no Code, the releases
-    await expect(g.locator(".sidebar").getByRole("link", { name: "Code", exact: true })).toHaveCount(0);
-    await expect(g.locator(".sidebar").getByRole("link", { name: "Releases", exact: true })).toHaveCount(1);
+    const menu = g.locator(isMobile(page) ? ".bottom-bar" : ".sidebar");
+    await expect(menu.getByRole("link", { name: "Releases", exact: true })).toHaveCount(1);
+    await expect(menu.getByRole("link", { name: "Code", exact: true })).toHaveCount(0);
     await expect(g.getByRole("region", { name: "For you" })).toHaveCount(0);
     await expect(g.getByRole("region", { name: "Code" })).toHaveCount(0);
     // a page their role does not show, opened by its address: one screen, which says the role it

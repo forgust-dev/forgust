@@ -12,7 +12,7 @@ export function useMedia(query: string): boolean {
   return on;
 }
 
-/** Whether the sidebar is a drawer, opened by ☰ (styles.css: 900 px and less). */
+/** Whether the menu is a bar at the bottom, no sidebar (Phone.tsx; styles.css: 900 px and less). */
 export const useNarrow = () => useMedia("(max-width: 900px)");
 
 /** Whether a page's two columns are one (styles.css: 1000 px and less). */

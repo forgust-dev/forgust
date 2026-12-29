@@ -133,7 +133,7 @@ test("removing an address, or signing a browser out, asks first", async ({ page 
   const other = await http.newContext({ baseURL: E2E_URL, userAgent: browser });
   try {
     expect((await other.post("/api/v1/auth/login", { data: { login: ADMIN, password: PASSWORD } })).ok()).toBeTruthy();
-    await page.goto("/profile");
+    await page.goto("/profile/profile");
     await askedFirst(page, section(page, "Other email addresses"), email, "Remove", `Remove the address ${email}?`, "Remove address");
     await page.goto("/profile/sessions");
     await askedFirst(page, page.locator(".list"), browser, "Sign out", `Sign out ${browser}?`, "Sign out");

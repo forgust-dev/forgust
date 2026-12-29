@@ -187,7 +187,7 @@ test("your work keeps review requests you already reviewed apart from those wait
 });
 
 test("a comment given as a reviewer takes the menu's \"to review\" note down at once", async ({ page }) => {
-  test.skip(isMobile(page), "the menu's notes are in the drawer there; the desktop run covers it");
+  test.skip(isMobile(page), "a note is a dot there; the desktop run covers it");
   const { project, web, api, mr, remove } = await othersMergeRequest(page, "to-review");
   const entry = page.locator(".sidebar .side-link", { hasText: "Merge requests" });
   try {
@@ -539,7 +539,7 @@ const PNG = Buffer.from(
 );
 
 test("upload a picture, see it next to your name, remove it", async ({ page }) => {
-  await page.goto("/profile");
+  await page.goto("/profile/profile");
   const section = page.locator("section", { has: page.getByRole("heading", { name: "Picture" }) });
   await section.getByLabel("Picture file").setInputFiles({ name: "me.png", mimeType: "image/png", buffer: PNG });
   await expect(page.locator(".toast.ok").last()).toContainText("Picture updated");
@@ -547,7 +547,7 @@ test("upload a picture, see it next to your name, remove it", async ({ page }) =
   await expect(page.locator(".avatar-btn .avatar img.shown")).toBeVisible();
   await page.goto("/root");
   await expect(page.locator(".profile-head .avatar img.shown")).toBeVisible();
-  await page.goto("/profile");
+  await page.goto("/profile/profile");
   await section.getByRole("button", { name: "Remove" }).click();
   await page.getByRole("alertdialog", { name: "Remove this picture?" }).getByRole("button", { name: "Remove picture" }).click();
   await expect(page.locator(".toast.ok").last()).toContainText("Picture removed");

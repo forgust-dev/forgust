@@ -35,6 +35,7 @@
     "settings": "Paramètres"
   },
   "bar": {
+    "overview": "Aperçu",
     "merge_requests": "MR"
   },
   "settings": {
@@ -46,6 +47,23 @@
     "machine_access": "Accès des machines",
     "integrations": "Intégrations",
     "organization": "Organisation"
+  },
+  "settings_about": {
+    "general": "Nom, image, visibilité, zone de danger",
+    "repository": "Branches et tags protégés, règles de push, miroirs",
+    "merge_requests": "Vérifications avant fusion, approbations",
+    "ci_cd": "Runners, variables, environnements, Pages",
+    "automation": "Mises à jour des dépendances, sécurité, relecture par IA",
+    "machine_access": "Clés et jetons pour les serveurs et les scripts",
+    "integrations": "Webhooks, métriques"
+  },
+  "group_settings_about": {
+    "general": "Nom, image, visibilité, zone de danger",
+    "organization": "Règles pour ses projets, stockage",
+    "ci_cd": "Runners, variables",
+    "automation": "Mises à jour des dépendances, sécurité",
+    "machine_access": "Jetons pour les serveurs et les scripts",
+    "integrations": "Webhooks"
   },
   "push": {
     "title": "Pousser vers un registre",
@@ -117,7 +135,6 @@
   "back_to": "Retour à {{name}}",
   "back_to_page": "Retour à {{name}} : {{page}}",
   "navigation": "Navigation",
-  "open_navigation": "Ouvrir la navigation",
   "breadcrumb": "Fil d’Ariane",
   "brand": "Forgust, Accueil",
   "expand": "Déplier la barre latérale",

@@ -3360,16 +3360,6 @@ details[open] > summary:not(.markdown *)::before {
 .side-add > .icon-btn:is(:hover, [data-popup-open]) {
   background: var(--side-hover);
 }
-/* a finger's width in the drawer */
-@media (max-width: 900px) {
-  .side-add {
-    top: 4px;
-  }
-  .side-add > .icon-btn.small-icon {
-    width: 32px;
-    height: 32px;
-  }
-}
 .side-heading {
   position: relative;
   display: flex;
@@ -3445,51 +3435,16 @@ details[open] > summary:not(.markdown *)::before {
   font-size: 13px;
   font-weight: 600;
 }
-.mobile-only,
-.scrim {
-  display: none;
-}
 
+/* on a small screen, a bar at the bottom in place of the sidebar (shell/Phone.tsx) */
 @media (max-width: 900px) {
-  .mobile-only {
-    display: inline-flex;
-  }
   .main,
   .side-collapsed .main {
     margin-left: 0;
   }
   .sidebar,
-  .sidebar.collapsed {
-    width: 260px;
-    border-right: 1px solid var(--border);
-    clip-path: none;
-    transform: translateX(-100%);
-    transition: transform 320ms var(--ease-drawer);
-    box-shadow: none;
-  }
-  .sidebar.open {
-    transform: none;
-    box-shadow: var(--shadow-pop);
-  }
   .app::before {
     display: none;
-  }
-  .sidebar .collapse-btn {
-    display: none;
-  }
-  .scrim {
-    display: block;
-    position: fixed;
-    inset: var(--topbar-h) 0 0 0;
-    z-index: 15;
-    background: rgba(0, 0, 0, 0.3);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 320ms var(--ease-drawer);
-  }
-  .scrim.open {
-    opacity: 1;
-    pointer-events: auto;
   }
   .search-btn {
     width: 34px;
@@ -3530,9 +3485,9 @@ details[open] > summary:not(.markdown *)::before {
   }
 }
 
-/* ---- a project's sections in a bar at the bottom of a small screen (BottomBar). What
-   sits at the bottom of the page (its last rows, the toasts, a diff's scrollbar, the web
-   IDE) keeps above it with --bottom-bar-space, set only while the bar is there */
+/* ---- the menu of a small screen, a bar at its bottom (PhoneBar). What sits at the bottom
+   of the page (its last rows, the toasts, a diff's scrollbar, the web IDE) keeps above it with
+   --bottom-bar-space, set only while the bar is there */
 
 .bottom-bar {
   display: none;
@@ -3549,7 +3504,6 @@ details[open] > summary:not(.markdown *)::before {
     right: 12px;
     bottom: calc(12px + env(safe-area-inset-bottom));
     left: 12px;
-    /* under the scrim: the open menu dims it */
     z-index: 14;
     display: flex;
     gap: 2px;
@@ -3560,7 +3514,15 @@ details[open] > summary:not(.markdown *)::before {
     border-radius: 22px;
     background: var(--bg);
     box-shadow: var(--shadow-pop);
+    /* a finger that holds an entry slides to its pages: neither the page nor a word follows it */
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
   }
+}
+/* in the place of the phone's own menu of a link, its pages */
+.bottom-bar-item[data-holds] {
+  -webkit-touch-callout: none;
 }
 .bottom-bar-item {
   display: flex;
@@ -3570,7 +3532,8 @@ details[open] > summary:not(.markdown *)::before {
   /* the icons on one line, whether the words under them take one or two */
   justify-content: flex-start;
   gap: 3px;
-  min-width: 0;
+  /* one share each, but for a word longer than its own: it is never cut */
+  min-width: min-content;
   min-height: 50px;
   padding: 7px 2px 4px;
   border: 0;
@@ -3633,12 +3596,144 @@ details[open] > summary:not(.markdown *)::before {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.bottom-bar-label {
-  max-width: 100%;
-  overflow-wrap: anywhere;
+/* the top of a page there (PhoneHead): its section's pages as tabs, from edge to edge, in place of its
+   title; or the way back to the list it is one of */
+.page-tabs {
+  box-shadow: inset 0 -1px 0 var(--border);
 }
-/* More's sheet, under the bar, which stays above it: the other sections. It slides up as the
-   drawer slides in, with its curve and time; the page under it dims */
+.page-tabs > .tabs {
+  margin: 0;
+  padding: 0 20px;
+  box-shadow: none;
+}
+.page-tabs > .tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 0 10px;
+  font-size: 15px;
+}
+.page-tabs .dot.danger {
+  color: var(--danger);
+}
+.page-tabs .dot.warn {
+  color: var(--warn);
+}
+.page-tabs .dot.info {
+  color: var(--info);
+}
+.page-tabs .side-add {
+  position: static;
+  align-self: center;
+}
+.page-tabs + .page {
+  padding-top: 14px;
+}
+.phone-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  margin: 4px 14px 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.phone-back + .page {
+  padding-top: 4px;
+}
+@media (max-width: 600px) {
+  .page-tabs > .tabs {
+    padding: 0 16px;
+  }
+  .phone-back {
+    margin: 4px 10px 0;
+  }
+}
+/* the pages of a menu as a page (MenuPage): a row each, its icon, its name, what it holds */
+.menu-page-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  color: var(--text);
+}
+.menu-page-row > svg:first-child {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--text-muted);
+}
+.menu-page-row > .grow {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.menu-page-row strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.menu-page-head {
+  margin: 0 0 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* an entry held: its pages over the bar, as its entries, the one under the finger filled. They grow
+   from the entry, as a menu from its button. Three to a line at most where the screen is that narrow */
+.held-pages {
+  position: fixed;
+  right: 12px;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  left: 12px;
+  z-index: 14;
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(min-content, 1fr));
+  gap: 2px;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 22px;
+  background: var(--bg);
+  box-shadow: var(--shadow-pop);
+  transform: scale(0.97);
+  transform-origin: var(--from) calc(100% + 40px);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 150ms var(--ease-out),
+    transform 150ms var(--ease-out),
+    visibility 0s linear 150ms;
+}
+.held-pages.open {
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 150ms var(--ease-out),
+    transform 150ms var(--ease-out);
+}
+.held-pages .bottom-bar-item.over,
+.held-pages .bottom-bar-item.over svg {
+  background: var(--text);
+  color: var(--bg);
+}
+.held-pages .bottom-bar-item.over .bar-dot {
+  box-shadow: 0 0 0 2px var(--text);
+}
+@media (max-width: 340px) {
+  .held-pages {
+    grid-template-columns: repeat(min(var(--columns), 3), minmax(min-content, 1fr));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .held-pages {
+    transform: none;
+  }
+}
+/* More's sheet, under the bar, which stays above it: the other sections. It slides up, and the
+   page under it dims */
 .more-scrim,
 .more-sheet {
   display: none;
@@ -4173,7 +4268,7 @@ details[open] > summary:not(.markdown *)::before {
 .toasts {
   position: fixed;
   right: 16px;
-  /* above a phone's bottom bar (BottomBar) */
+  /* above a phone's bar (PhoneBar) */
   bottom: calc(16px + var(--bottom-bar-space, 0px));
   z-index: 200;
   display: flex;
@@ -5491,7 +5586,7 @@ details[open] > summary:not(.markdown *)::before {
 }
 .hscroll {
   position: sticky;
-  /* above a phone's bottom bar (BottomBar) */
+  /* above a phone's bar (PhoneBar) */
   bottom: var(--bottom-bar-space, 0px);
   z-index: 3;
   height: 14px;
@@ -11759,7 +11854,7 @@ a.flow-block:hover {
     align-items: center;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .list-toolbar .search-field {
     width: 100%;
     margin-left: 0;
@@ -11772,6 +11867,8 @@ a.flow-block:hover {
     flex: 1 0 100%;
     box-shadow: inset 0 -1px 0 var(--border);
   }
+}
+@media (max-width: 760px) {
   .mr-row-route,
   .row-time:not(.kept) {
     display: none;
@@ -11874,12 +11971,22 @@ a.flow-block:hover {
 .dash-toolbar {
   row-gap: 8px;
 }
-/* which projects: pills, unlike the tabs above them */
+/* which projects: pills, unlike the tabs above them; so are the tabs of a list whose page is one of
+   its section's already (a phone's, .page-tabs) */
 .scope-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
+.page-tabs + .page .tabs {
+  gap: 6px;
+  margin: 0;
+  box-shadow: none;
+}
+.page-tabs + .page .list-toolbar > .tabs {
+  flex: 0 1 auto;
+}
+.page-tabs + .page .tabs :is(a, button),
 .scope-chips button {
   display: inline-flex;
   align-items: center;
@@ -11899,10 +12006,12 @@ a.flow-block:hover {
     border-color 120ms ease,
     color 120ms ease;
 }
+.page-tabs + .page .tabs :is(a, button):hover,
 .scope-chips button:hover {
   border-color: var(--border-strong);
   color: var(--text);
 }
+.page-tabs + .page .tabs .active,
 .scope-chips button[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
   background: var(--accent-soft);
@@ -12778,6 +12887,18 @@ a.label-chip:hover {
   flex: 0 4 280px;
   min-width: 140px;
 }
+.toolbar-find {
+  display: flex;
+  flex: 0 4 auto;
+  gap: 8px;
+}
+.toolbar-find > .search-field {
+  flex: 0 1 280px;
+  min-width: 140px;
+}
+.toolbar-find > .btn {
+  flex: none;
+}
 .toolbar-end > .select {
   min-width: 120px;
 }
@@ -12906,7 +13027,7 @@ a.label-chip:hover {
     display: none;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .toolbar-end {
     flex-wrap: wrap;
     width: 100%;
@@ -12914,11 +13035,48 @@ a.label-chip:hover {
   }
   /* on a line of its own where the filters leave it no room to read what one types; the filters
      then share theirs whole */
-  .toolbar-end .search-field {
+  .toolbar-end .search-field,
+  .toolbar-find {
     flex: 1 1 160px;
   }
   .toolbar-end > .select {
     flex: 1 1 130px;
+  }
+  /* with no filter in it, the main action stays on the line of the tabs, or of the search */
+  .list-toolbar {
+    column-gap: 8px;
+  }
+  .toolbar-end:not(:has(.search-field, .select)) {
+    width: auto;
+    margin-left: auto;
+  }
+  .list-toolbar.plain > .search-field {
+    flex: 1 1 160px;
+  }
+}
+/* two actions wrap together, at the end of their line */
+.toolbar-acts {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+/* where others share its line on a phone, the main action's icon says it alone (its words are kept
+   for assistive tech) */
+@media (max-width: 600px) {
+  :is(.toolbar-end:has(> .select) > .toolbar-find, .toolbar-acts) > .btn.primary {
+    width: var(--control-h);
+    padding: 0;
+  }
+  .toolbar-end:has(> .select) > .toolbar-find {
+    flex-basis: calc(168px + var(--control-h));
+  }
+  :is(.toolbar-end:has(> .select) > .toolbar-find, .toolbar-acts) > .btn.primary > .btn-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 
@@ -15713,7 +15871,6 @@ mark {
   .sidebar,
   .app::before,
   .side-link,
-  .scrim,
   .ready-ring .done,
   .segmented::before,
   .segmented[data-uneven="slides"]::before {

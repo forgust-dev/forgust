@@ -129,13 +129,13 @@ test("the frame says nothing outside the catalogs, on a project, a group, the ad
     { default_branch_failed: false, production: null, findings: null, milestones: [{ title: "v1", due_date: due(5), left: 0, done: 3 }], assigned_issues: 1, review_requests: 2, failed_schedules: [] },
   ];
   await page.route(/\/projects\/\d+\/attention/, (r) => r.fulfill({ json: { pushed_branches: [], ...rounds[round] } }));
-  const frame = ".sidebar, .bottom-bar, header.topbar";
+  const frame = ".sidebar, .bottom-bar, .page-tabs, .phone-back, .menu-page, header.topbar";
   for (; round < rounds.length; round++) {
     await page.goto(P);
     await expect(page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar .side-note").first()).toBeVisible();
     expect.soft(await plain(page, frame, await said()), `notes, round ${round + 1}`).toEqual([]);
   }
-  for (const path of [`${P}/-/issues`, `${P}/-/branches`, `${P}/-/settings`, "/e2e", "/e2e/-/settings", "/admin", "/profile", "/dashboard/projects"]) {
+  for (const path of [`${P}/-/issues`, `${P}/-/branches`, `${P}/-/settings`, `${P}/-/settings/ci_cd`, "/e2e", "/e2e/-/settings", "/admin", "/admin/users", "/profile", "/dashboard/projects"]) {
     await page.goto(path);
     await expect(page.locator("main h1, main h2").first()).toBeAttached();
     expect.soft(await plain(page, frame, await said()), path).toEqual([]);
@@ -264,13 +264,13 @@ const PAGES: [string, string, string[], boolean?][] = [
   ["merge requests", `${P}/-/merge_requests`, ["", "?state=merged", "/new", "/1", "/1/commits", "/1/pipelines", "/1/diffs", "/2"]],
   ["pipelines", `${P}/-`, ["/pipelines", "/pipelines/new", "/pipelines/lint", "/pipelines/1", "/pipelines/1?view=timeline", "/pipeline_schedules", "/environments", "/environments/stopped"], true],
   ["a project's security, members and analytics", `${P}/-`, ["/security", "/audit", "/members", "/analytics", "/analytics/ci", "/analytics/coverage"], true],
-  ["a project's settings", `${P}/-/settings`, ["", "/repository", "/merge_requests"], true],
+  ["a project's settings", `${P}/-/settings`, ["", "/general", "/repository", "/merge_requests"], true],
   ["a project's settings for its pipelines and beyond", `${P}/-/settings`, ["/ci_cd", "/automation", "/machine_access", "/integrations"], true],
-  ["a group", "/e2e", ["", "/-/analytics", "/-/members", "/-/settings", "/-/settings/organization", "/-/settings/ci_cd", "/-/settings/automation", "/-/settings/machine_access", "/-/settings/integrations"], true],
+  ["a group", "/e2e", ["", "/-/analytics", "/-/members", "/-/settings", "/-/settings/general", "/-/settings/organization", "/-/settings/ci_cd", "/-/settings/automation", "/-/settings/machine_access", "/-/settings/integrations"], true],
   ["projects, search and what is new", "", ["/dashboard/projects", "/dashboard/groups", "/explore", "/search?q=cart", "/search?q=cart&scope=code", "/search?q=cart&project_id=e2e%2Fshop", "/search?q=cart&project_id=e2e%2Fshop&in=organization", "/new/project", "/new/group", "/import", "/root"]],
-  ["the admin area", "/admin", ["", "/health", "/users", "/projects", "/storage", "/runners", "/actions", "/dependency-updates"], true],
+  ["the admin area", "/admin", ["", "/overview", "/health", "/users", "/projects", "/storage", "/runners", "/actions", "/dependency-updates"], true],
   ["the admin area's settings", "/admin", ["/security-scanning", "/ai-review", "/smart-view", "/settings", "/secret-storage", "/jobs", "/backups", "/audit"], true],
-  ["your settings", "/profile", ["", "/keys", "/gpg_keys", "/tokens", "/assistants", "/security", "/sessions", "/notifications", "/appearance"], true],
+  ["your settings", "/profile", ["", "/profile", "/keys", "/gpg_keys", "/tokens", "/assistants", "/security", "/sessions", "/notifications", "/appearance"], true],
 ];
 for (const [what, under, paths, forms] of PAGES)
   test(`${what}: nothing outside the catalogs`, async ({ page }) => {

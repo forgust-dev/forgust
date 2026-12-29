@@ -35,6 +35,7 @@ import {
   ScrollText,
   Server,
   Settings,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   ShipWheel,
@@ -55,13 +56,13 @@ import "../i18n";
 import en from "../locales/en/nav.json";
 import { refLink, type S, filesLink } from "../api/client";
 import type { PrefetchTarget } from "../prefetch";
-import type { Nav } from "./nav";
+import type { Area, Nav } from "./nav";
 import type { MenuItem } from "../components/controls";
 import { DockerIcon, NpmIcon, PythonIcon, RustIcon } from "../components/brands";
 import { registryLink } from "../components/registry";
-import { SETTINGS_PAGES, SETTINGS_SECTIONS, groupSettingsPages, groupSettingsSections, type GroupSettingsSlug, type SettingsSlug } from "../pages/project/settingsPages";
-import { ADMIN_PAGES, type AdminPath } from "../pages/adminPages";
-import { PROFILE_PAGES, type ProfilePath } from "../pages/profilePages";
+import { SETTINGS_PAGES, SETTINGS_SECTIONS, groupSettingsPages, groupSettingsSections, settingsPath, type GroupSettingsSlug, type SettingsSlug } from "../pages/project/settingsPages";
+import { ADMIN_FIRST, ADMIN_PAGES, type AdminPath } from "../pages/adminPages";
+import { PROFILE_FIRST, PROFILE_PAGES, type ProfilePath } from "../pages/profilePages";
 
 /** A nav entry. `children`: its section's own pages, the sub-menu the sidebar slides to while
  *  the page is in it (Sidebar); `unlisted`: pages of its section the sub-menu leaves to the
@@ -76,11 +77,18 @@ export type Item = {
   name?: string;
   /** what the phone's bar calls it, one word under its icon, where its label is two ("MR") */
   short?: string;
+  /** what the page holds, under its name where the pages are a list (Phone.tsx, MenuPage) */
+  about?: string;
   icon?: ReactNode;
   end?: boolean;
   count?: number;
   match?: RegExp;
+  /** the page itself, where `match` also takes what one opens from it (an issue, a release): there a
+   *  phone has its section's pages as tabs (Phone.tsx, PageTabs) */
+  page?: RegExp;
   children?: Item[];
+  /** too many pages for tabs (Settings): on a phone they are a list, at the section's address */
+  listed?: boolean;
   unlisted?: Item[];
   title?: string;
   /** the group a project is in, said in grey after its name where the list has another of
@@ -96,9 +104,6 @@ export type Item = {
   /** the project's own management (Members, Settings): under the other sections, at the
    *  bottom of the menu, and after a rule in More's sheet; listed last all the same */
   bottom?: boolean;
-  /** the project's home (its Overview): first in the menu and in the palette; the phone's bar
-   *  keeps to the sections, ☰ has it */
-  home?: boolean;
 };
 
 // the menus' words, in the language chosen as they are built: what builds them renders again when
@@ -161,6 +166,22 @@ const GROUP_SETTINGS_ICONS: Record<GroupSettingsSlug, ReactNode> = {
   integrations: <Webhook size={16} />,
 };
 
+/** A settings page as an entry, at its own address (only that one: deeper ones are not found); General is also at
+ *  `settings` alone, where the menu stands beside it (Phone.tsx, MenuPage). */
+function settingsItem(web: string, page: { slug: SettingsSlug | GroupSettingsSlug; label: string }): Item {
+  const at = `${web}/-/${settingsPath(page.slug)}`;
+  const esc = web.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return { to: at, ...namedSettings(page), match: new RegExp(page.slug ? `^${esc}/-/settings/${page.slug}/?$` : `^${esc}/-/settings(/general)?/?$`) };
+}
+
+/** The pages of a project's settings, as its menu lists them. */
+export const settingsItems = (p: { full_path: string }): Item[] =>
+  SETTINGS_PAGES.map((page) => ({ ...settingsItem(`/${p.full_path}`, page), icon: SETTINGS_ICONS[page.slug], words: SETTINGS_WORDS[page.slug], about: t(`settings_about.${page.slug || "general"}`) }));
+
+/** The pages of a group's, as a project's. */
+export const groupSettingsItems = (g: S["GroupDetail"]): Item[] =>
+  groupSettingsPages(g).map((page) => ({ ...settingsItem(`/${g.full_path}`, page), icon: GROUP_SETTINGS_ICONS[page.slug], words: GROUP_SETTINGS_WORDS[page.slug], about: t(`group_settings_about.${page.slug || "general"}`) }));
+
 /** Findings are for Developers and above: the Security entry, the Overview's triage. */
 export const seesFindings = (p: S["ProjectDetail"]) => p.can_push || p.can_admin || ["developer", "maintainer", "owner"].includes(p.access_level);
 
@@ -192,6 +213,9 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
   const web = `/${p.full_path}`;
   const esc = p.full_path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const sec = (s: string) => new RegExp(`^/${esc}/-/(${s})(/|$)`);
+  // a list alone, without what one opens from it; `too`: what it shows at an address under its own (a
+  // window over it, a tab)
+  const list = (s: string, too?: string) => new RegExp(`^/${esc}/-/${s}${too ? `(/(${too}))?` : ""}/?$`);
   // a file written, added or deleted alone (Edit.tsx) is one of Files' pages too
   const files = new RegExp(`^/${esc}/-/(tree|blob|blame|raw|edit|new|delete)(/|$)`);
   const code = new RegExp(`${files.source}|${sec("smart_view|commits?|branches|tags|compare|ide").source}`);
@@ -218,27 +242,27 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
   const registries = [
     ...(p.registry
       ? [
-        { held: p.registry_parts.includes("containers"), to: registryLink(web, "containers"), ...named("containers"), icon: <DockerIcon size={16} />, match: sec("container_registry"), group: t("menu.registries"), words: "container registry docker oci images" },
-        { held: p.registry_parts.includes("helm"), to: registryLink(web, "helm"), ...named("helm"), icon: <ShipWheel size={16} />, match: sec("helm_charts"), group: t("menu.registries"), words: "helm registry charts kubernetes" },
+        { held: p.registry_parts.includes("containers"), to: registryLink(web, "containers"), ...named("containers"), icon: <DockerIcon size={16} />, match: sec("container_registry"), page: list("container_registry", "new"), group: t("menu.registries"), words: "container registry docker oci images" },
+        { held: p.registry_parts.includes("helm"), to: registryLink(web, "helm"), ...named("helm"), icon: <ShipWheel size={16} />, match: sec("helm_charts"), page: list("helm_charts", "new"), group: t("menu.registries"), words: "helm registry charts kubernetes" },
         ]
       : []),
     ...(p.packages
-      ? [{ held: p.package_formats.includes("pypi"), to: registryLink(web, "python"), ...named("python"), icon: <PythonIcon size={16} />, match: sec("python_packages"), group: t("menu.registries"), words: "python pypi packages registry wheels pip uv" }]
+      ? [{ held: p.package_formats.includes("pypi"), to: registryLink(web, "python"), ...named("python"), icon: <PythonIcon size={16} />, match: sec("python_packages"), page: list("python_packages", "new"), group: t("menu.registries"), words: "python pypi packages registry wheels pip uv" }]
       : []),
   ];
   return [
     // the project's own address: what it is, how it is doing, what waits for you
-    { to: web, ...named("overview"), icon: <LayoutDashboard size={16} />, match: new RegExp(`^/${esc}/?$`), words: "home summary readme about dashboard", home: true },
+    { to: web, ...named("overview"), icon: <LayoutDashboard size={16} />, match: new RegExp(`^/${esc}/?$`), words: "home summary readme about dashboard", short: t("bar.overview") },
     ...ifCode([{
       to: filesLink(web, ref),
       ...named("code"),
       icon: <Code2 size={16} />,
       match: code,
       children: [
-        { to: filesLink(web, ref), ...named("files"), icon: <FolderOpen size={16} />, match: files, words: "repository tree" },
+        { to: filesLink(web, ref), ...named("files"), icon: <FolderOpen size={16} />, match: files, page: sec("tree"), words: "repository tree" },
         // a map of the code: with the ways to read it
         { to: `${web}/-/smart_view`, ...named("smart_view"), icon: <Boxes size={16} />, match: sec("smart_view"), words: "map blocks architecture dependencies people owners experts" },
-        { to: refLink(web, "commits", ref), ...named("commits"), icon: <GitCommitHorizontal size={16} />, match: sec("commits?|compare"), words: "history" },
+        { to: refLink(web, "commits", ref), ...named("commits"), icon: <GitCommitHorizontal size={16} />, match: sec("commits?|compare"), page: sec("commits"), words: "history" },
         { to: `${web}/-/branches`, ...named("branches"), icon: <GitBranch size={16} />, match: sec("branches") },
         { to: `${web}/-/tags`, ...named("tags"), icon: <Tag size={16} />, match: sec("tags") },
       ],
@@ -254,8 +278,8 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       count: issueCount,
       match: sec("issues|milestones|labels"),
       children: [
-        { to: `${web}/-/issues`, ...named("issues"), icon: <CircleDot size={16} />, match: sec("issues") },
-        { to: `${web}/-/milestones`, ...named("milestones"), icon: <Milestone size={16} />, match: sec("milestones"), words: "plan" },
+        { to: `${web}/-/issues`, ...named("issues"), icon: <CircleDot size={16} />, match: sec("issues"), page: list("issues") },
+        { to: `${web}/-/milestones`, ...named("milestones"), icon: <Milestone size={16} />, match: sec("milestones"), page: list("milestones"), words: "plan" },
         { to: `${web}/-/labels`, ...named("labels"), icon: <Tags size={16} />, match: sec("labels") },
       ],
     },
@@ -267,7 +291,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       icon: <Workflow size={16} />,
       match: sec("pipelines|jobs|pipeline_schedules"),
       words: "ci jobs builds",
-      children: [{ to: `${web}/-/pipelines`, ...named("pipelines"), icon: <Workflow size={16} />, match: sec("pipelines|jobs") }, ...schedules],
+      children: [{ to: `${web}/-/pipelines`, ...named("pipelines"), icon: <Workflow size={16} />, match: sec("pipelines|jobs"), page: list("pipelines", "new") }, ...schedules],
       },
     ]),
     // what the project ships, and where: its releases, its environments, what its registry holds;
@@ -279,8 +303,8 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
           icon: <Rocket size={16} />,
           match: sec("releases|container_registry|helm_charts|python_packages|environments"),
           children: [
-            { to: `${web}/-/releases`, ...named("releases"), icon: <Rocket size={16} />, match: sec("releases") },
-            { to: `${web}/-/environments`, ...named("environments"), icon: <Globe size={16} />, match: sec("environments") },
+            { to: `${web}/-/releases`, ...named("releases"), icon: <Rocket size={16} />, match: sec("releases"), page: list("releases") },
+            { to: `${web}/-/environments`, ...named("environments"), icon: <Globe size={16} />, match: sec("environments"), page: list("environments", "stopped") },
             ...registries.filter((r) => r.held),
           ],
           // each comes in the menu with its first push: until then, from the "+" and Ctrl+K
@@ -310,12 +334,8 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
             icon: <Settings size={16} />,
             match: sec("settings"),
             bottom: true,
-            // only the page's own path: deeper ones are not found
-            children: SETTINGS_PAGES.map((page) => {
-              const { slug } = page;
-              const path = slug ? `settings/${slug}` : "settings";
-              return { to: `${web}/-/${path}`, ...namedSettings(page), icon: SETTINGS_ICONS[slug], match: new RegExp(`^/${esc}/-/${path}/?$`), words: SETTINGS_WORDS[slug] };
-            }),
+            children: settingsItems(p),
+            listed: true,
           },
         ]
       : // archived, its Owner keeps the general page (rename, move, delete, unarchive)
@@ -382,12 +402,8 @@ export function groupItems(g: S["GroupDetail"]): Item[] {
             ...named("settings"),
             icon: <Settings size={16} />,
             match: new RegExp(`^/${esc}/-/settings(/|$)`),
-            // only the page's own path: deeper ones are not found
-            children: groupSettingsPages(g).map((page) => {
-              const { slug } = page;
-              const path = slug ? `settings/${slug}` : "settings";
-              return { to: `${web}/-/${path}`, ...namedSettings(page), icon: GROUP_SETTINGS_ICONS[slug], match: new RegExp(`^/${esc}/-/${path}/?$`), words: GROUP_SETTINGS_WORDS[slug] };
-            }),
+            children: groupSettingsItems(g),
+            listed: true,
           },
         ]
       : []),
@@ -446,7 +462,7 @@ const AREA_WORDS: Record<string, string> = {
   "/admin/security-scanning": "sast",
   "/admin/actions": "marketplace github functions uses",
   "/admin/audit": "events",
-  "/profile": "name picture",
+  "/profile/profile": "name picture",
   "/profile/tokens": "personal api",
   "/profile/assistants": "mcp ai agents claude codex copilot llm connected",
   "/profile/security": "two-factor passkeys security keys webauthn",
@@ -454,24 +470,42 @@ const AREA_WORDS: Record<string, string> = {
   "/profile/notifications": "email",
 };
 
-/** An area's pages as entries: `base` is its path ("/admin"), each page's under it; `says`: in the language chosen. */
-function areaItems<P extends { path: string; label: string }>(base: string, pages: readonly P[], icons: Record<P["path"], ReactNode>, says: (page: P) => Pick<Item, "label" | "group">): Item[] {
+/** An area's pages as entries: `base` is its path ("/admin"), each page's under it, the first one's `first`
+ *  (also at the area's own address, where the menu stands beside it, as a project's General); `says`: in the
+ *  language chosen. */
+function areaItems<P extends { path: string; label: string }>(base: string, first: string, pages: readonly P[], icons: Record<P["path"], ReactNode>, says: (page: P) => Pick<Item, "label" | "group">): Item[] {
   return pages.map((page) => {
     const path: P["path"] = page.path;
-    const to = path ? `${base}/${path}` : base;
-    return { to, name: page.label, ...says(page), icon: icons[path], match: path ? new RegExp(`^${base}/${path}(/|$)`) : new RegExp(`^${base}/?$`), words: AREA_WORDS[to] };
+    const to = `${base}/${path || first}`;
+    return { to, name: page.label, ...says(page), icon: icons[path], match: path ? new RegExp(`^${base}/${path}(/|$)`) : new RegExp(`^${base}(/${first})?/?$`), words: AREA_WORDS[to] };
   });
 }
 
 /** The admin area's pages, each under its heading. */
 export const adminItems = () =>
-  areaItems("/admin", ADMIN_PAGES, ADMIN_ICONS, (page) => ({
+  areaItems("/admin", ADMIN_FIRST, ADMIN_PAGES, ADMIN_ICONS, (page) => ({
     label: t(`admin.${page.path || "overview"}`),
     group: "group" in page ? t(`admin_groups.${page.group}`) : undefined,
   }));
 
 /** Your settings' pages. */
-export const profileItems = () => areaItems("/profile", PROFILE_PAGES, PROFILE_ICONS, (page) => ({ label: t(`profile.${page.path || "profile"}`) }));
+export const profileItems = () => areaItems("/profile", PROFILE_FIRST, PROFILE_PAGES, PROFILE_ICONS, (page) => ({ label: t(`profile.${page.path || "profile"}`) }));
+
+/** The admin area and your settings, each as one entry with its pages, as a project's Settings. */
+export const areaItem = (area: Area): Item =>
+  area === "admin"
+    ? { to: "/admin", ...named("admin_area"), match: /^\/admin(\/|$)/, children: adminItems(), listed: true }
+    : { to: "/profile", name: en.your_settings, label: t("your_settings"), match: /^\/profile(\/|$)/, children: profileItems(), listed: true };
+
+/** The main pages, as a phone's bar has them: the projects, your organizations and what others share, one
+ *  entry of the menu whose page has the three as tabs, are one each there. */
+export const mainItems = (user: { is_admin?: boolean | null }): Item[] => [
+  { to: "/", ...named("home"), icon: <Home size={16} />, end: true },
+  { to: "/dashboard/projects", ...named("projects"), icon: <FolderGit2 size={16} /> },
+  { to: "/dashboard/groups", ...named("organizations"), icon: <Users size={16} /> },
+  { to: "/explore", ...named("explore"), icon: <Compass size={16} /> },
+  ...(user.is_admin ? [{ to: "/admin", ...named("admin_area"), short: t("area.admin_short"), icon: <Shield size={16} />, match: /^\/admin(\/|$)/ }] : []),
+];
 
 /** The pages that are no project's or group's, for the palette: the main menu's, your
  *  settings' and (for administrators) the admin area's. */
@@ -483,7 +517,7 @@ export function globalPages(user: { username: string; is_admin?: boolean | null 
     { to: "/explore", ...named("explore"), icon: <Compass size={16} /> },
     { to: `/${user.username}`, name: en.your_profile, label: t("your_profile"), icon: <User size={16} /> },
     ...profileItems().map((it) => ({ ...it, label: `${t("your_settings")} › ${it.label}` })),
-    ...(user.is_admin ? adminItems().map((it) => (it.to === "/admin" ? { ...it, ...named("admin_area") } : { ...it, label: `${t("menu.admin_area")} › ${it.label}` })) : []),
+    ...(user.is_admin ? adminItems().map((it, i) => (i === 0 ? { ...it, to: "/admin", ...named("admin_area") } : { ...it, label: `${t("menu.admin_area")} › ${it.label}` })) : []),
   ];
 }
 

@@ -175,7 +175,7 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
   const run = ctx.p.can_push && (
     // the list behind the window stays filtered
     <Link className="btn primary" to={`${ctx.web}/-/pipelines/new${filters}`} state={OVER_LIST}>
-      <Play size={15} /> {t("run_pipeline")}
+      <Play size={15} /> <span className="btn-words">{t("run_pipeline")}</span>
     </Link>
   );
   const check = user && (
@@ -210,7 +210,7 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
         {/* the search and the button keep together as the row wraps */}
         <div className="toolbar-end">
           <SearchField value={search} onChange={setSearch} placeholder={t("filter.ref")} />
-          {named && actions}
+          {named && actions && <span className="toolbar-acts">{actions}</span>}
         </div>
       </div>
       <Q q={q}>

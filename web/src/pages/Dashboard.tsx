@@ -11,6 +11,7 @@ import { Segmented, Select } from "../components/controls";
 import { Visibility } from "../components/visibility";
 import { useGroups, useMyProjects, useMyProjectStates, usePrefetch, useStarred } from "../prefetch";
 import { useSession } from "../session";
+import { useNarrow } from "../shell/media";
 import { usePref } from "../shell/theme";
 import { StatusIcon, statusWord } from "./project/ci/Status";
 
@@ -364,7 +365,7 @@ const TABS = { projects: "projects", groups: "organizations", explore: "explore"
 /**
  * The projects page, in three tabs: your projects (/dashboard/projects) and how each is
  * doing, to filter, sort and see by organization; your organizations (/dashboard/groups),
- * as cards; and what others share (/explore).
+ * as cards; and what others share (/explore). On a phone the three are in the bar at the bottom.
  */
 export function Dashboard({ tab = "projects" }: { tab?: keyof typeof TABS }) {
   const { t } = useTranslation(["dashboard", "nav"]);
@@ -372,6 +373,7 @@ export function Dashboard({ tab = "projects" }: { tab?: keyof typeof TABS }) {
   const projects = useMyProjects();
   const groups = useGroups();
   const live = projects.data?.filter((p) => !p.archived).length;
+  const narrow = useNarrow();
   return (
     <div className="page stack list-page">
       <ListHead title={t(`nav:menu.${TABS[tab]}`)} sub={t(`sub.${tab}`)}>
@@ -391,33 +393,35 @@ export function Dashboard({ tab = "projects" }: { tab?: keyof typeof TABS }) {
           </Link>
         )}
       </ListHead>
-      <Tabs
-        className="dash-tabs"
-        label={t("tabs")}
-        items={[
-          {
-            to: "/dashboard/projects",
-            end: true,
-            label: (
-              <>
-                {t("nav:menu.projects")}
-                {live != null && <span className="tab-count">{live}</span>}
-              </>
-            ),
-          },
-          {
-            to: "/dashboard/groups",
-            end: true,
-            label: (
-              <>
-                {t("nav:menu.organizations")}
-                {groups.data && <span className="tab-count">{groups.data.length}</span>}
-              </>
-            ),
-          },
-          { to: "/explore", end: true, label: t("nav:menu.explore") },
-        ]}
-      />
+      {!narrow && (
+        <Tabs
+          className="dash-tabs"
+          label={t("tabs")}
+          items={[
+            {
+              to: "/dashboard/projects",
+              end: true,
+              label: (
+                <>
+                  {t("nav:menu.projects")}
+                  {live != null && <span className="tab-count">{live}</span>}
+                </>
+              ),
+            },
+            {
+              to: "/dashboard/groups",
+              end: true,
+              label: (
+                <>
+                  {t("nav:menu.organizations")}
+                  {groups.data && <span className="tab-count">{groups.data.length}</span>}
+                </>
+              ),
+            },
+            { to: "/explore", end: true, label: t("nav:menu.explore") },
+          ]}
+        />
+      )}
       {tab === "projects" ? <ProjectsTab /> : tab === "groups" ? <OrganizationsTab groups={groups} projects={projects.data ?? []} /> : <ExploreList />}
     </div>
   );

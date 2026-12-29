@@ -23,9 +23,25 @@ export const SETTINGS_PAGES = [
 
 export type SettingsSlug = (typeof SETTINGS_PAGES)[number]["slug"];
 
-/** The settings page at `settings/<slug>` (`""` for the general one), if there is one. */
-export function settingsPage(slug: string) {
-  return SETTINGS_PAGES.find((s) => s.slug === slug);
+/**
+ * What General is called in its own address, `settings/general`. `settings` alone is General too where the
+ * menu stands beside it, a project's or a group's; on a phone, the list of all the pages (shell/Phone.tsx).
+ */
+const GENERAL = "general";
+
+/** A settings page's own address, after the project's or the group's `/-/`. */
+export const settingsPath = (slug: SettingsSlug | GroupSettingsSlug) => `settings/${slug || GENERAL}`;
+
+const slugOf = (at: string) => (at === GENERAL ? "" : at);
+
+/** The settings page at `settings/<at>` (`""`: `settings` alone), if there is one. */
+export function settingsPage(at: string) {
+  return SETTINGS_PAGES.find((s) => s.slug === slugOf(at));
+}
+
+/** The same of a group's. */
+export function groupSettingsPage(g: { is_org: boolean; kind: string }, at: string) {
+  return groupSettingsPages(g).find((s) => s.slug === slugOf(at));
 }
 
 /** The title of a settings page (a project's or a group's), in the language chosen. */

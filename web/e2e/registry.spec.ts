@@ -239,15 +239,15 @@ test("Back finds a list on its page, with its search", async ({ page, request })
 test("a registry comes in the menu, and its image on the Overview, with its first push", async ({ page, request, context }) => {
   const { project, web, remove } = await freshProject(page, "pushes", { "README.md": "# Pushes\n" });
   const own = project.path;
-  const menu = page.locator(".sidebar").getByRole("group", { name: "Registries" });
-  const inMenu = async (names: string[]) => {
-    // on a phone the menu is a drawer
-    if (isMobile(page)) await page.getByLabel("Open navigation").click();
-    await expect(menu.getByRole("link")).toHaveText(names);
-    if (isMobile(page)) await page.keyboard.press("Escape");
-  };
+  // on a phone they are among the tabs of Deploy's pages: read on one of those
+  const beside = isMobile(page) ? await context.newPage() : page;
+  const inMenu = (names: string[]) =>
+    isMobile(page)
+      ? expect(beside.locator(".page-tabs a")).toHaveText(["Releases", "Environments", ...names])
+      : expect(page.locator(".sidebar").getByRole("group", { name: "Registries" }).getByRole("link")).toHaveText(names);
   const overview = await context.newPage();
   try {
+    if (isMobile(page)) await beside.goto(`${web}/-/releases`);
     await overview.goto(web);
     await expect(overview.getByRole("heading", { level: 1 }).first()).toBeVisible();
     // nothing yet: the page itself says how to push one, no window over it
@@ -325,8 +325,7 @@ test("how to push is a window over the list, at its own address, from the menu's
   await expect(window_).toHaveCount(0);
   await here(list);
 
-  if (isMobile(page)) await page.getByLabel("Open navigation").click();
-  await page.locator(".sidebar").getByRole("button", { name: "Push to a registry" }).click();
+  await page.locator(isMobile(page) ? ".page-tabs" : ".sidebar").getByRole("button", { name: "Push to a registry" }).click();
   const menu = page.getByRole("menu", { name: "Push to a registry" }).or(page.getByRole("menu")).first();
   await expect(menu).toContainText("Push to a registry");
   // those to come are said unavailable

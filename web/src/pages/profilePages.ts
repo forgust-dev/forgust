@@ -14,11 +14,15 @@ export const PROFILE_PAGES = [
   { path: "appearance", label: en.profile.appearance },
 ] as const satisfies readonly { path: string; label: string }[];
 
+/** What your profile is called in its own address, `/profile/profile`: `/profile` alone is it too where the
+ *  menu stands beside it; on a phone, the list of all the pages (shell/Phone.tsx). */
+export const PROFILE_FIRST = "profile";
+
 /** A page's `path`: each has its icon in the sidebar (Shell). */
 export type ProfilePath = (typeof PROFILE_PAGES)[number]["path"];
 
 /** The page of /profile/… a path is on (the profile itself for /profile). */
 export function profilePage(pathname: string) {
   const rest = pathname.replace(/^\/profile\/?/, "").split("/")[0];
-  return PROFILE_PAGES.find((p) => p.path === rest);
+  return PROFILE_PAGES.find((p) => p.path === (rest === PROFILE_FIRST ? "" : rest));
 }
