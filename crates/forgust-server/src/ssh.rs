@@ -66,17 +66,18 @@ pub async fn serve(state: AppState, listener: tokio::net::TcpListener) -> anyhow
         "" => load_or_create_host_key(&state.cfg.server.data_dir.join("ssh_host_ed25519_key"))?,
         pem => PrivateKey::from_openssh(pem).map_err(|e| anyhow::anyhow!("server.ssh_host_key: {e}"))?,
     };
-    let config = Arc::new(russh::server::Config {
-        keys: vec![key],
-        auth_rejection_time: Duration::from_millis(500),
-        auth_rejection_time_initial: Some(Duration::ZERO),
-        inactivity_timeout: Some(Duration::from_secs(600)),
-        max_auth_attempts: MAX_AUTH_ATTEMPTS,
-        methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]),
-        // server-sig-algs lists what a key may sign with: not ssh-rsa
-        preferred: Preferred { key: Preferred::DEFAULT.key.iter().filter(|a| !is_sha1_rsa(a)).cloned().collect(), ..Preferred::DEFAULT },
-        ..Default::default()
-    });
+    // it takes no struct literal (`#[non_exhaustive]`)
+    let mut config = russh::server::Config::default();
+    config.keys = vec![key];
+    config.auth_rejection_time = Duration::from_millis(500);
+    config.auth_rejection_time_initial = Some(Duration::ZERO);
+    config.inactivity_timeout = Some(Duration::from_secs(600));
+    config.max_auth_attempts = MAX_AUTH_ATTEMPTS;
+    config.methods = russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]);
+    // server-sig-algs lists what a key may sign with: not ssh-rsa
+    config.preferred =
+        Preferred { key: Preferred::DEFAULT.key.iter().filter(|a| !is_sha1_rsa(a)).cloned().collect(), ..Preferred::DEFAULT };
+    let config = Arc::new(config);
     tracing::info!(addr = %listener.local_addr()?, "SSH listening");
     let mut server = SshServer { state, active: Arc::new(AtomicUsize::new(0)) };
     server.run_on_socket(config, &listener).await?;
