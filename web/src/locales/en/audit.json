@@ -313,8 +313,8 @@
     "project_unarchived": "<who/> unarchived <about/>",
     "project_deleted": "<who/> deleted the project {{path}}",
     "install_line_hidden": "<who/> hid the install command of {{name}} from visitors<in> in <about/></in>",
-    "project_updated": "<who/> changed <about/>'s settings<now>, now {{visibility}}</now><main>, default branch now <ref>{{main}}</ref></main>",
     "install_line_shown": "<who/> showed the install command of {{name}} again<in> in <about/></in>",
+    "project_updated": "<who/> changed <about/>'s settings<now>, now {{visibility}}</now><main>, default branch now <ref>{{main}}</ref></main>",
     "install_package_added": "<who/> added the package {{name}} to the Install card<in> in <about/></in>",
     "install_package_removed": "<who/> took the package {{name}} off the Install card<in> in <about/></in>",
     "import_started_one": "<who/> started importing {{count, number}} project from {{origin}} into <about/>",
@@ -355,8 +355,6 @@
       "nobody": "<who/> protected the tags <ref>{{name}}</ref><in> in <about/></in>: no one can create them"
     },
     "tag_unprotected": "<who/> removed the rule of the tags <ref>{{name}}</ref><in> in <about/></in>",
-    "immutable_releases_enabled": "<who/> made new releases immutable<in> in <about/></in>",
-    "immutable_releases_disabled": "<who/> stopped making new releases immutable<in> in <about/></in>",
     "environment_protected": {
       "roles": "<who/> protected the environment {{name}}<in> in <about/></in>: {{role}}s can deploy",
       "nobody": "<who/> protected the environment {{name}}<in> in <about/></in>: no one can deploy"
@@ -367,12 +365,11 @@
     "approval_rule_set_other": "<who/> set the approval rule “{{name}}”<in> in <about/></in>: {{count, number}} approvals",
     "approval_rule_removed": "<who/> removed the approval rule “{{name}}”<in> in <about/></in>",
     "push_rules_changed": "<who/> changed the push rules<in> in <about/></in>",
+    "immutable_releases_enabled": "<who/> made new releases immutable<in> in <about/></in>",
+    "immutable_releases_disabled": "<who/> stopped making new releases immutable<in> in <about/></in>",
     "webhook_added": "<who/> added a webhook to {{url}}<in> in <about/></in>",
     "branch_created": "<who/> created the branch <ref>{{branch}}</ref><in> in <about/></in>",
     "branch_deleted": "<who/> deleted the branch <ref>{{branch}}</ref><in> in <about/></in>",
-    "merged_branches_deleted_one": "<who/> deleted {{count, number}} merged branch<in> in <about/></in>",
-    "merged_branches_deleted_many": "<who/> deleted {{count, number}} merged branches<in> in <about/></in>",
-    "merged_branches_deleted_other": "<who/> deleted {{count, number}} merged branches<in> in <about/></in>",
     "tag_created": "<who/> created the tag <ref>{{tag}}</ref><in> in <about/></in>",
     "tag_deleted": "<who/> deleted the tag <ref>{{tag}}</ref><in> in <about/></in>",
     "web_commit": {
@@ -383,55 +380,58 @@
     },
     "webhook_removed": "<who/> removed the webhook to {{url}}<in> from <about/></in>",
     "webhook_secret_changed": "<who/> gave the webhook to {{url}} another secret<in> in <about/></in>",
-    "change_reverted": {
-      "commit": "<who/> reverted the commit <code>{{sha}}</code> on <ref>{{branch}}</ref><via> with {{ref}}</via><in> in <about/></in>",
-      "mr": "<who/> reverted <mr/> on <ref>{{branch}}</ref><via> with {{ref}}</via><in> in <about/></in>"
-    },
-    "change_cherry_picked": {
-      "commit": "<who/> cherry-picked the commit <code>{{sha}}</code> to <ref>{{branch}}</ref><via> with {{ref}}</via><in> in <about/></in>"
-    },
-    "suggestion_applied": "<who/> applied a suggestion of <mr/><in> in <about/></in>",
     "ci_variable_set": {
       "added": "<who/> added the CI/CD variable <code>{{key}}</code><in> to <about/></in>",
       "changed": "<who/> changed the CI/CD variable <code>{{key}}</code><in> in <about/></in>"
     },
+    "suggestion_applied": "<who/> applied a suggestion of <mr/><in> in <about/></in>",
     "lfs_lock_removed": "<who/> took <user/>'s lock off <code>{{path}}</code><in> in <about/></in>",
     "merge_request_opened": "<who/> opened <mr/><in> in <about/></in>",
     "ci_variable_removed": "<who/> removed the CI/CD variable <code>{{key}}</code><in> from <about/></in>",
     "merge_request_merged": "<who/> merged <mr/><in> in <about/></in>",
     "job_token_access_added": "<who/> let the CI jobs of {{project}} read <about/>",
-    "job_token_access_removed": "<who/> stopped the CI jobs of {{project}} from reading <about/>",
+    "merged_branches_deleted_one": "<who/> deleted {{count, number}} merged branch<in> in <about/></in>",
+    "merged_branches_deleted_many": "<who/> deleted {{count, number}} merged branches<in> in <about/></in>",
     "merge_train_added": "<who/> put <mr/> on the merge train<in> in <about/></in>",
-    "milestone_created": "<who/> created the milestone “{{title}}”<in> in <about/></in>",
+    "job_token_access_removed": "<who/> stopped the CI jobs of {{project}} from reading <about/>",
+    "merged_branches_deleted_other": "<who/> deleted {{count, number}} merged branches<in> in <about/></in>",
     "ci_settings_changed": "<who/> changed the CI/CD settings<in> in <about/></in>",
+    "milestone_created": "<who/> created the milestone “{{title}}”<in> in <about/></in>",
     "milestone_deleted": "<who/> deleted the milestone “{{title}}”<in> in <about/></in>",
-    "release_created": "<who/> published the release <ref>{{tag}}</ref><in> in <about/></in>",
     "release_updated": "<who/> changed the release <ref>{{tag}}</ref><in> in <about/></in>",
+    "release_created": "<who/> published the release <ref>{{tag}}</ref><in> in <about/></in>",
     "release_link_added": "<who/> added the link {{name}} ({{url}}) to the release <ref>{{tag}}</ref><in> in <about/></in>",
     "release_deleted": "<who/> deleted the release <ref>{{tag}}</ref><in> in <about/></in>",
+    "change_reverted": {
+      "commit": "<who/> reverted the commit <code>{{sha}}</code> on <ref>{{branch}}</ref><via> with {{ref}}</via><in> in <about/></in>",
+      "mr": "<who/> reverted <mr/> on <ref>{{branch}}</ref><via> with {{ref}}</via><in> in <about/></in>"
+    },
     "push_rejected": "A push by <who/> was refused<in> in <about/></in>: {{reason}}",
     "release_link_deleted": "<who/> removed the link {{name}} ({{url}}) from the release <ref>{{tag}}</ref><in> in <about/></in>",
     "repository_read": {
       "archive": "<who/> downloaded an archive of <about/>",
       "git": "<who/> cloned or fetched <about/> over {{protocol}}"
     },
+    "change_cherry_picked": {
+      "commit": "<who/> cherry-picked the commit <code>{{sha}}</code> to <ref>{{branch}}</ref><via> with {{ref}}</via><in> in <about/></in>"
+    },
     "environment_stopped": "<who/> stopped the environment {{environment}}<in> in <about/></in>",
     "registry_tag_deleted": "<who/> deleted the image {{repository}}:{{tag}}<in> in <about/></in>",
     "registry_repository_deleted": "<who/> deleted the images of {{repository}}<in> in <about/></in>",
     "registry_cleanup_policy_changed": "<who/> changed the registry's cleanup<in> in <about/></in>",
     "renovate_enabled": "<who/> turned Renovate on<in> in <about/></in>",
-    "registry_chart_deleted": "<who/> deleted the Helm chart {{repository}}<in> in <about/></in>",
     "renovate_disabled": "<who/> turned Renovate off<in> in <about/></in>",
-    "registry_manifest_deleted": "<who/> deleted the image {{repository}}@{{digest}}<in> in <about/></in>",
+    "registry_chart_deleted": "<who/> deleted the Helm chart {{repository}}<in> in <about/></in>",
     "renovate_group_default": {
       "on": "<who/> turned Renovate on for <about/>'s projects",
       "off": "<who/> turned Renovate off for <about/>'s projects"
     },
+    "registry_manifest_deleted": "<who/> deleted the image {{repository}}@{{digest}}<in> in <about/></in>",
     "registry_cleanup_one": "<who/> ran the registry's cleanup<in> in <about/></in>: {{count, number}} tag removed",
-    "registry_cleanup_many": "<who/> ran the registry's cleanup<in> in <about/></in>: {{count, number}} tags removed",
     "renovate_run": "<who/> ran Renovate<in> in <about/></in>",
-    "security_scanning_enabled": "<who/> turned security scanning on<in> in <about/></in>",
+    "registry_cleanup_many": "<who/> ran the registry's cleanup<in> in <about/></in>: {{count, number}} tags removed",
     "registry_cleanup_other": "<who/> ran the registry's cleanup<in> in <about/></in>: {{count, number}} tags removed",
+    "security_scanning_enabled": "<who/> turned security scanning on<in> in <about/></in>",
     "security_scanning_disabled": "<who/> turned security scanning off<in> in <about/></in>",
     "security_scanning_group_default": {
       "on": "<who/> turned security scanning on for <about/>'s projects",
@@ -442,16 +442,16 @@
     "security_finding_dismissed": "<who/> dismissed a security finding<in> in <about/></in><why>: {{reason}}</why>",
     "security_finding_reopened": "<who/> reopened a security finding<in> in <about/></in>",
     "bot_enabled": "<who/> turned the Forgust bot on<in> in <about/></in>",
-    "runner_added": "<who/> added the runner “{{name}}”<in> to <about/></in>",
     "bot_disabled": "<who/> turned the Forgust bot off<in> in <about/></in>",
+    "runner_added": "<who/> added the runner “{{name}}”<in> to <about/></in>",
+    "bot_group_default": {
+      "on": "<who/> turned the Forgust bot on for <about/>'s projects",
+      "off": "<who/> turned the Forgust bot off for <about/>'s projects"
+    },
     "runner_changed": {
       "paused": "<who/> paused the runner “{{name}}”<in> in <about/></in>",
       "resumed": "<who/> resumed the runner “{{name}}”<in> in <about/></in>",
       "changed": "<who/> changed the runner “{{name}}”<in> in <about/></in>"
-    },
-    "bot_group_default": {
-      "on": "<who/> turned the Forgust bot on for <about/>'s projects",
-      "off": "<who/> turned the Forgust bot off for <about/>'s projects"
     },
     "bot_command": {
       "ran": "<who/> ran <code>/{{command}}</code><in> in <about/></in>",
@@ -470,8 +470,8 @@
       "changed": "<who/> changed the pipeline schedule “{{name}}”<in> in <about/></in>"
     },
     "bot_labels": "<who/> labeled <mr/><in> in <about/></in>",
-    "bot_reviewers": "<who/> asked {{people}} to review <mr/><in> in <about/></in>",
     "schedule_removed": "<who/> removed the pipeline schedule “{{name}}”<in> from <about/></in>",
+    "bot_reviewers": "<who/> asked {{people}} to review <mr/><in> in <about/></in>",
     "environment_deleted": "<who/> deleted the environment {{environment}}<in> in <about/></in>",
     "ai_review_enabled": "<who/> turned AI review on<in> in <about/></in>",
     "ai_review_disabled": "<who/> turned AI review off<in> in <about/></in>",
@@ -482,19 +482,19 @@
     "analytics_metrics_enabled": "<who/> added <about/>'s analytics to the Prometheus metrics",
     "analytics_metrics_disabled": "<who/> took <about/>'s analytics out of the Prometheus metrics",
     "mcp_tool_call": "<who/> changed something through an MCP client (<code>{{tool}}</code>)<in> in <about/></in>",
+    "package_published": "<who/> published {{file}}<in> in <about/></in>",
     "token_refused": {
       "expired": "An access token of <about/> was refused: it expired",
       "revoked": "An access token of <about/> was refused: it was revoked"
     },
-    "package_published": "<who/> published {{file}}<in> in <about/></in>",
     "package_yanked": "<who/> yanked the package {{package}} {{version}}<in> in <about/></in><why>: {{reason}}</why>",
     "token_scope_refused": "A token of <about/> was refused: its scopes do not allow {{method}} <code>{{path}}</code>",
     "package_unyanked": "<who/> offered the yanked package {{package}} {{version}} again<in> in <about/></in>",
-    "package_version_deleted": "<who/> deleted the package {{package}} {{version}}<in> in <about/></in>",
     "admin_access_refused": {
       "token_scope": "<about/> was refused the admin API: the token has no admin_mode scope",
       "not_admin": "<about/> was refused the admin API: not an administrator"
     },
+    "package_version_deleted": "<who/> deleted the package {{package}} {{version}}<in> in <about/></in>",
     "package_deleted": "<who/> deleted the package {{package}} and all its versions<in> in <about/></in>",
     "access_token_rotated": "<who/> gave an access token a new secret<in> in <about/></in>",
     "deploy_token_rotated": "<who/> gave the deploy token “{{name}}” a new secret<in> in <about/></in>",

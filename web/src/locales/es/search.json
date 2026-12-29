@@ -92,9 +92,9 @@
   "page": {
     "title": "Buscar",
     "field": "Buscar…",
+    "where": "Dónde buscar",
     "empty": "Busca en los títulos de las incidencias, merge requests y proyectos que puedes ver, y en el código de sus ramas predeterminadas.",
     "what": "Qué",
-    "where": "Dónde buscar",
     "state": "Estado",
     "about": {
       "issues": {
@@ -124,8 +124,8 @@
       },
       "projects": "Ningún proyecto coincide con «{{term}}»."
     },
-    "nothing": "Nada tiene «{{term}}» en el título. <a>Busca en el código</a>.",
     "nothing_in": "En {{place}} nada tiene «{{term}}» en el título. <a>Busca en el código</a>.",
+    "nothing": "Nada tiene «{{term}}» en el título. <a>Busca en el código</a>.",
     "nothing_in_titles": "En {{place}} nada tiene «{{term}}» en el título.",
     "gone": {
       "project": "El proyecto de esta búsqueda ya no existe o no puedes verlo. <a>Busca en todas partes</a>.",
@@ -211,11 +211,11 @@
     "member_since": "Miembro desde {{when}}",
     "commit": "Commit",
     "authored": "escrito por {{who}} {{when}}",
+    "merge_commit": "commit de fusión",
     "changed_one": "{{count, number}} archivo modificado +{{added, number}} −{{removed, number}}",
     "changed_many": "{{count, number}} de archivos modificados +{{added, number}} −{{removed, number}}",
-    "changed_other": "{{count, number}} archivos modificados +{{added, number}} −{{removed, number}}",
-    "merge_commit": "commit de fusión",
     "branch_gone": "Ya no existe (eliminada o fusionada).",
+    "changed_other": "{{count, number}} archivos modificados +{{added, number}} −{{removed, number}}",
     "branch": "Rama<default> · predeterminada</default><protected> · <icon/> protegida</protected>",
     "committed": "commit hecho por {{who}} {{when}}"
   },

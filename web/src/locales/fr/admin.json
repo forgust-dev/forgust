@@ -218,9 +218,9 @@
       "lfs_unused": "Objets LFS qu’aucun projet n’utilise (supprimés au bout d’un jour)",
       "registry": "Couches et manifestes d’images sans enregistrement en base",
       "registry_uploads": "Envois d’images interrompus",
+      "uploads": "Pièces jointes sans enregistrement en base",
       "ci": "Artefacts, caches, actions et journaux CI sans enregistrement en base",
       "packages": "Fichiers de paquets sans enregistrement en base",
-      "uploads": "Pièces jointes sans enregistrement en base",
       "avatars": "Avatars d’utilisateurs, de projets et de groupes supprimés",
       "tmp": "Écritures interrompues",
       "unrecognized": "Clés que Forgust n’écrit pas (non comptées)"
@@ -253,10 +253,10 @@
     "is_user": "utilisateur",
     "not_referenced": "Non référencés",
     "all_referenced": "Chaque objet de plus d’un jour appartient à quelque chose.",
-    "all_referenced_partly": "Dans la partie analysée, chaque objet de plus d’un jour appartient à quelque chose.",
     "unreferenced": "{{size}} d’objets de plus d’un jour auxquels rien ne fait référence. Simple rapport : rien n’est supprimé.",
     "unreferenced_partly": "{{size}} d’objets de plus d’un jour auxquels rien ne fait référence (dans la partie analysée). Simple rapport : rien n’est supprimé.",
     "what": "Contenu",
+    "all_referenced_partly": "Dans la partie analysée, chaque objet de plus d’un jour appartient à quelque chose.",
     "example": "Par exemple"
   },
   "quota": {

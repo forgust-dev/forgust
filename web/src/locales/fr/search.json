@@ -91,10 +91,10 @@
   },
   "page": {
     "title": "Recherche",
+    "where": "Où chercher",
     "field": "Rechercher…",
     "empty": "Cherchez dans les titres des tickets, merge requests et projets que vous pouvez voir, et dans le code de leurs branches par défaut.",
     "what": "Type de résultat",
-    "where": "Où chercher",
     "state": "État",
     "about": {
       "issues": {
@@ -124,9 +124,9 @@
       },
       "projects": "Aucun projet ne correspond à « {{term}} »."
     },
-    "nothing": "Aucun titre ne contient « {{term}} ». <a>Cherchez plutôt dans le code</a>.",
     "nothing_in": "Dans {{place}}, aucun titre ne contient « {{term}} ». <a>Cherchez plutôt dans le code</a>.",
     "nothing_in_titles": "Dans {{place}}, aucun titre ne contient « {{term}} ».",
+    "nothing": "Aucun titre ne contient « {{term}} ». <a>Cherchez plutôt dans le code</a>.",
     "gone": {
       "project": "Le projet de cette recherche n’existe plus, ou vous ne pouvez pas le voir. <a>Cherchez plutôt partout</a>.",
       "group": "L’organisation ou le groupe de cette recherche n’existe plus, ou vous ne pouvez pas y accéder. <a>Cherchez plutôt partout</a>."
@@ -212,10 +212,10 @@
     "commit": "Commit",
     "authored": "écrit par {{who}} {{when}}",
     "changed_one": "{{count, number}} fichier modifié +{{added, number}} −{{removed, number}}",
-    "changed_many": "{{count, number}} de fichiers modifiés +{{added, number}} −{{removed, number}}",
-    "changed_other": "{{count, number}} fichiers modifiés +{{added, number}} −{{removed, number}}",
     "merge_commit": "commit de fusion",
     "branch_gone": "N’existe plus (supprimée ou fusionnée).",
+    "changed_many": "{{count, number}} de fichiers modifiés +{{added, number}} −{{removed, number}}",
+    "changed_other": "{{count, number}} fichiers modifiés +{{added, number}} −{{removed, number}}",
     "branch": "Branche<default> · par défaut</default><protected> · <icon/> protégée</protected>",
     "committed": "commité par {{who}} {{when}}"
   },
