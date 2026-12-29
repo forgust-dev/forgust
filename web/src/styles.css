@@ -1364,7 +1364,8 @@ a.milestone-chip:hover {
 }
 @supports (animation-timeline: scroll()) {
   .tabs,
-  .recipe-tabs {
+  .recipe-tabs,
+  .markdown .mermaid-diagram[data-touch] .mermaid-view {
     mask-image: linear-gradient(to right, transparent, #000 var(--tabs-fade-start), #000 calc(100% - var(--tabs-fade-end)), transparent);
     animation: tabs-fade linear both;
     animation-timeline: scroll(self inline);
@@ -1900,6 +1901,68 @@ ul.mcp-calls {
 .mermaid-view .mermaid-sankey .link {
   mix-blend-mode: var(--overlay-blend) !important;
 }
+/* on a touch screen, no controls over it: it scrolls sideways where it could not be read in the column
+   (readableWidth), and a tap opens it over the whole page, which its one button says */
+.markdown .mermaid-diagram[data-touch] {
+  text-align: right;
+}
+.markdown .mermaid-diagram[data-touch] .mermaid-view {
+  justify-items: safe center;
+  overflow-x: auto;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.markdown .mermaid-full {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.markdown .mermaid-full::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: var(--icon-maximize) center / contain no-repeat;
+}
+/* that diagram over the whole page (DiagramFull) */
+.diagram-full {
+  position: fixed;
+  inset: 0;
+  z-index: 151;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  transition: opacity 150ms var(--ease-out);
+}
+.diagram-full[data-starting-style],
+.diagram-full[data-ending-style] {
+  opacity: 0;
+}
+.diagram-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+}
+.diagram-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.diagram-stage > svg {
+  display: block;
+  width: 100%;
+  max-width: none !important;
+  height: 100%;
+}
 .markdown .mermaid-controls {
   position: absolute;
   inset: 6px;
@@ -2121,18 +2184,6 @@ ul.mcp-calls {
   opacity: 1;
 }
 @media (hover: none) {
-  .markdown .mermaid-tools,
-  .markdown .mermaid-pad,
-  .markdown .mermaid-diagram[data-compact] .mermaid-controls {
-    opacity: 1;
-  }
-  .markdown .mermaid-diagram[data-compact] .mermaid-controls {
-    flex-wrap: wrap;
-  }
-  .markdown .mermaid-controls .icon-btn.small-icon {
-    width: 32px;
-    height: 32px;
-  }
   .markdown a.anchor {
     display: none;
   }

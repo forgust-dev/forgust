@@ -75,6 +75,8 @@
   "outline": "Sommaire",
   "bad_diagram": "Diagramme non valide : {{error}}",
   "diagram": {
+    "name": "Diagramme",
+    "close": "Fermer le diagramme",
     "tools": "Commandes du diagramme",
     "view": "Diagramme : glissez ou utilisez les flèches pour déplacer, + et − pour zoomer",
     "zoom_in": "Zoom avant",

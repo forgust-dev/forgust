@@ -75,6 +75,8 @@
   "outline": "Outline",
   "bad_diagram": "Not a valid diagram: {{error}}",
   "diagram": {
+    "name": "Diagram",
+    "close": "Close the diagram",
     "tools": "Diagram controls",
     "view": "Diagram: drag or use the arrow keys to move, + and − to zoom",
     "zoom_in": "Zoom in",
