@@ -370,7 +370,7 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
  */
 function canOpenSettings(p: S["ProjectDetail"], more: string[]) {
   if (p.can_admin) return more.length <= 1;
-  return p.archived && p.can_own && more.length === 0;
+  return p.archived && p.can_own && more.length <= 1 && settingsPage(more[0] ?? "")?.slug === "";
 }
 
 /** On every page of an archived project: it is read-only; its Owner unarchives it here. */

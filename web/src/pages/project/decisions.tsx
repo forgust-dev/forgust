@@ -74,7 +74,7 @@ export function DecisionCard({ d }: { d: Decision }) {
       sub={d.sub}
       actions={
         <>
-          <Act d={d} className="btn run" />
+          <Act d={d} className="btn run wrap" />
           {d.more}
           {d.dismiss && (
             <Menu
@@ -115,7 +115,7 @@ export function DecisionRow({ d }: { d: Decision }) {
           </div>
         )}
       </div>
-      <Act d={d} className="btn small" />
+      <Act d={d} className="btn small wrap" />
       {d.dismiss && (
         <Menu
           title={t("decide.dismiss_title")}

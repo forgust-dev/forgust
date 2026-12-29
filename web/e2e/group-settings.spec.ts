@@ -10,27 +10,32 @@ test("a group's settings are pages, with the project's sub-menu", async ({ page 
   const org = await api("post", "/groups", { name: `Org ${k}`, path: `org-${k}` });
   const team = await api("post", "/groups", { name: `Team ${k}`, path: `team-${k}`, parent_id: org.id });
   const web = `/org-${k}`;
-  const menu = page.locator(".sidebar");
-  const drawer = async () => {
-    if (isMobile(page)) await page.getByLabel("Open navigation").click();
-  };
+  const menu = page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar");
+  // on a phone, Settings opens on the list of its pages
+  const pages = isMobile(page) ? page.locator(".menu-page") : menu.getByRole("group", { name: "Settings" });
+  const names = isMobile(page) ? pages.locator("strong") : pages.getByRole("link");
   try {
     await page.goto(web);
-    await drawer();
     await menu.getByRole("link", { name: "Settings" }).click();
     await at(page, `${web}/-/settings`);
-    // its pages under its name, Back to the group's Overview first (the drawer stays open on them)
-    const pages = menu.getByRole("group", { name: "Settings" });
-    await expect(pages.getByRole("link")).toHaveText(["General", "Organization", "CI/CD", "Automation", "Machine access", "Integrations"]);
-    await expect(menu.locator(".side-link.back")).toHaveText("Overview");
-    await expect(pages.getByRole("link", { name: "General" })).toHaveClass(/active/);
+    // its pages under its name, Back to the group's Overview first
+    await expect(names).toHaveText(["General", "Organization", "CI/CD", "Automation", "Machine access", "Integrations"]);
+    if (!isMobile(page)) {
+      await expect(menu.locator(".side-link.back")).toHaveText("Overview");
+      await expect(pages.getByRole("link", { name: "General" })).toHaveClass(/active/);
+    }
     await pages.getByRole("link", { name: "Integrations" }).click();
     await at(page, `${web}/-/settings/integrations`);
     await expect(page.getByRole("heading", { name: "Webhooks", exact: true })).toBeVisible();
     // the rest of the group's pages under them, a click away
-    await drawer();
-    await expect(menu.locator(".side-bottom .side-link")).toHaveText(["Analytics", "Members"]);
-    await menu.locator(".side-link.back").click();
+    if (isMobile(page)) {
+      await page.locator(".phone-back").click();
+      await expect(names).toHaveCount(6);
+      await menu.getByRole("link", { name: "Overview" }).click();
+    } else {
+      await expect(menu.locator(".side-bottom .side-link")).toHaveText(["Analytics", "Members"]);
+      await menu.locator(".side-link.back").click();
+    }
     await at(page, web);
     // an old link to a section that has its own page now
     await page.goto(`${web}/-/settings#variables`);
@@ -38,9 +43,9 @@ test("a group's settings are pages, with the project's sub-menu", async ({ page 
     await expect(page.locator("#variables")).toBeInViewport();
     // a subgroup has no organization of its own
     await page.goto(`${web}/team-${k}/-/settings`);
+    await expect(names).toHaveText(["General", "CI/CD", "Automation", "Machine access", "Integrations"]);
+    await page.goto(`${web}/team-${k}/-/settings/general`);
     await expect(page.getByRole("heading", { name: "Path and place" })).toBeVisible();
-    await drawer();
-    await expect(menu.getByRole("group", { name: "Settings" }).getByRole("link")).toHaveText(["General", "CI/CD", "Automation", "Machine access", "Integrations"]);
     await page.goto(`${web}/-/settings/organization`);
     await expect(page.getByRole("heading", { name: "Organization policy" })).toBeVisible();
     await page.goto(`${web}/team-${k}/-/settings/organization`);

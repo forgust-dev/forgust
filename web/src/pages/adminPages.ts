@@ -26,13 +26,17 @@ const PAGES = [
 
 export const ADMIN_PAGES = PAGES.map((page) => ({ ...page, label: en.admin[page.path || "overview"] }));
 
+/** What the overview is called in its own address, `/admin/overview`: `/admin` alone is it too where the menu
+ *  stands beside it; on a phone, the list of all the pages (shell/Phone.tsx). */
+export const ADMIN_FIRST = "overview";
+
 /** A page's `path`: each has its icon in the sidebar (Shell). */
 export type AdminPath = (typeof ADMIN_PAGES)[number]["path"];
 
 /** The page of /admin/… a path is on (the overview for /admin itself). */
 export function adminPage(pathname: string) {
   const rest = pathname.replace(/^\/admin\/?/, "").split("/")[0];
-  return ADMIN_PAGES.find((p) => p.path === rest);
+  return ADMIN_PAGES.find((p) => p.path === (rest === ADMIN_FIRST ? "" : rest));
 }
 
 /** What that page is called, in the language chosen: what shows it renders again as it changes (useTranslation). */

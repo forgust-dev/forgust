@@ -8,7 +8,10 @@ import { ago, moment } from "../words";
 import { useLocalSignIn, useProviders } from "../prefetch";
 import { useSession } from "../session";
 import { AS_TYPED, Avatar, Badge, ErrorBox, Field, FilterTabs, ListHead, NotFound, PasswordInput, Q, SearchField, UserLink, useDebounced, StateBadge, Empty } from "../components/ui";
-import { adminPage, adminTitle } from "./adminPages";
+import { ADMIN_FIRST, adminPage, adminTitle } from "./adminPages";
+import { SideVersion } from "../shell/menu";
+import { adminItems } from "../shell/navItems";
+import { MenuPage, useMenuPage } from "../shell/Phone";
 import { usePageTitle } from "../shell/title";
 import { Menu, type MenuItem } from "../components/controls";
 import { MoreHorizontal, Ban, Plus, ShieldCheck } from "lucide-react";
@@ -24,11 +27,20 @@ import { SecretStorageAdmin } from "./AdminSecretStorage";
 import { RunnerPage } from "./RunnerPage";
 
 export function Admin() {
-  useTranslation("nav"); // adminTitle, again as the language changes
+  const { t } = useTranslation("nav"); // adminTitle too, again as the language changes
   const { user } = useSession();
   const loc = useLocation();
-  usePageTitle(user?.is_admin ? adminTitle(loc.pathname) : null);
+  // on a phone, what opens on the overview elsewhere is the list of the area's pages
+  const all = useMenuPage(loc.pathname.replace(/^\/admin\/?/, ""), `/admin/${ADMIN_FIRST}`) && !!user?.is_admin;
+  usePageTitle(user?.is_admin && !all ? adminTitle(loc.pathname) : null);
   if (!user?.is_admin) return <NotFound />;
+  if (all)
+    return (
+      <div className="page">
+        <MenuPage title={t("menu.admin_area")} pages={adminItems()} />
+        <SideVersion />
+      </div>
+    );
   // a runner opened from the list: its own page, with its own head, in the area's frame
   if (/^\/admin\/runners\/\d+$/.test(loc.pathname))
     return (
@@ -42,7 +54,9 @@ export function Admin() {
       {/* a page of settings has its own head, with its line and its sections' menu */}
       {!ADMIN_SETTINGS_PAGES.has(adminPage(loc.pathname)?.path ?? "") && <ListHead title={adminTitle(loc.pathname)} />}
       <Routes>
-        <Route index element={<AdminOverview />} />
+        {["", ADMIN_FIRST].map((path) => (
+          <Route key={path} path={path} element={<AdminOverview />} />
+        ))}
         <Route path="users" element={<Users />} />
         <Route path="storage" element={<AdminStorage />} />
         <Route path="projects" element={<AdminProjects />} />

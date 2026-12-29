@@ -35,6 +35,7 @@
     "settings": "Settings"
   },
   "bar": {
+    "overview": "Overview",
     "merge_requests": "MR"
   },
   "settings": {
@@ -46,6 +47,23 @@
     "machine_access": "Machine access",
     "integrations": "Integrations",
     "organization": "Organization"
+  },
+  "settings_about": {
+    "general": "Name, picture, visibility, danger zone",
+    "repository": "Protected branches and tags, push rules, mirrors",
+    "merge_requests": "Merge checks, approvals",
+    "ci_cd": "Runners, variables, environments, Pages",
+    "automation": "Dependency updates, security scans, AI review",
+    "machine_access": "Keys and tokens for servers and scripts",
+    "integrations": "Webhooks, metrics"
+  },
+  "group_settings_about": {
+    "general": "Name, picture, visibility, danger zone",
+    "organization": "Storage, rules for its projects",
+    "ci_cd": "Runners, variables",
+    "automation": "Dependency updates, security scans",
+    "machine_access": "Tokens for servers and scripts",
+    "integrations": "Webhooks"
   },
   "push": {
     "title": "Push to a registry",
@@ -117,7 +135,6 @@
   "back_to": "Back to {{name}}",
   "back_to_page": "Back to {{name}}'s {{page}}",
   "navigation": "Navigation",
-  "open_navigation": "Open navigation",
   "breadcrumb": "Breadcrumb",
   "brand": "Forgust, Home",
   "expand": "Expand sidebar",

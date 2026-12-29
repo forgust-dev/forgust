@@ -21,7 +21,9 @@ import { PlaceField } from "../../components/Members";
 import { useSession } from "../../session";
 import { StatusBadge } from "./ci/Status";
 import { useConfirm, usePrompt } from "../../shell/dialog";
-import { movedTo, settingsPage, settingsTitle, SETTINGS_SECTIONS, type SettingsSlug } from "./settingsPages";
+import { settingsItems } from "../../shell/navItems";
+import { MenuPage, useMenuPage } from "../../shell/Phone";
+import { movedTo, settingsPage, settingsPath, settingsTitle, SETTINGS_SECTIONS, type SettingsSlug } from "./settingsPages";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, useHashSection } from "../../components/settings";
 import { FormActions, useJustAdded } from "../../components/FormDialog";
 import { saveCiSettings, useCiSettings } from "./ciSettings";
@@ -54,15 +56,19 @@ const PAGES: Record<SettingsSlug, ComponentType<{ ctx: Ctx }>> = {
   integrations: IntegrationSettings,
 };
 
-/** A settings page of a project: `settings` (general) or `settings/<page>`. */
+/** A settings page of a project: `settings` (general, on a phone the list of them all) or `settings/<page>`. */
 export function ProjectSettings({ ctx, page }: { ctx: Ctx; page: string }) {
+  const { t } = useTranslation("nav");
   useHashSection();
   const { hash } = useLocation();
-  // an old link to a section that moved: follow it
-  const moved = movedTo(SETTINGS_SECTIONS, page, hash);
-  if (moved != null) return <Navigate to={`${ctx.web}/-/settings/${moved}`} replace />;
   const found = settingsPage(page);
+  // an old link to a section that moved: follow it
+  const moved = found && movedTo(SETTINGS_SECTIONS, found.slug, hash);
+  const all = useMenuPage(moved ?? page, `${ctx.web}/-/${settingsPath("")}`);
   if (!found) return <NotFound />;
+  if (moved != null) return <Navigate to={`${ctx.web}/-/settings/${moved}`} replace />;
+  // an archived project's Owner has the general one alone
+  if (all && ctx.p.can_admin) return <MenuPage title={t("menu.settings")} pages={settingsItems(ctx.p)} />;
   const Page = PAGES[found.slug];
   return <Page ctx={ctx} />;
 }
@@ -526,7 +532,7 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
               className="stack"
               onSubmit={run(async () => {
                 const np = await api.post<S["ProjectDto"]>(`/projects/${p.id}/path`, { path });
-                nav(`/${np.full_path}/-/settings`, { replace: true });
+                nav(`/${np.full_path}/-/${settingsPath("")}`, { replace: true });
               }, t("place.path_changed"))}
             >
               <Field
@@ -551,7 +557,7 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
                 const to = place.trim();
                 const id = user?.namespace_id && to.toLowerCase() === user.username.toLowerCase() ? user.namespace_id : (await fetchers.pathResolve(to)).id;
                 const np = await api.post<S["ProjectDto"]>(`/projects/${p.id}/transfer`, { namespace_id: id });
-                nav(`/${np.full_path}/-/settings`, { replace: true });
+                nav(`/${np.full_path}/-/${settingsPath("")}`, { replace: true });
               }, t("place.moved"))}
             >
               <Field label={t("place.move_to")} hint={t("place.move_hint")}>

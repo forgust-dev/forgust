@@ -1,16 +1,17 @@
 import { test, expect, P, isMobile, apiCall } from "./fixtures";
 import type { Page } from "@playwright/test";
 
-/** An admin page from the sidebar, where the area lists them (on a phone, through its menu). */
+/** An admin page from the sidebar, where the area lists them (on a phone, on its own page). */
 async function adminNav(page: Page, name: string) {
-  if (isMobile(page)) await page.getByLabel("Open navigation").click();
-  await page.locator(".sidebar").getByRole("link", { name, exact: true }).click();
+  if (isMobile(page)) await page.goto("/admin");
+  await page.locator(isMobile(page) ? ".menu-page" : ".sidebar").getByRole("link", { name, exact: true }).click();
 }
 
 // The administrator's views of the instance.
 
 test("admin: overview, storage, jobs and health", async ({ page, errors }) => {
   await page.goto("/admin");
+  if (isMobile(page)) await adminNav(page, "Overview");
   await expect(page).toHaveTitle("Overview · Admin area · Forgust");
   await expect(page.locator(".side-facts dt", { hasText: /^Projects$/ })).toBeVisible();
   await expect(page.getByLabel(/Pipelines per day/)).toBeVisible();
@@ -68,7 +69,7 @@ test("admin: a project's storage quota", async ({ page }) => {
   await save.click();
   await expect(edit).toContainText("1000 GB");
   try {
-    await page.goto(`${P}/-/settings`);
+    await page.goto(`${P}/-/settings/general`);
     await expect(page.getByRole("meter", { name: "This project's quota" })).toBeVisible();
   } finally {
     await page.goto("/admin/storage");
@@ -137,7 +138,7 @@ test("admin: a new release is announced until dismissed", async ({ page }) => {
   await expect(notice).toContainText("Update available");
   await expect(notice).toContainText(`Forgust ${version} is available.`);
   await expect(notice.getByRole("link", { name: "View release notes" })).toHaveAttribute("href", "https://example.com/release");
-  // the sidebar says so too, next to this server's version
+  // the sidebar says so too, next to this server's version (on a phone, the foot of the area's list)
   const side = page.locator(".side-version");
   if (!isMobile(page)) {
     await expect(side).toContainText("v0.1.0");
@@ -151,7 +152,8 @@ test("admin: a new release is announced until dismissed", async ({ page }) => {
   await page.reload();
   await expect(page.getByRole("button", { name: /^Notifications/ })).toBeVisible();
   await expect(notice).toHaveCount(0);
-  if (!isMobile(page)) await expect(side.getByRole("link", { name: "Update available" })).toBeVisible();
+  if (isMobile(page)) await page.goto("/admin");
+  await expect(side.getByRole("link", { name: "Update available" })).toBeVisible();
   // administrators can turn the check off
   await page.goto("/admin/settings");
   await expect(page.getByRole("switch", { name: /Check for new releases/ })).toBeVisible();

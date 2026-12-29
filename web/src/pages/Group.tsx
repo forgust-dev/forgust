@@ -12,7 +12,9 @@ import { AS_TYPED, Select } from "../components/controls";
 import { SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/settings";
 import { usePrompt } from "../shell/dialog";
 import { KeepNav, useSetNav } from "../shell/nav";
-import { groupSettingsPages, groupSettingsSections, movedTo, settingsTitle } from "./project/settingsPages";
+import { groupSettingsItems } from "../shell/navItems";
+import { MenuPage, useMenuPage } from "../shell/Phone";
+import { groupSettingsPage, groupSettingsSections, movedTo, settingsPath, settingsTitle } from "./project/settingsPages";
 import { Members, PlaceField } from "../components/Members";
 import { GroupRow, ProjectRow, ProjectStateBadges } from "./Dashboard";
 import { VisibilityBadge } from "../components/visibility";
@@ -101,7 +103,7 @@ function GroupNav({ group, tab, more }: { group: S["GroupDetail"]; tab: string; 
   const crumbs: { label: string; to?: string }[] = tab === "members" ? [{ label: menu.members }] : tab === "analytics" ? [{ label: menu.analytics }] : [];
   if (tab === "settings") {
     // its pages under Settings, as a project's
-    const page = more.length === 1 ? groupSettingsPages(group).find((s) => s.slug === more[0]) : undefined;
+    const page = more.length === 1 ? groupSettingsPage(group, more[0]) : undefined;
     crumbs.push({ label: menu.settings, to: `/${group.full_path}/-/settings` });
     if (page) crumbs.push({ label: page.label });
   }
@@ -253,18 +255,20 @@ function Overview({ group }: { group: S["GroupDetail"] }) {
 }
 
 /**
- * A settings page of a group, as a project's: `settings` (general) or `settings/<page>`
- * (`groupSettingsPages`). An old link to a section of the single page they were
+ * A settings page of a group, as a project's: `settings` (general, on a phone the list of them all) or
+ * `settings/<page>` (`groupSettingsPages`). An old link to a section of the single page they were
  * (`settings#webhooks`) leads to the page holding it now.
  */
 function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string }) {
   const { t } = useTranslation(["group", "nav", "settings"]);
   useHashSection();
   const { hash } = useLocation();
-  const found = groupSettingsPages(group).find((s) => s.slug === page);
-  const moved = movedTo(groupSettingsSections(group), page, hash);
-  if (moved != null) return <Navigate to={`/${group.full_path}/-/settings/${moved}`} replace />;
+  const found = groupSettingsPage(group, page);
+  const moved = found && movedTo(groupSettingsSections(group), found.slug, hash);
+  const all = useMenuPage(moved ?? page, `/${group.full_path}/-/${settingsPath("")}`);
   if (!found) return <NotFound />;
+  if (moved != null) return <Navigate to={`/${group.full_path}/-/settings/${moved}`} replace />;
+  if (all) return <MenuPage title={t("nav:menu.settings")} pages={groupSettingsItems(group)} />;
   switch (found.slug) {
     case "":
       return <GroupGeneralSettings group={group} />;
@@ -410,7 +414,7 @@ function GroupGeneralSettings({ group }: { group: S["GroupDetail"] }) {
             className="stack"
             onSubmit={run(async () => {
               const moved = await api.post<S["GroupDto"]>(`/groups/${group.id}/path`, { path });
-              nav(`/${moved.full_path}/-/settings`, { replace: true });
+              nav(`/${moved.full_path}/-/${settingsPath("")}`, { replace: true });
             }, t("place.changed"))}
           >
             <Field label={t("place.path")} hint={t("place.path_hint")}>
@@ -428,7 +432,7 @@ function GroupGeneralSettings({ group }: { group: S["GroupDetail"] }) {
               let parentId: number | null = null;
               if (parent) parentId = (await fetchers.pathResolve(parent)).id;
               const moved = await api.post<S["GroupDto"]>(`/groups/${group.id}/transfer`, { parent_id: parentId });
-              nav(`/${moved.full_path}/-/settings`, { replace: true });
+              nav(`/${moved.full_path}/-/${settingsPath("")}`, { replace: true });
             }, t("place.moved"))}
           >
             <Field label={t("place.move_to")} hint={t("place.move_hint")}>

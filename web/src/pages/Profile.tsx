@@ -19,8 +19,10 @@ import { NotificationDefaults } from "../components/Notifications";
 import { useFileIcons } from "../components/FileIcon";
 import { MySessions } from "../components/Sessions";
 import { cancelled, createCredential, webauthnSupported } from "../api/webauthn";
-import { profilePage } from "./profilePages";
+import { PROFILE_FIRST, profilePage } from "./profilePages";
 import { AssistantActivity, Assistants } from "./Assistants";
+import { profileItems } from "../shell/navItems";
+import { MenuPage, useMenuPage } from "../shell/Phone";
 import { usePageTitle } from "../shell/title";
 import { useLocalSignIn } from "../prefetch";
 import { useConfirm } from "../shell/dialog";
@@ -62,16 +64,26 @@ export function Profile() {
   const loc = useLocation();
   const at = profilePage(loc.pathname);
   const label = at && t(`nav:profile.${at.path || "profile"}`);
-  usePageTitle(label ? t("page_title", { page: label }) : t("nav:your_settings"));
+  // on a phone, what opens on the profile elsewhere is the list of these pages
+  const all = useMenuPage(loc.pathname.replace(/^\/profile\/?/, ""), `/profile/${PROFILE_FIRST}`);
+  usePageTitle(all ? null : label ? t("page_title", { page: label }) : t("nav:your_settings"));
   const title = label ?? t("nav:your_settings");
   const named = useNamed(title);
+  if (all)
+    return (
+      <div className="page">
+        <MenuPage title={t("nav:your_settings")} pages={profileItems()} />
+      </div>
+    );
   // the pages are in the sidebar while you are here (shell/Shell.tsx): here, which one this is
   return (
     <div className="page">
       <ListHead title={title} />
       <PageName.Provider value={named ? null : title}>
         <Routes>
-          <Route index element={<ProfileForm />} />
+          {["", PROFILE_FIRST].map((path) => (
+            <Route key={path} path={path} element={<ProfileForm />} />
+          ))}
           <Route path="keys" element={<SshKeys />} />
           <Route path="gpg_keys" element={<GpgKeys />} />
           <Route path="tokens" element={<Tokens />} />

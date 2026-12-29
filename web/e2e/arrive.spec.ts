@@ -1,5 +1,5 @@
 import type { Page, Route } from "@playwright/test";
-import { at, expect, freshProject, isMobile, test } from "./fixtures";
+import { at, byMenu, expect, freshProject, isMobile, test } from "./fixtures";
 
 // From a page to the next (shell/arrive.ts): the page left stays until the next one is whole, 0.4 s at most.
 
@@ -176,9 +176,8 @@ test("code that cannot be loaded is said in the page's place; gone with an updat
       asked++;
       return route.abort();
     });
-    const issues = page.locator(`${isMobile(page) ? ".bottom-bar" : ".sidebar"} a[href="${web}/-/issues"]`);
     await page.goto(web);
-    await issues.click();
+    await byMenu(page, "Issues");
     await expect(page.getByRole("heading", { name: "This page could not be shown" })).toBeVisible();
     // it was asked for again and again, the page left still on screen
     await page.waitForTimeout(500);
@@ -195,7 +194,7 @@ test("code that cannot be loaded is said in the page's place; gone with an updat
     );
     await page.goto(web);
     await page.evaluate(() => Object.assign(window, { before: true }));
-    await issues.click();
+    await byMenu(page, "Issues");
     await expect(page.locator(".issue-row")).toHaveText(/The cart forgets/);
     await at(page, `${web}/-/issues`);
     expect(await page.evaluate(() => "before" in window)).toBe(false);
@@ -458,7 +457,7 @@ test("without a network: a server on this very machine is still asked, one that 
     await page.goto(web);
     await expect(page.locator("main .code-glance")).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event("offline")));
-    await page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar").getByRole("link", { name: "Issues" }).click();
+    await byMenu(page, "Issues");
     await expect(page.locator(".issue-row")).toHaveText(/The cart forgets/);
     await page.route(/\/issues\?/, (route) => route.abort());
     await page.reload();
@@ -479,7 +478,7 @@ test("Back to a job: the page left stays until it is there, never an empty one",
     await away(page);
     const job = page.locator("main .job-pane");
     // the way out of a job: its section's menu starts with it; on a phone, another section
-    const [out, left] = isMobile(page) ? [page.locator(".bottom-bar").getByRole("link", { name: "Issues" }), "nothing there"] : [page.locator(".side-link.back"), "overview"];
+    const [out, left] = isMobile(page) ? [page.locator(".bottom-bar").getByRole("link", { name: "MR" }), "nothing there"] : [page.locator(".side-link.back"), "overview"];
     await expect(async () => {
       await page.goto(`${web}/-/jobs/${jobs[0].id}`);
       await expect(job).toBeVisible();

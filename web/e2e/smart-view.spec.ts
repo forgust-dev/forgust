@@ -225,7 +225,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(page).toHaveURL(new RegExp(`[?&]history=${first}`));
     const code = /\/assets\/.*\.js$/;
     await page.route(code, () => {});
-    const [menu, name, to] = isMobile(page) ? [".bottom-bar", "Issues", "issues"] : [".sidebar", "Analytics", "analytics"];
+    const [menu, name, to] = isMobile(page) ? [".bottom-bar", "MR", "merge_requests"] : [".sidebar", "Analytics", "analytics"];
     await page.locator(menu).getByRole("link", { name }).click();
     await page.waitForTimeout(1800);
     await at(page, `${web}/-/${to}`);

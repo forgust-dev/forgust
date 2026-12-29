@@ -35,6 +35,7 @@
     "settings": "Ajustes"
   },
   "bar": {
+    "overview": "Resumen",
     "merge_requests": "MR"
   },
   "push": {
@@ -51,6 +52,23 @@
     "automation": "Automatización",
     "integrations": "Integraciones",
     "organization": "Organización"
+  },
+  "settings_about": {
+    "general": "Nombre, imagen, visibilidad, zona de peligro",
+    "repository": "Ramas y tags protegidos, reglas de push, replicación",
+    "merge_requests": "Comprobaciones de fusión, aprobaciones",
+    "ci_cd": "Runners, variables, entornos, Pages",
+    "automation": "Actualizaciones de dependencias, análisis de seguridad, revisión por IA",
+    "machine_access": "Claves y tokens para servidores y scripts",
+    "integrations": "Webhooks, métricas"
+  },
+  "group_settings_about": {
+    "general": "Nombre, imagen, visibilidad, zona de peligro",
+    "organization": "Almacenamiento, reglas para sus proyectos",
+    "ci_cd": "Runners, variables",
+    "automation": "Actualizaciones de dependencias, análisis de seguridad",
+    "machine_access": "Tokens para servidores y scripts",
+    "integrations": "Webhooks"
   },
   "admin": {
     "actions": "Acciones",
@@ -163,7 +181,6 @@
   "back_to": "Volver a {{name}}",
   "back_to_page": "Volver a {{name}}: {{page}}",
   "navigation": "Navegación",
-  "open_navigation": "Abrir la navegación",
   "breadcrumb": "Ruta de navegación",
   "brand": "Forgust, Inicio",
   "expand": "Desplegar la barra lateral",

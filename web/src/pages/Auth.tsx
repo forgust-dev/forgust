@@ -601,7 +601,7 @@ export function VerifyEmail() {
       ) : state.error ? (
         <div className="stack">
           <ErrorBox error={state.error} />
-          <Link to={user ? "/profile" : "/login"}>{user ? t("verify.new_link") : t("sign_in")}</Link>
+          <Link to={user ? "/profile/profile" : "/login"}>{user ? t("verify.new_link") : t("sign_in")}</Link>
         </div>
       ) : user ? (
         <div className="stack">

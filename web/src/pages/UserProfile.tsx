@@ -87,7 +87,7 @@ export function UserProfilePage({ username }: { username: string }) {
                 </div>
               </div>
               {p.is_you && (
-                <Link className="btn" to="/profile">
+                <Link className="btn" to="/profile/profile">
                   <Pencil size={14} /> {t("person.edit")}
                 </Link>
               )}

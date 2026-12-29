@@ -33,6 +33,14 @@ export const P = `/${SEED.group}/${SEED.project}`;
 
 export const isMobile = (page: Page) => (page.viewportSize()?.width ?? 1000) < 900;
 
+/** Goes to a page by the menu: in the sidebar, the entry named `section`; on a phone, in the bar at the bottom, that
+ * entry, then the page (`name`) of those it shows. */
+export async function byMenu(page: Page, section: string, name = section) {
+  if (!isMobile(page)) return page.locator(".sidebar").getByRole("link", { name: section }).click();
+  await page.locator(".bottom-bar").getByRole("button", { name: section }).click();
+  await page.locator(".bar-pages.open").getByRole("link", { name }).click();
+}
+
 /** Wait for an SPA route (no full navigation happens, so no waitForURL). */
 export async function at(page: Page, path: string | RegExp) {
   await expect.poll(() => page.evaluate(() => location.pathname + location.hash)).toMatch(typeof path === "string" ? new RegExp(`^${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) : path);

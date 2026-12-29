@@ -233,7 +233,8 @@ test("a server pulls code: from the Clone menu to a clone, then a new secret", a
   const { web, remove } = await freshProject(page, "machine", { "README.md": "# Machine\n" });
   try {
     await page.goto(web);
-    await page.getByRole("button", { name: /^(Clone|Code)$/ }).first().click();
+    // the page's own: a phone's bar has a Code too
+    await page.locator("main").getByRole("button", { name: /^(Clone|Code)$/ }).first().click();
     await page.getByRole("link", { name: "Give access" }).click();
     const form = page.getByRole("dialog");
     // its box is ticked, and the window starts there

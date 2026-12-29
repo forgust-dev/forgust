@@ -34,7 +34,7 @@ export function TitleProvider({ children }: { children: ReactNode }) {
     const at = nav.kind === "project" ? { path: nav.project.full_path, crumbs: nav.crumbs } : nav.kind === "group" ? { path: nav.group.full_path, crumbs: nav.crumbs } : null;
     const parts = own ? [own] : (at?.crumbs ?? []).map((c) => c.label).reverse();
     if (at) parts.push(at.path);
-    else if (area) parts.push(area);
+    else if (area && own !== area) parts.push(area);
     parts.push("Forgust");
     document.title = parts.join(" · ");
   }, [nav, own, area]);

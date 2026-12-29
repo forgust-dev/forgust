@@ -239,13 +239,8 @@ test("Back finds a list on its page, with its search", async ({ page, request })
 test("a registry comes in the menu, and its image on the Overview, with its first push", async ({ page, request, context }) => {
   const { project, web, remove } = await freshProject(page, "pushes", { "README.md": "# Pushes\n" });
   const own = project.path;
-  const menu = page.locator(".sidebar").getByRole("group", { name: "Registries" });
-  const inMenu = async (names: string[]) => {
-    // on a phone the menu is a drawer
-    if (isMobile(page)) await page.getByLabel("Open navigation").click();
-    await expect(menu.getByRole("link")).toHaveText(names);
-    if (isMobile(page)) await page.keyboard.press("Escape");
-  };
+  // on a phone they are among More's pages, there before they show
+  const inMenu = (names: string[]) => expect(page.locator(isMobile(page) ? '.bar-run[aria-label="Registries"] .bottom-bar-label' : '.sidebar [role="group"][aria-label="Registries"] a')).toHaveText(names);
   const overview = await context.newPage();
   try {
     await overview.goto(web);
@@ -325,8 +320,8 @@ test("how to push is a window over the list, at its own address, from the menu's
   await expect(window_).toHaveCount(0);
   await here(list);
 
-  if (isMobile(page)) await page.getByLabel("Open navigation").click();
-  await page.locator(".sidebar").getByRole("button", { name: "Push to a registry" }).click();
+  if (isMobile(page)) await page.locator(".bottom-bar").getByRole("button", { name: "More" }).click();
+  await page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar").getByRole("button", { name: "Push to a registry" }).click();
   const menu = page.getByRole("menu", { name: "Push to a registry" }).or(page.getByRole("menu")).first();
   await expect(menu).toContainText("Push to a registry");
   // those to come are said unavailable
