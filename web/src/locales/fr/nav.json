@@ -23,8 +23,8 @@
     "deploy": "Déploiement",
     "releases": "Versions",
     "registries": "Registres",
-    "containers": "Conteneurs",
     "environments": "Environnements",
+    "containers": "Conteneurs",
     "helm": "Helm",
     "security": "Sécurité",
     "findings": "Alertes",
@@ -34,41 +34,24 @@
     "members": "Membres",
     "settings": "Paramètres"
   },
-  "bar": {
-    "overview": "Résumé",
-    "merge_requests": "MR"
-  },
   "settings": {
     "general": "Général",
     "repository": "Dépôt",
     "merge_requests": "Merge requests",
     "ci_cd": "CI/CD",
     "automation": "Automatisation",
-    "machine_access": "Accès des machines",
     "integrations": "Intégrations",
+    "machine_access": "Accès des machines",
     "organization": "Organisation"
-  },
-  "settings_about": {
-    "general": "Nom, image, visibilité, zone de danger",
-    "repository": "Branches et tags protégés, règles de push, miroirs",
-    "merge_requests": "Vérifications avant fusion, approbations",
-    "ci_cd": "Runners, variables, environnements, Pages",
-    "automation": "Mises à jour des dépendances, analyses de sécurité, relecture par IA",
-    "machine_access": "Clés et jetons pour les serveurs et les scripts",
-    "integrations": "Webhooks, métriques"
-  },
-  "group_settings_about": {
-    "general": "Nom, image, visibilité, zone de danger",
-    "organization": "Stockage, règles pour ses projets",
-    "ci_cd": "Runners, variables",
-    "automation": "Mises à jour des dépendances, analyses de sécurité",
-    "machine_access": "Jetons pour les serveurs et les scripts",
-    "integrations": "Webhooks"
   },
   "push": {
     "title": "Pousser vers un registre",
     "files": "Fichiers simples",
     "soon": "Bientôt"
+  },
+  "bar": {
+    "merge_requests": "MR",
+    "overview": "Résumé"
   },
   "admin": {
     "overview": "Vue d’ensemble",
@@ -87,6 +70,23 @@
     "jobs": "Jobs",
     "backups": "Sauvegardes",
     "audit": "Journal d’audit"
+  },
+  "settings_about": {
+    "general": "Nom, image, visibilité, zone de danger",
+    "repository": "Branches et tags protégés, règles de push, miroirs",
+    "merge_requests": "Vérifications avant fusion, approbations",
+    "ci_cd": "Runners, variables, environnements, Pages",
+    "automation": "Mises à jour des dépendances, analyses de sécurité, relecture par IA",
+    "machine_access": "Clés et jetons pour les serveurs et les scripts",
+    "integrations": "Webhooks, métriques"
+  },
+  "group_settings_about": {
+    "general": "Nom, image, visibilité, zone de danger",
+    "organization": "Stockage, règles pour ses projets",
+    "ci_cd": "Runners, variables",
+    "automation": "Mises à jour des dépendances, analyses de sécurité",
+    "machine_access": "Jetons pour les serveurs et les scripts",
+    "integrations": "Webhooks"
   },
   "admin_groups": {
     "accounts": "Comptes et projets",
@@ -212,7 +212,6 @@
     "danger_zone": "Zone de danger",
     "protected_branches": "Branches protégées",
     "protected_tags": "Tags protégés",
-    "immutable_releases": "Versions immuables",
     "push_rules": "Règles de push",
     "locked_files": "Fichiers verrouillés",
     "mirroring": "Miroirs",
@@ -224,6 +223,7 @@
     "protected_environments": "Environnements protégés",
     "pages": "Pages",
     "coverage_badge": "Badge de couverture",
+    "immutable_releases": "Versions immuables",
     "job_token_access": "Accès par jeton de job",
     "security_scanning": "Analyse de sécurité",
     "dependency_updates": "Mises à jour des dépendances",

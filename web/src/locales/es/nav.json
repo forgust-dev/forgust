@@ -2,8 +2,8 @@
   "menu": {
     "home": "Inicio",
     "registries": "Registros",
-    "containers": "Contenedores",
     "projects": "Proyectos",
+    "containers": "Contenedores",
     "organizations": "Organizaciones",
     "explore": "Explorar",
     "admin_area": "Administración",
@@ -34,10 +34,6 @@
     "members": "Miembros",
     "settings": "Ajustes"
   },
-  "bar": {
-    "overview": "Resumen",
-    "merge_requests": "MR"
-  },
   "push": {
     "files": "Archivos genéricos",
     "title": "Hacer push a un registro",
@@ -52,23 +48,6 @@
     "automation": "Automatización",
     "integrations": "Integraciones",
     "organization": "Organización"
-  },
-  "settings_about": {
-    "general": "Nombre, imagen, visibilidad, zona de peligro",
-    "repository": "Ramas y tags protegidos, reglas de push, replicación",
-    "merge_requests": "Comprobaciones de fusión, aprobaciones",
-    "ci_cd": "Runners, variables, entornos, Pages",
-    "automation": "Actualizaciones de dependencias, análisis de seguridad, revisión por IA",
-    "machine_access": "Claves y tokens para servidores y scripts",
-    "integrations": "Webhooks, métricas"
-  },
-  "group_settings_about": {
-    "general": "Nombre, imagen, visibilidad, zona de peligro",
-    "organization": "Almacenamiento, reglas para sus proyectos",
-    "ci_cd": "Runners, variables",
-    "automation": "Actualizaciones de dependencias, análisis de seguridad",
-    "machine_access": "Tokens para servidores y scripts",
-    "integrations": "Webhooks"
   },
   "admin": {
     "actions": "Acciones",
@@ -105,6 +84,7 @@
       "integrations": "Ajustes de las integraciones",
       "organization": "Ajustes de la organización"
     },
+    "immutable_releases": "Versiones inmutables",
     "picture": "Imagen",
     "general": "Nombre y visibilidad",
     "storage": "Almacenamiento",
@@ -112,7 +92,6 @@
     "danger_zone": "Zona de peligro",
     "protected_branches": "Ramas protegidas",
     "protected_tags": "Tags protegidos",
-    "immutable_releases": "Versiones inmutables",
     "push_rules": "Reglas de push",
     "locked_files": "Archivos bloqueados",
     "mirroring": "Replicación",
@@ -134,10 +113,31 @@
     "prometheus_metrics": "Métricas de Prometheus",
     "policy": "Política de la organización"
   },
+  "bar": {
+    "merge_requests": "MR",
+    "overview": "Resumen"
+  },
+  "settings_about": {
+    "general": "Nombre, imagen, visibilidad, zona de peligro",
+    "repository": "Ramas y tags protegidos, reglas de push, replicación",
+    "merge_requests": "Comprobaciones de fusión, aprobaciones",
+    "ci_cd": "Runners, variables, entornos, Pages",
+    "automation": "Actualizaciones de dependencias, análisis de seguridad, revisión por IA",
+    "machine_access": "Claves y tokens para servidores y scripts",
+    "integrations": "Webhooks, métricas"
+  },
   "admin_groups": {
     "accounts": "Cuentas y proyectos",
     "automation": "Automatización",
     "instance": "Instancia"
+  },
+  "group_settings_about": {
+    "ci_cd": "Runners, variables",
+    "general": "Nombre, imagen, visibilidad, zona de peligro",
+    "organization": "Almacenamiento, reglas para sus proyectos",
+    "integrations": "Webhooks",
+    "automation": "Actualizaciones de dependencias, análisis de seguridad",
+    "machine_access": "Tokens para servidores y scripts"
   },
   "profile": {
     "profile": "Perfil",

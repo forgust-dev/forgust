@@ -23,8 +23,8 @@
     "deploy": "Deploy",
     "releases": "Releases",
     "registries": "Registries",
-    "environments": "Environments",
     "containers": "Containers",
+    "environments": "Environments",
     "security": "Security",
     "helm": "Helm",
     "python": "Python",
@@ -34,41 +34,24 @@
     "members": "Members",
     "settings": "Settings"
   },
-  "bar": {
-    "overview": "Overview",
-    "merge_requests": "MR"
-  },
   "settings": {
     "general": "General",
     "repository": "Repository",
     "merge_requests": "Merge requests",
     "ci_cd": "CI/CD",
     "automation": "Automation",
-    "machine_access": "Machine access",
     "integrations": "Integrations",
+    "machine_access": "Machine access",
     "organization": "Organization"
-  },
-  "settings_about": {
-    "general": "Name, picture, visibility, danger zone",
-    "repository": "Protected branches and tags, push rules, mirrors",
-    "merge_requests": "Merge checks, approvals",
-    "ci_cd": "Runners, variables, environments, Pages",
-    "automation": "Dependency updates, security scans, AI review",
-    "machine_access": "Keys and tokens for servers and scripts",
-    "integrations": "Webhooks, metrics"
-  },
-  "group_settings_about": {
-    "general": "Name, picture, visibility, danger zone",
-    "organization": "Storage, rules for its projects",
-    "ci_cd": "Runners, variables",
-    "automation": "Dependency updates, security scans",
-    "machine_access": "Tokens for servers and scripts",
-    "integrations": "Webhooks"
   },
   "push": {
     "title": "Push to a registry",
     "files": "Generic files",
     "soon": "Soon"
+  },
+  "bar": {
+    "overview": "Overview",
+    "merge_requests": "MR"
   },
   "admin": {
     "overview": "Overview",
@@ -87,6 +70,23 @@
     "jobs": "Jobs",
     "backups": "Backups",
     "audit": "Audit log"
+  },
+  "settings_about": {
+    "general": "Name, picture, visibility, danger zone",
+    "repository": "Protected branches and tags, push rules, mirrors",
+    "merge_requests": "Merge checks, approvals",
+    "ci_cd": "Runners, variables, environments, Pages",
+    "automation": "Dependency updates, security scans, AI review",
+    "machine_access": "Keys and tokens for servers and scripts",
+    "integrations": "Webhooks, metrics"
+  },
+  "group_settings_about": {
+    "general": "Name, picture, visibility, danger zone",
+    "organization": "Storage, rules for its projects",
+    "ci_cd": "Runners, variables",
+    "automation": "Dependency updates, security scans",
+    "machine_access": "Tokens for servers and scripts",
+    "integrations": "Webhooks"
   },
   "admin_groups": {
     "accounts": "Accounts and projects",
@@ -212,7 +212,6 @@
     "danger_zone": "Danger zone",
     "protected_branches": "Protected branches",
     "protected_tags": "Protected tags",
-    "immutable_releases": "Immutable releases",
     "push_rules": "Push rules",
     "locked_files": "Locked files",
     "mirroring": "Mirroring",
@@ -223,6 +222,7 @@
     "variables": "CI/CD variables",
     "protected_environments": "Protected environments",
     "pages": "Pages",
+    "immutable_releases": "Immutable releases",
     "coverage_badge": "Coverage badge",
     "job_token_access": "Job token access",
     "security_scanning": "Security scanning",

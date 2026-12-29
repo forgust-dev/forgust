@@ -89,11 +89,6 @@
     "unprotect_pattern": "¿Desproteger los tags {{name}}?",
     "unprotect_body": "Su regla desaparece: quien pueda hacer push al proyecto podrá crear y eliminar los tags que coincidan."
   },
-  "immutable": {
-    "description": "Una versión cuyo tag y cuyos archivos nunca pueden cambiar: lo que se descargó es lo que permanece.",
-    "enable": "Hacer inmutables las nuevas versiones",
-    "existing": "Incluye todos los archivos al crear la versión: se rechaza una herramienta que los añada después. El título, las notas y la fecha se pueden seguir editando. Una vez eliminada una versión así, el nombre de su tag no se puede volver a usar. Las versiones ya creadas se quedan como están, actives o desactives este ajuste."
-  },
   "push_rules": {
     "signed_hint": "Los commits hechos en el navegador solo se aceptan si esta instancia los firma (lo configura un administrador).",
     "max_size": "Tamaño máximo de archivo (MB)",
@@ -391,6 +386,11 @@
     "protect": "Proteger",
     "unprotect": "Desproteger",
     "unprotect_name": "Desproteger {{name}}"
+  },
+  "immutable": {
+    "description": "Una versión cuyo tag y cuyos archivos nunca pueden cambiar: lo que se descargó es lo que permanece.",
+    "enable": "Hacer inmutables las nuevas versiones",
+    "existing": "Incluye todos los archivos al crear la versión: se rechaza una herramienta que los añada después. El título, las notas y la fecha se pueden seguir editando. Una vez eliminada una versión así, el nombre de su tag no se puede volver a usar. Las versiones ya creadas se quedan como están, actives o desactives este ajuste."
   },
   "merge_checks": {
     "sub": "Qué necesita una merge request para poder fusionarse.",

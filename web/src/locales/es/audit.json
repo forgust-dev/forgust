@@ -321,6 +321,8 @@
     "deploy_token_revoked": "<who/> revocó un token de despliegue<in> en <about/></in>",
     "deploy_key_added": "<who/> añadió una clave de despliegue<push> que puede hacer push</push><in> en <about/></in>",
     "deploy_key_removed": "<who/> quitó una clave de despliegue<in> en <about/></in>",
+    "immutable_releases_enabled": "<who/> hizo inmutables las nuevas versiones<in> en <about/></in>",
+    "immutable_releases_disabled": "<who/> dejó de hacer inmutables las nuevas versiones<in> en <about/></in>",
     "branch_protected": {
       "protected": "<who/> protegió <ref>{{name}}</ref><in> en <about/></in>: {{rule}}",
       "changed": "<who/> cambió la regla de <ref>{{name}}</ref><in> en <about/></in>: {{rule}}"
@@ -331,8 +333,6 @@
       "nobody": "<who/> protegió los tags <ref>{{name}}</ref><in> en <about/></in>: nadie puede crearlos"
     },
     "tag_unprotected": "<who/> quitó la regla de los tags <ref>{{name}}</ref><in> en <about/></in>",
-    "immutable_releases_enabled": "<who/> hizo inmutables las nuevas versiones<in> en <about/></in>",
-    "immutable_releases_disabled": "<who/> dejó de hacer inmutables las nuevas versiones<in> en <about/></in>",
     "environment_protected": {
       "roles": "<who/> protegió el entorno {{name}}<in> en <about/></in>: despliegue a partir del rol {{role}}",
       "nobody": "<who/> protegió el entorno {{name}}<in> en <about/></in>: nadie puede desplegar"
@@ -342,27 +342,27 @@
     "approval_rule_set_many": "<who/> definió la regla de aprobación «{{name}}»<in> en <about/></in>: {{count, number}} de aprobaciones",
     "approval_rule_set_other": "<who/> definió la regla de aprobación «{{name}}»<in> en <about/></in>: {{count, number}} aprobaciones",
     "approval_rule_removed": "<who/> quitó la regla de aprobación «{{name}}»<in> en <about/></in>",
-    "push_rules_changed": "<who/> cambió las reglas de push<in> en <about/></in>",
-    "webhook_added": "<who/> añadió un webhook a {{url}}<in> en <about/></in>",
-    "branch_created": "<who/> creó la rama <ref>{{branch}}</ref><in> en <about/></in>",
-    "branch_deleted": "<who/> eliminó la rama <ref>{{branch}}</ref><in> en <about/></in>",
     "merged_branches_deleted_one": "<who/> eliminó {{count, number}} rama fusionada<in> en <about/></in>",
     "merged_branches_deleted_many": "<who/> eliminó {{count, number}} de ramas fusionadas<in> en <about/></in>",
+    "push_rules_changed": "<who/> cambió las reglas de push<in> en <about/></in>",
+    "webhook_added": "<who/> añadió un webhook a {{url}}<in> en <about/></in>",
     "merged_branches_deleted_other": "<who/> eliminó {{count, number}} ramas fusionadas<in> en <about/></in>",
+    "branch_created": "<who/> creó la rama <ref>{{branch}}</ref><in> en <about/></in>",
+    "branch_deleted": "<who/> eliminó la rama <ref>{{branch}}</ref><in> en <about/></in>",
+    "change_reverted": {
+      "commit": "<who/> revirtió el commit <code>{{sha}}</code> en <ref>{{branch}}</ref><via> con {{ref}}</via><in> en <about/></in>",
+      "mr": "<who/> revirtió <mr/> en <ref>{{branch}}</ref><via> con {{ref}}</via><in> en <about/></in>"
+    },
     "tag_created": "<who/> creó el tag <ref>{{tag}}</ref><in> en <about/></in>",
     "tag_deleted": "<who/> eliminó el tag <ref>{{tag}}</ref><in> en <about/></in>",
+    "change_cherry_picked": {
+      "commit": "<who/> hizo un cherry-pick del commit <code>{{sha}}</code> a <ref>{{branch}}</ref><via> con {{ref}}</via><in> en <about/></in>"
+    },
     "web_commit": {
       "plain": "<who/> hizo un commit en <ref>{{branch}}</ref><in> en <about/></in> desde el navegador",
       "files_one": "<who/> hizo un commit de {{count, number}} archivo en <ref>{{branch}}</ref><in> en <about/></in> desde el navegador",
       "files_many": "<who/> hizo un commit de {{count, number}} de archivos en <ref>{{branch}}</ref><in> en <about/></in> desde el navegador",
       "files_other": "<who/> hizo un commit de {{count, number}} archivos en <ref>{{branch}}</ref><in> en <about/></in> desde el navegador"
-    },
-    "change_reverted": {
-      "commit": "<who/> revirtió el commit <code>{{sha}}</code> en <ref>{{branch}}</ref><via> con {{ref}}</via><in> en <about/></in>",
-      "mr": "<who/> revirtió <mr/> en <ref>{{branch}}</ref><via> con {{ref}}</via><in> en <about/></in>"
-    },
-    "change_cherry_picked": {
-      "commit": "<who/> hizo un cherry-pick del commit <code>{{sha}}</code> a <ref>{{branch}}</ref><via> con {{ref}}</via><in> en <about/></in>"
     },
     "suggestion_applied": "<who/> aplicó una sugerencia de <mr/><in> en <about/></in>",
     "lfs_lock_removed": "<who/> quitó el bloqueo de <user/> sobre <code>{{path}}</code><in> en <about/></in>",

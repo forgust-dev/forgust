@@ -74,6 +74,12 @@
     "in_since_many": "{{count, number}} de commits en {{name}} desde {{tag}}, publicada {{when}}.",
     "in_since_other": "{{count, number}} commits en {{name}} desde {{tag}}, publicada {{when}}.",
     "manual": "<where/>: <job>{{job}}</job> es un job manual, se ejecuta cuando alguien lo inicia.",
+    "dismiss": "Descartar",
+    "dismiss_title": "No recordármelo",
+    "until_release": "Hasta la próxima versión",
+    "for_good": "Nunca más en este proyecto",
+    "dismissed": "Recordatorio descartado",
+    "dismissed_back": "Solo para ti. La página Versiones permite recuperarlo.",
     "run_title": "¿Ejecutar {{name}}?",
     "run": "Ejecutar {{name}}",
     "waiting": "Te espera",
@@ -123,12 +129,6 @@
     "give_notes": "Añade notas y archivos a un tag.",
     "release": "Publicar {{name}}",
     "create": "Crear versión",
-    "dismiss": "Descartar",
-    "dismiss_title": "No recordármelo",
-    "until_release": "Hasta la próxima versión",
-    "for_good": "Nunca más en este proyecto",
-    "dismissed": "Recordatorio descartado",
-    "dismissed_back": "Solo para ti. La página Versiones permite recuperarlo.",
     "in": "En {{name}}"
   },
   "assignee": "Persona asignada",
@@ -292,10 +292,10 @@
     "remove": "Quitar",
     "failed": "El pipeline falló: primero haz push de una corrección.",
     "canceled": "El pipeline se canceló: primero haz push de una corrección.",
-    "checks_first": "Podrá unirse al merge train cuando pasen las comprobaciones de arriba.",
     "added": "Añadida al merge train",
     "hint": "Prueba esta merge request encima de las que tiene delante en la cola y la fusiona cuando llega su turno",
-    "add": "Añadir al merge train"
+    "add": "Añadir al merge train",
+    "checks_first": "Podrá unirse al merge train cuando pasen las comprobaciones de arriba."
   },
   "jobs": {
     "all_one": "{{count}} job",
@@ -343,13 +343,13 @@
   "activity": {
     "title": "Actividad",
     "pipeline": "Pipeline #{{iid}}",
-    "what_changed": "Ver qué ha cambiado",
     "leave": "Deja un comentario",
     "leave_internal": "Deja un comentario interno",
     "label": "Comentario",
     "send": "Comentar",
     "close_with": "Comentar y cerrar",
-    "reopen_with": "Comentar y reabrir"
+    "reopen_with": "Comentar y reabrir",
+    "what_changed": "Ver qué ha cambiado"
   },
   "owners": {
     "title": "Propietarios del código",
