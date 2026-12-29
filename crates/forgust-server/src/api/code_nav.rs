@@ -13,6 +13,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct DefinitionsQuery {
     /// Branch, tag or commit; the default branch without one.
     #[serde(rename = "ref")]

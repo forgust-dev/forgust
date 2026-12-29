@@ -548,6 +548,7 @@ impl Paging {
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ResolveQuery {
     /// A URL path: group/project, a group or a username.
     path: String,

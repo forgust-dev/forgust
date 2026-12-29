@@ -381,6 +381,7 @@ pub async fn show(State(state): State<AppState>, SignedIn(_, p0): SignedIn, Path
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct UsersQuery {
     /// Those matched to an account here, or the others.
     pub matched: bool,

@@ -715,6 +715,7 @@ pub async fn revoke_access_token(
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct AuditQuery {
     /// Only events older than this event id (the next page).
     before: Option<i64>,

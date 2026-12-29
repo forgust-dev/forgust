@@ -171,6 +171,25 @@ mod committed {
         );
     }
 
+    /// A parameter "in path" is in its path: without `#[into_params(parameter_in = Query)]`, utoipa
+    /// makes a query's fields required parameters of the path.
+    #[test]
+    fn path_parameters_are_in_their_path() {
+        let doc = serde_json::to_value(super::document()).unwrap();
+        let mut misplaced = Vec::new();
+        for (path, methods) in doc["paths"].as_object().unwrap() {
+            for (method, operation) in methods.as_object().unwrap() {
+                for parameter in operation["parameters"].as_array().into_iter().flatten() {
+                    let name = parameter["name"].as_str().unwrap();
+                    if parameter["in"] == "path" && !path.contains(&format!("{{{name}}}")) {
+                        misplaced.push(format!("{method} {path}: {name}"));
+                    }
+                }
+            }
+        }
+        assert!(misplaced.is_empty(), "not in their path (parameter_in = Query is missing): {misplaced:#?}");
+    }
+
     /// Every route of the router is in the document, with a summary (the
     /// handler's `///`, before its `#[utoipa::path]`): the MCP server's code
     /// mode finds endpoints there (`search_api`), so one left out is one an

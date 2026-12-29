@@ -229,6 +229,7 @@ async fn register(State(state): State<AppState>, ip: ClientIp, body: axum::body:
 // ------------------------------------------------------------ consent (SPA + /api/v1)
 
 #[derive(Deserialize, IntoParams, ToSchema)]
+#[into_params(parameter_in = Query)]
 pub struct AuthorizeRequest {
     pub client_id: String,
     pub redirect_uri: String,

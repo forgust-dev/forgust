@@ -609,6 +609,7 @@ pub async fn set_banner(
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListQuery {
     /// Only those whose path or name matches.
     #[serde(default)]
@@ -795,6 +796,7 @@ pub async fn jobs(State(state): State<AppState>, Admin(..): Admin) -> ApiResult<
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct UserQuery {
     /// all (people), admins, blocked, external, unconfirmed, two_factor_off, bots
     #[serde(default)]
@@ -835,6 +837,7 @@ async fn person(state: &AppState, id: i64) -> ApiResult<forgust_db::users::User>
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct DeleteUserQuery {
     /// Delete their personal projects too (else they block the deletion).
     #[serde(default)]
@@ -1390,6 +1393,7 @@ pub async fn update_status(State(state): State<AppState>, Admin(..): Admin) -> A
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct AuditQuery {
     /// Only events on this kind of target (`user`, `project`, ...).
     target_type: Option<String>,

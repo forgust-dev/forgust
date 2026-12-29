@@ -147,39 +147,30 @@
         "parameters": [
           {
             "name": "target_type",
-            "in": "path",
+            "in": "query",
             "description": "Only events on this kind of target (`user`, `project`, ...).",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "target_id",
-            "in": "path",
+            "in": "query",
             "description": "Only events on this target.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           },
           {
             "name": "before",
-            "in": "path",
+            "in": "query",
             "description": "Only events older than this event id (the next page).",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           }
@@ -320,26 +311,26 @@
         "parameters": [
           {
             "name": "search",
-            "in": "path",
+            "in": "query",
             "description": "Only those whose path or name matches.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "name": "sort",
-            "in": "path",
+            "in": "query",
             "description": "projects: size, activity (default) or name",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "name": "page",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -347,8 +338,8 @@
           },
           {
             "name": "per_page",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -599,26 +590,26 @@
         "parameters": [
           {
             "name": "search",
-            "in": "path",
+            "in": "query",
             "description": "Only those whose path or name matches.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "name": "sort",
-            "in": "path",
+            "in": "query",
             "description": "projects: size, activity (default) or name",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "name": "page",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -626,8 +617,8 @@
           },
           {
             "name": "per_page",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -1132,25 +1123,25 @@
         "parameters": [
           {
             "name": "filter",
-            "in": "path",
+            "in": "query",
             "description": "all (people), admins, blocked, external, unconfirmed, two_factor_off, bots",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "name": "search",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "name": "page",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -1158,8 +1149,8 @@
           },
           {
             "name": "per_page",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -1248,9 +1239,9 @@
         "parameters": [
           {
             "name": "delete_projects",
-            "in": "path",
+            "in": "query",
             "description": "Delete their personal projects too (else they block the deletion).",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
@@ -1692,38 +1683,29 @@
         "parameters": [
           {
             "name": "code",
-            "in": "path",
+            "in": "query",
             "description": "The authorization code the provider gave.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "state",
-            "in": "path",
+            "in": "query",
             "description": "The state the sign-in was started with.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "error",
-            "in": "path",
+            "in": "query",
             "description": "The provider's error, when it refused or the sign-in was cancelled.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
@@ -1999,18 +1981,18 @@
         "parameters": [
           {
             "name": "member",
-            "in": "path",
+            "in": "query",
             "description": "Only the groups you belong to (yours, not every one you may see).",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
           },
           {
             "name": "search",
-            "in": "path",
+            "in": "query",
             "description": "The groups at any depth whose name or full path has it, the closest first (at most 20):\na group picker's suggestions.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -2221,22 +2203,19 @@
         "parameters": [
           {
             "name": "days",
-            "in": "path",
+            "in": "query",
             "description": "The period, in days up to now: 7 to 365 (90 by default).",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           },
           {
             "name": "ref_kind",
-            "in": "path",
+            "in": "query",
             "description": "The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches.",
-            "required": true,
+            "required": false,
             "schema": {
               "$ref": "#/components/schemas/RefKind"
             }
@@ -2265,14 +2244,11 @@
         "parameters": [
           {
             "name": "days",
-            "in": "path",
+            "in": "query",
             "description": "The period, in days up to now: 7 to 365 (90 by default).",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           }
@@ -2300,14 +2276,11 @@
         "parameters": [
           {
             "name": "days",
-            "in": "path",
+            "in": "query",
             "description": "The period, in days up to now: 7 to 365 (90 by default).",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           }
@@ -2335,14 +2308,11 @@
         "parameters": [
           {
             "name": "days",
-            "in": "path",
+            "in": "query",
             "description": "The period, in days up to now: 7 to 365 (90 by default).",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           }
@@ -3429,7 +3399,7 @@
         "parameters": [
           {
             "name": "matched",
-            "in": "path",
+            "in": "query",
             "description": "Those matched to an account here, or the others.",
             "required": true,
             "schema": {
@@ -3463,7 +3433,7 @@
         "parameters": [
           {
             "name": "client_id",
-            "in": "path",
+            "in": "query",
             "required": true,
             "schema": {
               "type": "string"
@@ -3471,7 +3441,7 @@
           },
           {
             "name": "redirect_uri",
-            "in": "path",
+            "in": "query",
             "required": true,
             "schema": {
               "type": "string"
@@ -3479,32 +3449,32 @@
           },
           {
             "name": "response_type",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "name": "code_challenge",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "name": "code_challenge_method",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "name": "scope",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -3823,22 +3793,19 @@
         "parameters": [
           {
             "name": "days",
-            "in": "path",
+            "in": "query",
             "description": "The period, in days up to now: 7 to 365 (90 by default).",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           },
           {
             "name": "ref_kind",
-            "in": "path",
+            "in": "query",
             "description": "The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches.",
-            "required": true,
+            "required": false,
             "schema": {
               "$ref": "#/components/schemas/RefKind"
             }
@@ -3867,14 +3834,11 @@
         "parameters": [
           {
             "name": "days",
-            "in": "path",
+            "in": "query",
             "description": "The period, in days up to now: 7 to 365 (90 by default).",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           }
@@ -3902,14 +3866,11 @@
         "parameters": [
           {
             "name": "days",
-            "in": "path",
+            "in": "query",
             "description": "The period, in days up to now: 7 to 365 (90 by default).",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           }
@@ -3937,14 +3898,11 @@
         "parameters": [
           {
             "name": "days",
-            "in": "path",
+            "in": "query",
             "description": "The period, in days up to now: 7 to 365 (90 by default).",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           }
@@ -4118,14 +4076,11 @@
         "parameters": [
           {
             "name": "before",
-            "in": "path",
+            "in": "query",
             "description": "Only events older than this event id (the next page).",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           }
@@ -4363,19 +4318,16 @@
         "parameters": [
           {
             "name": "ref",
-            "in": "path",
+            "in": "query",
             "description": "Branch, tag or commit; the default branch without one.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "path",
-            "in": "path",
+            "in": "query",
             "description": "The file the name is in.",
             "required": true,
             "schema": {
@@ -4384,7 +4336,7 @@
           },
           {
             "name": "line",
-            "in": "path",
+            "in": "query",
             "description": "The name's line, from 1.",
             "required": true,
             "schema": {
@@ -4394,7 +4346,7 @@
           },
           {
             "name": "column",
-            "in": "path",
+            "in": "query",
             "description": "A character of the name in its line, from 0, in UTF-16 units (as a browser counts).",
             "required": true,
             "schema": {
@@ -4426,19 +4378,16 @@
         "parameters": [
           {
             "name": "ref",
-            "in": "path",
+            "in": "query",
             "description": "Branch, tag or commit; the default branch without one.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "path",
-            "in": "path",
+            "in": "query",
             "description": "The file the name is in.",
             "required": true,
             "schema": {
@@ -4447,7 +4396,7 @@
           },
           {
             "name": "line",
-            "in": "path",
+            "in": "query",
             "description": "The name's line, from 1.",
             "required": true,
             "schema": {
@@ -4457,7 +4406,7 @@
           },
           {
             "name": "column",
-            "in": "path",
+            "in": "query",
             "description": "A character of the name in its line, from 0, in UTF-16 units (as a browser counts).",
             "required": true,
             "schema": {
@@ -5988,14 +5937,11 @@
         "parameters": [
           {
             "name": "version",
-            "in": "path",
+            "in": "query",
             "description": "A diff version (the latest by default).",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           }
@@ -7118,14 +7064,11 @@
         "parameters": [
           {
             "name": "tz",
-            "in": "path",
+            "in": "query",
             "description": "A time zone (`Europe/Paris`): each then says what it did and is still to do around today\n(`weeks`), in the days of that zone.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
@@ -7655,14 +7598,11 @@
         "parameters": [
           {
             "name": "charts",
-            "in": "path",
+            "in": "query",
             "description": "Helm charts alone (true), or everything but them (false); all of it by default.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "boolean",
-                "null"
-              ]
+              "type": "boolean"
             }
           }
         ],
@@ -7806,14 +7746,11 @@
         "parameters": [
           {
             "name": "charts",
-            "in": "path",
+            "in": "query",
             "description": "Helm charts alone (true), or everything but them (false); all of it by default.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "boolean",
-                "null"
-              ]
+              "type": "boolean"
             }
           }
         ],
@@ -7838,14 +7775,11 @@
         "parameters": [
           {
             "name": "charts",
-            "in": "path",
+            "in": "query",
             "description": "Only its Helm charts (true), or all but them (false), where it holds both; all of it by default.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "boolean",
-                "null"
-              ]
+              "type": "boolean"
             }
           }
         ],
@@ -7864,34 +7798,27 @@
         "parameters": [
           {
             "name": "by",
-            "in": "path",
+            "in": "query",
             "description": "Those that have a name (`1.3.0`, `latest`), or those a tag of which says their commit's sha (`e37a083f`, `main-e37a083f`): by default those that have a name, or the others where no image has one.",
-            "required": true,
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/ListedBy"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/ListedBy"
             }
           },
           {
             "name": "search",
-            "in": "path",
+            "in": "query",
             "description": "Part of one of its names, or of its shas, as `by` says; a commit's whole sha finds its image too.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "name": "page",
-            "in": "path",
+            "in": "query",
             "description": "Page, from 1.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -7899,9 +7826,9 @@
           },
           {
             "name": "per_page",
-            "in": "path",
+            "in": "query",
             "description": "At most 100; 50 by default.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -7909,14 +7836,11 @@
           },
           {
             "name": "charts",
-            "in": "path",
+            "in": "query",
             "description": "Helm charts alone (true), or everything but them (false); all of it by default.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "boolean",
-                "null"
-              ]
+              "type": "boolean"
             }
           }
         ],
@@ -7952,18 +7876,18 @@
         "parameters": [
           {
             "name": "search",
-            "in": "path",
+            "in": "query",
             "description": "Part of a tag's name.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "name": "page",
-            "in": "path",
+            "in": "query",
             "description": "Page, from 1.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -7971,9 +7895,9 @@
           },
           {
             "name": "per_page",
-            "in": "path",
+            "in": "query",
             "description": "At most 100; 50 by default.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -8362,21 +8286,18 @@
         "parameters": [
           {
             "name": "ref",
-            "in": "path",
+            "in": "query",
             "description": "Branch, tag or commit; the default branch without one.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "format",
-            "in": "path",
+            "in": "query",
             "description": "`tar.gz` (default), `tar` or `zip`.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8747,7 +8668,7 @@
         "parameters": [
           {
             "name": "from",
-            "in": "path",
+            "in": "query",
             "description": "Branch, tag or commit to compare from.",
             "required": true,
             "schema": {
@@ -8756,7 +8677,7 @@
           },
           {
             "name": "to",
-            "in": "path",
+            "in": "query",
             "description": "Branch, tag or commit to compare to.",
             "required": true,
             "schema": {
@@ -8765,18 +8686,18 @@
           },
           {
             "name": "straight",
-            "in": "path",
+            "in": "query",
             "description": "`true`: diff `from..to` directly; default compares from the merge base.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
           },
           {
             "name": "offset",
-            "in": "path",
+            "in": "query",
             "description": "Diff files to skip (paging).",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "integer",
               "minimum": 0
@@ -8784,14 +8705,11 @@
           },
           {
             "name": "limit",
-            "in": "path",
+            "in": "query",
             "description": "Diff files in this page; at most the instance's limit, which is the default.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "minimum": 0
             }
           }
@@ -9454,21 +9372,18 @@
         "parameters": [
           {
             "name": "ref",
-            "in": "path",
+            "in": "query",
             "description": "Branch, tag or commit; the default branch without one.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "path",
-            "in": "path",
+            "in": "query",
             "description": "A path in the repository; the top folder without one.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -9501,21 +9416,18 @@
         "parameters": [
           {
             "name": "ref",
-            "in": "path",
+            "in": "query",
             "description": "Branch, tag or commit; the default branch without one.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "path",
-            "in": "path",
+            "in": "query",
             "description": "A path in the repository; the top folder without one.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -9551,7 +9463,7 @@
         "parameters": [
           {
             "name": "path",
-            "in": "path",
+            "in": "query",
             "description": "`<ref>/<path>` as found in `/-/tree/` and `/-/blob/` URLs; refs may contain\nslashes, so the longest prefix that names a ref wins.",
             "required": true,
             "schema": {
@@ -10373,7 +10285,7 @@
         "parameters": [
           {
             "name": "path",
-            "in": "path",
+            "in": "query",
             "description": "A URL path: group/project, a group or a username.",
             "required": true,
             "schema": {
@@ -11195,14 +11107,11 @@
           },
           {
             "name": "before",
-            "in": "path",
+            "in": "query",
             "description": "The `next` of the page before: the calls older than it.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           }
@@ -12075,6 +11984,17 @@
         ],
         "summary": "A user's contribution calendar and recent activity, counting only projects\nthe viewer can see.",
         "operationId": "contributions",
+        "parameters": [
+          {
+            "name": "tz",
+            "in": "query",
+            "description": "IANA time zone for day boundaries (the viewer's); UTC by default.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
