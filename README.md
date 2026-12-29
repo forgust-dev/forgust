@@ -117,6 +117,7 @@ Then open **http://localhost:8080**. To run it on a server:
 
 ### 🔍 Code review
 - Threaded line comments and one-click suggestions
+- Who pushed what, what each push changed, and all that came since your review
 - Approvals, `CODEOWNERS` and merge checks
 - Before a merge, the other open merge requests it would put in conflict, and the files they share
 - After it, how far the change got: its release, staging, production, each with its date

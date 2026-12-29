@@ -446,7 +446,7 @@ async fn reopened(
 ) -> ApiResult<MergeRequest> {
     let opened = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
     let Some(start) = mr::branch_head(state, p.id, &w.branch).await? else { return Ok(opened) };
-    if mr::add_version(state, p.id, opened.id, iid, &start, head).await?.is_none_or(|d| d.version != 1) {
+    if mr::add_version(state, p.id, opened.id, iid, &start, head, None).await?.is_none_or(|d| d.version != 1) {
         return Ok(opened);
     }
     let opened = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;

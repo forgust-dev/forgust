@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { keepPreviousData, queryOptions, useAhead, useQueries, useQuery, useQueryClient } from "../../api/query";
 import { api, ApiError, qs, refLink, type S } from "../../api/client";
-import { ago, moment } from "../../words";
+import { ago, dayTime, moment } from "../../words";
 import { useSession } from "../../session";
 import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useNamed, useSend, useWaiting, Tabs, useListed } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
@@ -35,7 +35,7 @@ import { useBranches, useBranchPage } from "./Code";
 import { Markdown } from "../../components/Markdown";
 import { Ring } from "../../components/decide";
 import { isReady, mergeRule, readinessChecks, readinessScore, trainBlockers } from "../../components/readiness";
-import { ActivityHead, Timeline, mergeRuns, systemEvent, threadsOf, type ActivityShows, type LogEntry } from "../../components/timeline";
+import { ActivityHead, Timeline, mergeRuns, pushOf, systemEvent, threadsOf, type ActivityShows, type LogEntry } from "../../components/timeline";
 import { BlockFaces, ChipName } from "./blockMark";
 import { FactWords, SmartCard, askWords, smartTo } from "./MrSmartCard";
 import { SmartLine, StillRead } from "./MrSmartLine";
@@ -673,7 +673,7 @@ function MrFacts({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const act = useMrAct(ctx, m.iid);
   return (
     <section className="mr-facts">
-      <div className="fact">
+      <div className="fact with-actions">
         <span className="fact-label">{t("facts.approvals")}</span>
         <div className="fact-value">
           {m.approvals.length === 0 ? (
@@ -686,18 +686,22 @@ function MrFacts({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
               ))}
             </span>
           )}
-          {m.can_approve &&
-            (m.approved_by_me ? (
-              <button className="btn small" onClick={() => act(() => api.post(`${path}/unapprove`), t("facts.revoked"))}>
+        </div>
+        {/* the two answers of a review, side by side under who gave theirs */}
+        {m.can_approve && (
+          <div className="fact-actions">
+            {m.approved_by_me ? (
+              <button className="btn" onClick={() => act(() => api.post(`${path}/unapprove`), t("facts.revoked"))}>
                 {t("facts.revoke")}
               </button>
             ) : (
-              <button className="btn small primary" onClick={() => act(() => api.post(`${path}/approve`), t("facts.approved"))}>
+              <button className="btn primary" onClick={() => act(() => api.post(`${path}/approve`), t("facts.approved"))}>
                 {t("facts.approve")}
               </button>
-            ))}
-          {m.can_approve && <RequestChanges onSubmit={async (body) => void (await act(() => api.post(`${path}/request_changes`, { body }), t("facts.changes_requested")))} />}
-        </div>
+            )}
+            <RequestChanges onSubmit={async (body) => void (await act(() => api.post(`${path}/request_changes`, { body }), t("facts.changes_requested")))} />
+          </div>
+        )}
       </div>
       <div className="fact">
         <span className="fact-label">{t("assignees")}</span>
@@ -735,16 +739,6 @@ function MrFacts({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
       </div>
       <CodeOwnersFact ctx={ctx} m={m} />
       <BlocksFact ctx={ctx} m={m} />
-      <div className="fact">
-        <span className="fact-label">{t("facts.versions")}</span>
-        <div className="fact-value column">
-          {m.versions.map((v) => (
-            <span key={v.id} className="small">
-              v{v.version} · <code>{v.head_sha.slice(0, 8)}</code> <span className="faint">{ago(v.created_at)}</span>
-            </span>
-          ))}
-        </div>
-      </div>
       <div className="fact">
         <span className="fact-label">{t("facts.labels")}</span>
         <div className="fact-value column">
@@ -846,7 +840,7 @@ function RequestChanges({ onSubmit }: { onSubmit: (body: string) => Promise<void
       onOpenChange={setOpen}
       label={t("request.title")}
       trigger={
-        <button className="btn small" type="button">
+        <button className="btn" type="button">
           {t("request.title")}
         </button>
       }
@@ -1169,13 +1163,9 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
                     <Trans t={t} i18nKey="method.delete_after" values={{ branch: m.source_branch }} components={{ code: <code /> }} />
                   </Switch>
                   {(() => {
-                    const blockers = trainBlockers(s);
                     const broken = pstatus === "failed" || pstatus === "canceled";
-                    const why = broken
-                      ? t(pstatus === "failed" ? "train.failed" : "train.canceled")
-                      : blockers.length > 0
-                        ? t("train.not_ready", { why: blockers.join("; ") })
-                        : null;
+                    // what else holds it back is said above, a line each
+                    const why = broken ? t(pstatus === "failed" ? "train.failed" : "train.canceled") : trainBlockers(s).length > 0 ? t("train.checks_first") : null;
                     return (
                       <>
                         <button
@@ -1577,12 +1567,27 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
   const entries: LogEntry[] = [];
   // one person's changes within a minute: a line for each list they changed (mergeRuns)
   for (const n of mergeRuns(roots)) {
-    const who = <strong>{n.author_username ? <UserLink username={n.author_username} /> : "Forgust"}</strong>;
     if (n.system) {
       if (filter === "comments") continue;
+      const push = pushOf(n.body);
+      // an older note, "added version 3 (2 commits)", was written for a new target too: nothing was pushed
+      const v = m.versions.findIndex((v) => v.version === push);
+      if (v >= 0 && m.versions[v].head_sha === m.versions[v + 1]?.head_sha) continue;
       const ev = systemEvent(n.body);
       const text = <SystemText body={n.body} web={ctx.web} labels={labels.data} milestones={milestones.data} />;
-      entries.push({ at: n.created_at, key: `n${n.id}`, icon: ev.icon, tone: ev.tone, body: <span>{who} {text}</span> });
+      // a push whose author is not said was made by an account deleted since, not by Forgust
+      const who = <strong>{n.author_username ? <UserLink username={n.author_username} /> : push != null ? noteAuthor(n) : "Forgust"}</strong>;
+      // but by nobody known (a mirror, a deploy key), it is a sentence of its own: "2 commits were pushed"
+      const alone = push != null && !n.author_username && !/^(force-)?pushed |^updated /.test(n.body);
+      const changed = push != null && (
+        <>
+          {" "}
+          <Link className="small" to={`${ctx.web}/-/merge_requests/${m.iid}/diffs?push=${push}`}>
+            {t("activity.what_changed")}
+          </Link>
+        </>
+      );
+      entries.push({ at: n.created_at, key: `n${n.id}`, icon: ev.icon, tone: ev.tone, body: <span>{alone ? text : <>{who} {text}</>}{changed}</span> });
       continue;
     }
     if (filter === "history") continue;
@@ -1760,14 +1765,41 @@ function MrCommits({ ctx, iid }: { ctx: Ctx; iid: number }) {
   );
 }
 
+/** When the viewer last reviewed it (a comment on a line, an approval, changes requested), and the
+ *  version they had before them. */
+function lastReview(notes: S["NoteDto"][], versions: S["MrDiff"][], me: string) {
+  const mine = notes.filter((n) => n.author_username === me && (n.system ? n.body === "approved" || n.body === "requested changes" : n.review != null || n.new_line != null || n.old_line != null));
+  const last = mine.at(-1);
+  if (!last) return undefined;
+  const at = Date.parse(last.created_at);
+  const version = last.version ?? versions.find((v) => Date.parse(v.created_at) <= at)?.version;
+  return version == null ? undefined : { at, version };
+}
+
+/**
+ * The Changes tab: all that the merge request changes, or, once it was pushed to again, what came
+ * since the viewer's review (`?since=review`) or what one push changed (`?push=`, by its version).
+ */
 function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const { t } = useTranslation("mergeRequests");
+  const { user } = useSession();
   const refresh = useMrRefresh(ctx, m.iid);
+  const [params, setParams] = useSearchParams();
   const latest = m.versions[0]?.version ?? 1;
-  const [version, setVersion] = useState(latest);
-  const [opened] = useState(latest);
-  const [from, setFrom] = useState<number | "">("");
+  // what is read stays as it was opened: what is pushed meanwhile waits for its button
+  const [seen, setSeen] = useState(latest);
+  // newest first; a new target makes a version too, with nothing pushed
+  const pushes = m.versions.filter((v, i) => i + 1 < m.versions.length && m.versions[i + 1].head_sha !== v.head_sha);
+  const push = pushes.find((v) => String(v.version) === params.get("push"));
+  const version = push?.version ?? seen;
+  const [opened] = useState(version);
   const notes = useNotes(ctx, m.iid, version);
+  // the review they came back after: a comment written here is not a new one to start from
+  const [mine, setMine] = useState<ReturnType<typeof lastReview> | null>(null);
+  if (mine === null && notes.data) setMine(user && user.username !== m.author_username ? lastReview(notes.data, m.versions, user.username) : undefined);
+  const reviewed = mine && pushes.some((v) => v.version > mine.version && v.version <= seen) ? mine : undefined;
+  const sinceReview = !push && params.get("since") === "review";
+  const from = push ? push.version - 1 : sinceReview ? reviewed?.version : undefined;
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   // the lines a coverage report of this version's head marks
   const cov = useQuery({
@@ -1805,18 +1837,18 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   }, [notes.data, m]);
 
   // stable between renders: the diff view re-flattens its rows when it changes
-  const review: Review | undefined = useMemo(
-    () =>
-      from === ""
-        ? {
-            threads,
-            unresolved,
-            composer: (_key, pos: NewComment, close) => (
-              <Composer projectId={ctx.p.id} path={path} version={version} pos={pos} canInternal={m.can_comment_internal} close={close} refresh={refresh} />
-            ),
-          }
-        : undefined,
-    [from, threads, unresolved, version, path, ctx.p.id, m.can_comment_internal, refresh],
+  const partial = from != null;
+  const review: Review = useMemo(
+    () => ({
+      threads,
+      unresolved,
+      newSide: partial,
+      composer: (_key, pos: NewComment, close) => (
+        // the old path is the merge request's, not the last push's
+        <Composer projectId={ctx.p.id} path={path} version={version} pos={partial ? { ...pos, old_path: pos.new_path } : pos} canInternal={m.can_comment_internal} close={close} refresh={refresh} />
+      ),
+    }),
+    [partial, threads, unresolved, version, path, ctx.p.id, m.can_comment_internal, refresh],
   );
 
   // who still reads what the latest version takes away from its base: the only ones the Smart View
@@ -1824,36 +1856,38 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const smart = useMrSmart(ctx, m);
   const waiting = useWaiting(useMrBlocks(ctx, m.iid));
   const says: Says | undefined = useMemo(() => {
-    if (!smart || from !== "" || version !== latest) return undefined;
+    if (!smart || partial || version !== latest) return undefined;
     return (f) => {
       const at = stillRead(smart, f);
       return at && { line: at.line, node: <StillRead blocks={at.blocks} to={smartTo(ctx, m)} /> };
     };
-  }, [smart, from, version, latest, ctx.web, m.iid]);
+  }, [smart, partial, version, latest, ctx.web, m.iid]);
 
-  // one version has nothing to be compared with
-  const compare = m.versions.length > 1 && (
-    <span className="diff-compare">
-      <span className="hide-narrow">{t("versions.compare")}</span>
-      <Select
-        style={{ width: "auto" }}
-        value={String(from)}
-        onChange={(v) => setFrom(v === "" ? "" : Number(v))}
-        label={t("versions.base")}
-        options={[
-          { value: "", label: t("versions.target", { target: m.target_branch }) },
-          ...m.versions.filter((v) => v.version < version).map((v) => ({ value: String(v.version), label: t("versions.n", { n: v.version }) })),
-        ]}
-      />
-      <span>{t("versions.and")}</span>
-      <Select
-        style={{ width: "auto" }}
-        value={String(version)}
-        onChange={(v) => setVersion(Number(v))}
-        label={t("versions.version")}
-        options={m.versions.map((v) => ({ value: String(v.version), label: t(v.version === latest ? "versions.latest" : "versions.n", { n: v.version }) }))}
-      />
-    </span>
+  // two of the same minute go by their commit too
+  const times = pushes.map((v) => dayTime(Date.parse(v.created_at)));
+  const pushed = (v: S["MrDiff"], i: number) => {
+    const when = times[i];
+    const twin = times.indexOf(when) !== times.lastIndexOf(when);
+    return { value: String(v.version), label: twin ? t("versions.pushed_as", { when, sha: v.head_sha.slice(0, 8) }) : t("versions.pushed", { when }), group: t("versions.one_push") };
+  };
+  // pushed once, there is nothing to choose from
+  const which = pushes.length > 0 && (
+    <Select
+      style={{ width: "auto" }}
+      label={t("versions.which")}
+      value={push ? String(push.version) : partial ? "review" : ""}
+      onChange={(v) => setParams(v === "" ? {} : v === "review" ? { since: v } : { push: v }, { replace: true })}
+      options={[
+        { value: "", label: t("versions.all") },
+        ...(reviewed ? [{ value: "review", label: t("versions.reviewed", { when: dayTime(reviewed.at) }) }] : []),
+        ...pushes.map(pushed),
+      ]}
+    />
+  );
+  const newer = !push && latest > seen && (
+    <button className="btn small" onClick={() => setSeen(latest)}>
+      {t("versions.show_new")}
+    </button>
   );
   const legend = coverage && cov.data?.pipeline_iid != null && (
     <span className="cov-legend muted">
@@ -1865,20 +1899,23 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
       <Link to={`${ctx.web}/-/pipelines/${cov.data.pipeline_iid}`}>{t("versions.pipeline", { iid: cov.data.pipeline_iid })}</Link>
     </span>
   );
+  // since a review known from the comments: which one, before its diff is asked for
+  if (sinceReview && awaiting(notes)) return <Spinner />;
   return (
     <PagedDiff
       web={ctx.web}
-      url={(offset) => `${path}/diff${qs({ version, from_version: from === "" ? undefined : from, offset })}`}
+      url={(offset) => `${path}/diff${qs({ version, from_version: from, offset })}`}
       review={review}
       coverage={coverage}
       says={says}
       // it opens with its comments, which stand between its lines and above them
       hold={waiting || (version === opened && awaiting(notes))}
+      empty={push ? t("versions.nothing_pushed") : partial ? t("versions.nothing_reviewed") : undefined}
       tools={
-        (compare || legend) && (
+        (which || legend) && (
           <>
-            {compare}
-            {from !== "" && <span className="muted">{t("versions.no_comments")}</span>}
+            {which}
+            {newer}
             {legend}
           </>
         )
@@ -1886,7 +1923,7 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
       lead={
         outdated.length > 0 && (
           <details className="card card-body">
-            <summary>{t("versions.outdated", { count: outdated.length })}</summary>
+            <summary>{t("versions.behind", { count: outdated.length })}</summary>
             <div className="stack" style={{ marginTop: 10 }}>
               {outdated.map((n) => (
                 <Thread key={n.id} ctx={ctx} m={m} root={n} replies={replies.get(n.id) ?? []} boxed />

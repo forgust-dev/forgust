@@ -6164,6 +6164,20 @@ details[open] > summary:not(.markdown *)::before {
 .fact.stacked .fact-label {
   flex: none;
 }
+/* what one does about it: under it, across the card, one line as long as the words fit on it */
+.fact.with-actions {
+  flex-wrap: wrap;
+}
+.fact-actions {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fact-actions > .btn {
+  flex: 1 0 auto;
+  padding-inline: 8px;
+}
 /* the value takes the rest of the row and never more: what is too long shortens or wraps */
 .fact-value {
   display: flex;

@@ -1219,7 +1219,8 @@ impl Storage for LocalStorage {
         let out = cli::run(c, 64 << 20, LONG).await?;
         let mut summary = parse_numstat_z(&out.stdout);
         if let Some(only) = &opts.paths {
-            summary.retain(|f| only.contains(&f.new_path) || only.contains(&f.old_path));
+            let only: HashSet<&str> = only.iter().map(String::as_str).collect();
+            summary.retain(|f| only.contains(f.new_path.as_str()) || only.contains(f.old_path.as_str()));
         }
         let additions = summary.iter().filter_map(|f| f.additions).sum();
         let deletions = summary.iter().filter_map(|f| f.deletions).sum();
