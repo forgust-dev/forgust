@@ -37,6 +37,8 @@ pub struct Inner {
     pub secret_storage: Option<Arc<crate::secret_storage::SecretStorage>>,
     pub secrets: SecretBox,
     pub repo_locks: RepoLocks,
+    /// Other forges being asked for what an import can take, per person.
+    pub import_asks: crate::api::imports::Asks,
     pub hooks: HookConfig,
     pub metrics: Option<PrometheusHandle>,
     pub highlighter: crate::render::Highlighter,

@@ -6,6 +6,7 @@ mod common;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -1929,7 +1930,7 @@ async fn an_empty_sha256_repository_matches_its_forge(pool: sqlx::PgPool) {
 /// Each source asked may hold a large answer in memory: one person asks a few at once, no more.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn one_person_asks_few_sources_at_once(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.features.imports_allow_local = true).await;
+    let srv = TestServer::start_with(pool.clone(), |c| c.features.imports_allow_local = true).await;
     let owner = srv.user("olivia", false).await;
     let other = srv.user("dave", false).await;
     // a source that takes the connection and says nothing until told
@@ -1952,12 +1953,20 @@ async fn one_person_asks_few_sources_at_once(pool: sqlx::PgPool) {
         tokio::spawn(async move { c.post("/api/v1/imports/connect", body).await.0 })
     };
     let mut waiting: Vec<_> = (0..4).map(|_| ask(&owner)).collect();
+    // a place taken by something else would leave one refused, and this waiting for it
+    let hit = Duration::from_secs(30);
     for _ in 0..4 {
-        hits.recv().await.unwrap();
+        tokio::time::timeout(hit, hits.recv()).await.expect("four are asked at once").unwrap();
     }
     assert_eq!(ask(&owner).await.unwrap(), 429);
     waiting.push(ask(&other));
-    hits.recv().await.unwrap();
+    tokio::time::timeout(hit, hits.recv()).await.expect("someone else has places of their own").unwrap();
+    // nor does another server of this process share them (each test has its own, with the same ids)
+    let second = TestServer::start_with(pool, |c| c.features.imports_allow_local = true).await;
+    let mut there = Client::new(&second.base);
+    there.login("olivia", &password("olivia")).await;
+    waiting.push(ask(&there));
+    tokio::time::timeout(hit, hits.recv()).await.expect("each server counts its own").unwrap();
     go.send(true).unwrap();
     for w in waiting {
         assert_eq!(w.await.unwrap(), 200);

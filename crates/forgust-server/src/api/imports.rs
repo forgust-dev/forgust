@@ -1,7 +1,7 @@
 //! Imports from GitLab, GitHub, Gitea and Forgejo (M5, ADR-0018).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -28,32 +28,36 @@ const SUGGEST_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Sources one person asks at once (all their forms): each may hold up to [`FORM_LIST`] in memory.
 const ASKS_PER_USER: usize = 4;
-/// Sources being asked, per user id (no entry: none).
-static ASKING: LazyLock<Mutex<HashMap<i64, usize>>> = LazyLock::new(Mutex::default);
+/// Sources being asked, per user id (no entry: none): one server's own ([`AppState`]).
+#[derive(Default)]
+pub struct Asks(Mutex<HashMap<i64, usize>>);
 
-/// One of its user's [`ASKS_PER_USER`], until dropped.
-struct Asking(i64);
-
-impl Asking {
-    fn start(p: &Principal) -> ApiResult<Asking> {
+impl Asks {
+    /// One of its user's [`ASKS_PER_USER`], until dropped.
+    fn start(&self, p: &Principal) -> ApiResult<Asking<'_>> {
         let user = p.direct_user().ok_or(ApiError::Unauthorized)?.id;
-        let mut all = ASKING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let n = all.entry(user).or_default();
         if *n >= ASKS_PER_USER {
             return Err(ApiError::TooMany("you are already waiting for answers from other servers: try again once they come".into()));
         }
         *n += 1;
-        Ok(Asking(user))
+        Ok(Asking { asks: self, user })
     }
 }
 
-impl Drop for Asking {
+struct Asking<'a> {
+    asks: &'a Asks,
+    user: i64,
+}
+
+impl Drop for Asking<'_> {
     fn drop(&mut self) {
-        let mut all = ASKING.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(n) = all.get_mut(&self.0) {
+        let mut all = self.asks.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(n) = all.get_mut(&self.user) {
             *n -= 1;
             if *n == 0 {
-                all.remove(&self.0);
+                all.remove(&self.user);
             }
         }
     }
@@ -134,7 +138,7 @@ pub struct Connected {
 /// Check the address and token, and say where projects can be listed from.
 #[utoipa::path(post, path = "/api/v1/imports/connect", request_body = ConnectBody, responses((status = 200, body = Connected)), tag = "imports")]
 pub async fn connect(State(state): State<AppState>, SignedIn(_, p): SignedIn, Json(req): Json<ConnectBody>) -> ApiResult<Json<Connected>> {
-    let _asking = Asking::start(&p)?;
+    let _asking = state.import_asks.start(&p)?;
     let (src, version) = open_checked(&state, req.source, &req.url, &req.token).await?;
     if req.token.trim().is_empty() {
         // anonymous: public projects of a user or group named by hand
@@ -166,7 +170,7 @@ pub async fn projects(
     SignedIn(_, p): SignedIn,
     Json(req): Json<ProjectsBody>,
 ) -> ApiResult<Json<Vec<SourceProject>>> {
-    let _asking = Asking::start(&p)?;
+    let _asking = state.import_asks.start(&p)?;
     if req.token.trim().is_empty() && req.owner.trim().is_empty() {
         return Err(ApiError::bad("without a token, name the user or group to list"));
     }
@@ -195,7 +199,7 @@ pub async fn lookup(
     SignedIn(_, p): SignedIn,
     Json(req): Json<LookupBody>,
 ) -> ApiResult<Json<SourceProject>> {
-    let _asking = Asking::start(&p)?;
+    let _asking = state.import_asks.start(&p)?;
     let path = import::project_path(req.source, &req.url, &req.path)
         .ok_or_else(|| ApiError::bad("give a path like owner/project, or the project's URL on this forge"))?;
     let (src, _) = open_checked(&state, req.source, &req.url, &req.token).await?;
@@ -228,7 +232,7 @@ pub struct Suggestions {
 #[utoipa::path(post, path = "/api/v1/imports/suggest", request_body = LookupBody, responses((status = 200, body = Suggestions)), tag = "imports")]
 pub async fn suggest(State(state): State<AppState>, SignedIn(_, p): SignedIn, Json(req): Json<LookupBody>) -> Json<Suggestions> {
     let ask = async {
-        let _asking = Asking::start(&p).ok()?;
+        let _asking = state.import_asks.start(&p).ok()?;
         let typed = import::typed(req.source, &req.path, !req.token.trim().is_empty())?;
         let src = import::connect(&state, req.source, &req.url, &req.token, FORM_LIST).await.ok()?;
         src.suggest(typed).await.inspect_err(|e| tracing::debug!(error = %e, "import: nothing to suggest")).ok()
@@ -313,7 +317,7 @@ pub async fn create(
         }
     }
     // check the address, version and token now rather than in the background
-    let _asking = Asking::start(&p0)?;
+    let _asking = state.import_asks.start(&p0)?;
     let (src, _) = open_checked(&state, source, &req.url, &req.token).await?;
     if !req.token.trim().is_empty() {
         src.whoami().await.map_err(source_error)?;
