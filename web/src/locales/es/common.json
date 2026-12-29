@@ -70,6 +70,7 @@
     "text": "Esta página no existe o no tienes acceso a ella."
   },
   "date_time": "{{day}}, {{time}}",
+  "weekday_time": "{{day}}, {{time}}",
   "tags": {
     "more_one": "Mostrar {{count}} tag más",
     "more_many": "Mostrar {{count}} de tags más",

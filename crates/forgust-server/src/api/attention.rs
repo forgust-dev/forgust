@@ -33,7 +33,7 @@ pub struct ProjectAttention {
     pub assigned_issues: i64,
     /// Open merge requests waiting for the viewer's review (none signed out).
     pub review_requests: i64,
-    /// Active schedules whose last pipeline failed, by their description (members who may push).
+    /// Active schedules whose last run failed, by their description (members who may push).
     pub failed_schedules: Vec<String>,
     /// The branches the viewer pushed in the last hours that no merge request follows and that
     /// bring something to the default branch, the latest first, two at most (those who may push).

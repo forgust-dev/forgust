@@ -1317,10 +1317,10 @@ async fn project_attention(pool: sqlx::PgPool) {
     assert_eq!((&a["assigned_issues"], &a["review_requests"], &a["failed_schedules"]), (&json!(0), &json!(0), &json!([])));
 
     // main's latest pipeline failed; a high finding on the default branch; production waits on
-    // a manual job; a schedule whose last run is that failed pipeline
-    let failed: i64 = sqlx::query_scalar("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status, workflow, workflow_file) VALUES ($1, 1000, 'main', 'abc', 'push', 'failed', 'ci', '.forgust/workflows/ci.yml') RETURNING id")
+    // a manual job; a schedule whose last run failed
+    sqlx::query("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status, workflow, workflow_file) VALUES ($1, 1000, 'main', 'abc', 'push', 'failed', 'ci', '.forgust/workflows/ci.yml')")
         .bind(proj)
-        .fetch_one(db)
+        .execute(db)
         .await
         .unwrap();
     sqlx::query("INSERT INTO security_findings (project_id, fingerprint, report_type, scanner, severity, title, rule_id, on_default) VALUES ($1, 'f1', 'sast', 'semgrep', 'high', 'Injection', 'r1', true)")
@@ -1341,12 +1341,25 @@ async fn project_attention(pool: sqlx::PgPool) {
         .execute(db)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO ci_pipeline_schedules (project_id, description, ref, cron, last_pipeline_id) VALUES ($1, 'Nightly', 'main', '0 3 * * *', $2)")
-        .bind(proj)
-        .bind(failed)
-        .execute(db)
-        .await
-        .unwrap();
+    // a pipeline for each of its workflows: the first one passed
+    let nightly: i64 = sqlx::query_scalar(
+        "INSERT INTO ci_pipeline_schedules (project_id, description, ref, cron) VALUES ($1, 'Nightly', 'main', '0 3 * * *') RETURNING id",
+    )
+    .bind(proj)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "WITH ran AS (INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status, workflow, workflow_file, schedule_id)
+           VALUES ($1, 1001, 'main', 'abc', 'schedule', 'success', 'docs', '.forgust/workflows/docs.yml', $2),
+                  ($1, 1002, 'main', 'abc', 'schedule', 'failed', 'ci', '.forgust/workflows/ci.yml', $2) RETURNING id)
+         UPDATE ci_pipeline_schedules SET last_pipeline_id = (SELECT min(id) FROM ran) WHERE id = $2",
+    )
+    .bind(proj)
+    .bind(nightly)
+    .execute(db)
+    .await
+    .unwrap();
     // three dated milestones, listed soonest first (the reader picks the next in their own days),
     // with what is left in each; an issue for dave, in the late one; dave asked to review
     let day = |n: i64| (chrono::Utc::now().date_naive() + chrono::Duration::days(n)).to_string();

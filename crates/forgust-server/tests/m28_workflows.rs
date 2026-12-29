@@ -1129,6 +1129,99 @@ async fn schedules_of_workflows(pool: sqlx::PgPool) {
     assert_eq!(left, [("Nightly", Some(".forgust/workflows/nightly.yml")), ("weekly", None)]);
 }
 
+/// Asked for in a time zone, a project's schedules say what each day around today holds, counted in
+/// runs (a pipeline for each workflow), how one fails, and that its branch is gone.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_schedule_around_today(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, ..) = project_runner(&owner, "forgust").await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", "on: manual\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n", "ci")
+        .await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main", "main:topic"]).await);
+    let base = format!("/api/v1/projects/{project}/pipeline_schedules");
+    let nightly = owner.ok_post(&base, json!({ "description": "Nightly", "ref": "main", "cron": "0 3 * * *" })).await;
+    let topic = owner.ok_post(&base, json!({ "description": "Topic", "ref": "topic", "cron": "0 * * * *" })).await;
+
+    let db = &srv.state.db;
+    // two days ago it passed; yesterday it ran at 03:00 (lint failed), then by hand (lint again); canceled since
+    let ran = [
+        (0, -2, 3, ["success", "success"]),
+        (1, -1, 3, ["success", "failed"]),
+        (2, -1, 4, ["success", "failed"]),
+        (3, -1, 5, ["canceled", "canceled"]),
+    ];
+    for (run, day, hour, statuses) in ran {
+        for (n, (workflow, status)) in ["build", "lint"].iter().zip(statuses).enumerate() {
+            sqlx::query(
+                "INSERT INTO ci_pipelines (id, project_id, iid, ref, sha, source, status, workflow, workflow_file, schedule_id, created_at)
+                 VALUES ($1, $2, $1, 'main', 'abc', 'schedule', $3, $4, $4 || '.yml', $5, date_trunc('day', now(), 'UTC') + make_interval(days => $6, hours => $7))",
+            )
+            .bind(1000 + run * 10 + n as i64)
+            .bind(project)
+            .bind(status)
+            .bind(workflow)
+            .bind(nightly["id"].as_i64())
+            .bind(day)
+            .bind(hour)
+            .execute(db)
+            .await
+            .unwrap();
+        }
+    }
+    sqlx::query("UPDATE ci_pipeline_schedules SET last_pipeline_id = 1030 WHERE id = $1")
+        .bind(nightly["id"].as_i64())
+        .execute(db)
+        .await
+        .unwrap();
+    for (name, status, key) in [("t", "success", "t"), ("fmt", "failed", "fmt"), ("clippy", "failed", "clippy")] {
+        sqlx::query("INSERT INTO ci_builds (pipeline_id, project_id, name, depth, status, spec) VALUES (1021, $1, $2, 0, $3, jsonb_build_object('forgust_workflow', jsonb_build_object('key', $4::text)))")
+            .bind(project)
+            .bind(name)
+            .bind(status)
+            .bind(key)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), ":topic"]).await);
+
+    let list = owner.ok_get(&format!("{base}?tz=UTC")).await;
+    let weeks = &list[0]["weeks"];
+    let days = weeks["days"].as_array().unwrap();
+    let today = chrono::Utc::now().date_naive();
+    assert_eq!((days.len(), &days[7]["date"]), (14, &json!(today)));
+    let count = |day: usize| (days[day]["runs"].as_i64().unwrap(), days[day]["failed"].as_i64().unwrap());
+    assert_eq!((count(4), count(5), count(6)), ((0, 0), (1, 0), (3, 2)), "{days:?}");
+    assert_eq!((&days[5]["last"]["status"], &days[5]["last"]["pipeline_iid"]), (&json!("success"), &json!(1001)));
+    assert_eq!((&days[6]["last"]["status"], &days[4]["last"]), (&json!("canceled"), &json!(null)));
+    for (day, ahead) in days[8..].iter().zip(1..) {
+        let at = (today + chrono::Days::new(ahead)).and_hms_opt(3, 0, 0).unwrap().and_utc();
+        assert_eq!((day["planned"].as_i64(), day["next_at"].as_str().unwrap().parse()), (Some(1), Ok(at)));
+    }
+    assert_eq!(weeks["last"]["pipeline_iid"], 1031, "its last run, canceled");
+    // what was canceled says nothing of it
+    let failing = &weeks["failing"];
+    assert_eq!(
+        (&failing["times"], &failing["pipeline_iid"], &failing["job"], &failing["more"]),
+        (&json!(2), &json!(1021), &json!("fmt"), &json!(1))
+    );
+    assert!(failing["job_id"].is_number());
+
+    let gone = &list[1]["weeks"];
+    assert_eq!((&list[1]["id"], &gone["ref_gone"], &weeks["ref_gone"]), (&topic["id"], &json!(true), &json!(false)));
+    assert!(gone["days"].as_array().unwrap().iter().all(|d| d["planned"] == 0), "{gone}");
+    assert_eq!((&gone["last"], &gone["failing"]), (&json!(null), &json!(null)));
+
+    // passed since: nothing to say; and only a list asked for in a zone says all this
+    sqlx::query("UPDATE ci_pipelines SET status = 'success' WHERE id >= 1030").execute(db).await.unwrap();
+    assert_eq!(owner.ok_get(&format!("{base}?tz=Europe/Paris")).await[0]["weeks"]["failing"], json!(null));
+    assert!(owner.ok_get(&base).await[0].get("weeks").is_none());
+    assert_eq!(owner.get(&format!("{base}?tz=Mars/Olympus")).await.0, 400);
+}
+
 /// Reopening a merge request starts the workflows that listen for it.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_reopened_merge_request_starts_its_workflows(pool: sqlx::PgPool) {

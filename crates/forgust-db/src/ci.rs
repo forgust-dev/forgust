@@ -1394,9 +1394,9 @@ pub async fn last_jobs(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branc
     .await
 }
 
-/// The jobs of a pipeline that failed (their latest attempts), but those allowed to: each as
-/// [`last_jobs`] tells it, in the pipeline's order.
-pub async fn failed_jobs(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Vec<LastJob>> {
+/// The jobs of these pipelines that failed (their latest attempts), but those allowed to: each as
+/// [`last_jobs`] tells it, in its pipeline's order.
+pub async fn failed_jobs(e: impl PgExecutor<'_>, pipelines: &[i64]) -> Result<Vec<LastJob>> {
     sqlx::query_as!(
         LastJob,
         r#"SELECT b.id, j.key AS "key!", b.name, b.status, b.allow_failure, b.started_at, b.finished_at,
@@ -1406,9 +1406,9 @@ pub async fn failed_jobs(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Vec
              JOIN ci_pipelines p ON p.id = b.pipeline_id AND p.workflow IS NOT NULL AND p.workflow_file IS NOT NULL
              LEFT JOIN ci_job_definitions d ON d.id = b.definition_id
             CROSS JOIN LATERAL (SELECT coalesce(b.spec, d.spec) -> 'forgust_workflow' ->> 'key' AS key) j
-            WHERE b.pipeline_id = $1 AND NOT b.retried AND b.status = 'failed' AND NOT b.allow_failure AND j.key IS NOT NULL
-            ORDER BY b.depth, b.id"#,
-        pipeline_id
+            WHERE b.pipeline_id = ANY($1) AND NOT b.retried AND b.status = 'failed' AND NOT b.allow_failure AND j.key IS NOT NULL
+            ORDER BY b.pipeline_id, b.depth, b.id"#,
+        pipelines
     )
     .fetch_all(e)
     .await
@@ -2459,13 +2459,115 @@ pub async fn schedules(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Sc
     .await
 }
 
-/// The descriptions of a project's active schedules whose last pipeline failed, in one query.
+/// The descriptions of a project's active schedules whose last run failed, in one query: a run
+/// is a pipeline for each of its workflows, `last_pipeline_id` the first of them.
 pub async fn failed_schedules(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<String>> {
     sqlx::query_scalar!(
         r#"SELECT s.description FROM ci_pipeline_schedules s
-           JOIN ci_pipelines p ON p.id = s.last_pipeline_id
-           WHERE s.project_id = $1 AND s.active AND p.status = 'failed'
+           WHERE s.project_id = $1 AND s.active
+             AND EXISTS (SELECT 1 FROM ci_pipelines p WHERE p.schedule_id = s.id AND p.id >= s.last_pipeline_id AND p.status = 'failed')
            ORDER BY s.id"#,
+        project_id
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// A pipeline of the last run a schedule had on a day, and all that ran that day ([`schedule_days`]).
+pub struct DayRun {
+    pub schedule_id: i64,
+    /// Which of the days asked about, from 1.
+    pub day: i32,
+    pub id: i64,
+    pub iid: i64,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    /// How many times it ran that day, and how many of these failed.
+    pub runs: i64,
+    pub failed: i64,
+}
+
+/// What a project's schedules did on each of the days that start at `days` (the last one goes on to
+/// now). A run makes a pipeline for each workflow: the first of the day of each are its first run,
+/// and so on; it failed when one of them did. Each day tells the pipelines of its last.
+pub async fn schedule_days(e: impl PgExecutor<'_>, project_id: i64, days: &[DateTime<Utc>]) -> Result<Vec<DayRun>> {
+    sqlx::query_as!(
+        DayRun,
+        r#"WITH pipelines AS (
+             SELECT p.schedule_id, d.day, p.id, p.iid, p.status, p.created_at,
+                    row_number() OVER (PARTITION BY p.schedule_id, d.day, p.workflow_file ORDER BY p.id) AS run
+               FROM ci_pipelines p
+              CROSS JOIN LATERAL (SELECT width_bucket(p.created_at, $2::timestamptz[]) AS day) d
+              WHERE p.project_id = $1 AND p.schedule_id IS NOT NULL AND p.created_at >= ($2::timestamptz[])[1]
+           ), runs AS (
+             SELECT schedule_id, day, run, bool_or(status = 'failed') AS failed FROM pipelines GROUP BY schedule_id, day, run
+           ), days AS (
+             SELECT schedule_id, day, count(*) AS runs, count(*) FILTER (WHERE failed) AS failed FROM runs GROUP BY schedule_id, day
+           )
+           SELECT p.schedule_id AS "schedule_id!", p.day AS "day!", p.id AS "id!", p.iid AS "iid!", p.status AS "status!",
+                  p.created_at AS "created_at!", d.runs AS "runs!", d.failed AS "failed!"
+             FROM pipelines p JOIN days d ON d.schedule_id = p.schedule_id AND d.day = p.day AND d.runs = p.run
+            ORDER BY p.schedule_id, p.day, p.id"#,
+        project_id,
+        days
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// A pipeline of a schedule's last run ([`last_schedule_runs`]).
+pub struct LastRun {
+    pub schedule_id: i64,
+    pub id: i64,
+    pub iid: i64,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// The last run of each of a project's schedules, however old: a pipeline for each of its workflows.
+pub async fn last_schedule_runs(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<LastRun>> {
+    sqlx::query_as!(
+        LastRun,
+        r#"SELECT s.id AS schedule_id, p.id, p.iid, p.status, p.created_at
+             FROM ci_pipeline_schedules s
+             JOIN ci_pipelines p ON p.schedule_id = s.id AND p.id >= s.last_pipeline_id
+            WHERE s.project_id = $1
+            ORDER BY s.id, p.id"#,
+        project_id
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// A schedule that fails ([`failing_schedules`]).
+pub struct FailingSchedule {
+    pub schedule_id: i64,
+    /// The last pipeline that failed, and how many did since one last passed.
+    pub pipeline_id: i64,
+    pub pipeline_iid: i64,
+    pub times: i64,
+}
+
+/// A project's schedules that fail: how many times in a row, by the pipelines that ended (canceled
+/// ones say nothing), of the workflow of its last run that fails for longest. Told by the 1000
+/// newest of each: one that never passed is not read from its first day.
+pub async fn failing_schedules(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<FailingSchedule>> {
+    sqlx::query_as!(
+        FailingSchedule,
+        r#"WITH recent AS (
+             SELECT s.id AS schedule_id, p.id, p.iid, p.status, coalesce(p.workflow_file, '') AS file, p.id >= s.last_pipeline_id AS latest
+               FROM ci_pipeline_schedules s
+              CROSS JOIN LATERAL (SELECT * FROM ci_pipelines p WHERE p.schedule_id = s.id ORDER BY p.id DESC LIMIT 1000) p
+              WHERE s.project_id = $1
+           ), workflows AS (
+             SELECT schedule_id, file, coalesce(max(id) FILTER (WHERE status = 'success'), 0) AS passed
+               FROM recent GROUP BY schedule_id, file HAVING bool_or(latest)
+           )
+           SELECT DISTINCT ON (r.schedule_id) r.schedule_id AS "schedule_id!", max(r.id) AS "pipeline_id!", max(r.iid) AS "pipeline_iid!", count(*) AS "times!"
+             FROM recent r JOIN workflows w ON w.schedule_id = r.schedule_id AND w.file = r.file AND r.id > w.passed
+            WHERE r.status = 'failed'
+            GROUP BY r.schedule_id, r.file
+            ORDER BY r.schedule_id, count(*) DESC, max(r.id) DESC"#,
         project_id
     )
     .fetch_all(e)

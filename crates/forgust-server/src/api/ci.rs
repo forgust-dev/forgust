@@ -16,6 +16,7 @@ use utoipa::ToSchema;
 use super::{group_for, project_for};
 use crate::auth::authz::{self, GroupAction, ProjectAction, can_project};
 use crate::auth::{Admin, Principal, SignedIn, Viewer};
+use crate::ci::schedule::ScheduleWeeks;
 use crate::ci::{forgust_runner, pipeline as pl, trace};
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
@@ -1812,6 +1813,9 @@ pub struct ScheduleDto {
     pub schedule: forgust_db::ci::Schedule,
     pub variables: Vec<KeyValueOut>,
     pub last_pipeline: Option<(i64, String)>,
+    /// The days around today, in a list asked for in a time zone (`tz`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weeks: Option<ScheduleWeeks>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1865,6 +1869,7 @@ async fn schedule_dto(state: &AppState, s: forgust_db::ci::Schedule, owner: bool
     Ok(ScheduleDto {
         variables: variables.into_iter().map(|(key, value)| KeyValueOut { key, value }).collect(),
         last_pipeline,
+        weeks: None,
         schedule: s,
     })
 }
@@ -1936,20 +1941,35 @@ async fn schedule_input<'a>(
     })
 }
 
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct SchedulesQuery {
+    /// A time zone (`Europe/Paris`): each then says what it did and is still to do around today
+    /// (`weeks`), in the days of that zone.
+    pub tz: Option<String>,
+}
+
 /// The project's pipeline schedules; variable values only for their owner or a Maintainer (Developers).
-#[utoipa::path(get, path = "/api/v1/projects/{id}/pipeline_schedules", responses((status = 200, body = [ScheduleDto])), tag = "ci")]
+#[utoipa::path(get, path = "/api/v1/projects/{id}/pipeline_schedules", params(SchedulesQuery), responses((status = 200, body = [ScheduleDto])), tag = "ci")]
 pub async fn list_schedules(
     State(state): State<AppState>,
     SignedIn(_, p): SignedIn,
     Path(id): Path<String>,
+    Query(q): Query<SchedulesQuery>,
 ) -> ApiResult<Json<Vec<ScheduleDto>>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Push).await?;
+    let zone = q.tz.as_deref().map(crate::ci::schedule::zone).transpose().map_err(ApiError::BadRequest)?;
     let mut out = Vec::new();
     // Maintainer or not: asked once, and only when a schedule is someone
     // else's (an owner's own list causes no admin check, nor its audit)
     let mut maintainer: Option<bool> = None;
     let me = p.user().map(|u| u.id);
-    for s in cidb::schedules(&state.db, proj.id).await? {
+    let list = cidb::schedules(&state.db, proj.id).await?;
+    let mut weeks = match zone {
+        Some(zone) => crate::ci::schedule::weeks(&state, proj.id, &list, zone).await?,
+        None => Default::default(),
+    };
+    for s in list {
+        let weeks = weeks.remove(&s.id);
         let owner = if s.owner_id.is_some() && s.owner_id == me {
             true
         } else {
@@ -1958,7 +1978,7 @@ pub async fn list_schedules(
                 None => *maintainer.insert(can_project(&state, &p, ProjectAction::Admin, &proj).await?),
             }
         };
-        out.push(schedule_dto(&state, s, owner).await?);
+        out.push(ScheduleDto { weeks, ..schedule_dto(&state, s, owner).await? });
     }
     Ok(Json(out))
 }

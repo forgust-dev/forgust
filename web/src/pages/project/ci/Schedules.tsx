@@ -2,19 +2,19 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useQueries, useQuery, useQueryClient } from "../../../api/query";
-import { GitBranch, Pause, Pencil, Play, Plus, RotateCw, Trash2 } from "lucide-react";
-import { api, qs, refLink, type S } from "../../../api/client";
-import { ago, listed, moment, until } from "../../../words";
+import { keepPreviousData, useQuery, useQueryClient } from "../../../api/query";
+import { CalendarClock, ChevronRight, GitBranch, Pause, Pencil, Play, Plus, RotateCw, Trash2 } from "lucide-react";
+import { api, ApiError, qs, refLink, type S } from "../../../api/client";
+import { clock, dayName, inLocale, listed, moment, nextTime, until } from "../../../words";
 import { useSession } from "../../../session";
-import { Empty, ErrorBox, Field, Q, ListHead, StateBadge } from "../../../components/ui";
-import { Select } from "../../../components/controls";
+import { ErrorBox, Field, Q, ListHead, Spinner, StateBadge } from "../../../components/ui";
+import { RowActions, Select, type MenuItem } from "../../../components/controls";
 import { useToast } from "../../../shell/toast";
 import { useConfirm } from "../../../shell/dialog";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
 import type { Ctx } from "../Project";
-import { RunInputs, useRunInputs } from "./RunInputs";
-import { StatusIcon, statusWord } from "./Status";
+import { manualQuery, RunInputs, useRunInputs } from "./RunInputs";
+import { StatusIcon, statusWord, useMinute } from "./Status";
 import { useBranches } from "../Code";
 
 // for what is said outside a component: read as it is said, in the language chosen then
@@ -34,6 +34,7 @@ export function cadence(cron: string): string | null {
   const m = num(mi);
   const h = num(ho);
   const anyDay = dom === "*" && dow === "*";
+  if (anyDay && ho === "*" && (mi === "*" || mi === "*/1")) return say("cadence.minute");
   if (anyDay && ho === "*" && /^\*\/\d+$/.test(mi)) return say("cadence.minutes", { n: mi.slice(2) });
   if (anyDay && ho === "*" && m != null) return m === 0 ? say("cadence.hour") : say("cadence.hour_at", { minute: pad(m) });
   if (anyDay && m != null && /^\*\/\d+$/.test(ho)) return m ? say("cadence.hours_at", { n: ho.slice(2), minute: pad(m) }) : say("cadence.hours", { n: ho.slice(2) });
@@ -104,6 +105,15 @@ function zones(): string[] {
   }
 }
 
+/** A zone by one name: "Etc/UTC" is "UTC". */
+const zoneName = (zone: string) => {
+  try {
+    return new Intl.DateTimeFormat("en", { timeZone: zone }).resolvedOptions().timeZone;
+  } catch {
+    return zone;
+  }
+};
+
 const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: pad(h) }));
 /** Every 5 minutes, and the one a schedule already has if it falls between. */
 const minutes = (current: number) =>
@@ -111,9 +121,6 @@ const minutes = (current: number) =>
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const weekdays = () => [1, 2, 3, 4, 5, 6, 0].map((d) => ({ value: String(d), label: capital(say(`day.${DAYS[d]}`)) }));
 const monthdays = () => Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: ordinal(i + 1) }));
-
-/** How many of a schedule's latest runs its row shows. */
-const RUNS = 10;
 
 /** What a schedule runs, of its request. */
 type Runs = Pick<S["ScheduleBody"], "workflow" | "variables">;
@@ -230,11 +237,55 @@ function ScheduleForm({ ctx, form, setForm, error, onSave, onCancel }: { ctx: Ct
   );
 }
 
-/** A schedule, said in words: how often, on which branch, when next, and how it went lately. */
+/** A schedule as this page asks for it: with the days around today. */
+type Listed = S["ScheduleDto"] & { weeks: S["ScheduleWeeks"] };
+type Day = S["ScheduleDay"];
+
+/** Where today is among a schedule's days: 7 before it, 6 after. */
+const TODAY = 7;
+
+/** A day the server names (`2026-12-28`), by its place in the calendar. */
+const dateOf = (day: string) => {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d);
+};
+const dayWords = (at: Date) => inLocale(at, { weekday: "short", day: "numeric", month: "short" });
+
+/** How many, in a mark as wide as two figures. */
+const many = (n: number) => (n > 99 ? "99+" : n);
+
+/** What a day holds for a schedule: how its run went, into its pipeline (several: how many, in the tone of the
+ *  last one, amber when an earlier one failed), else a ring for what is planned, else a dot. */
+function DayMark({ ctx, d, today }: { ctx: Ctx; d: Day; today: boolean }) {
+  const { t } = useTranslation(["ci", "common"]);
+  const day = today ? capital(dayName(Date.now())) : dayWords(dateOf(d.date));
+  const at = (moment: string) => t("common:weekday_time", { day, time: clock(moment) });
+  const planned = d.planned > 1 ? t(d.planned > 99 ? "schedules.planned_most" : "schedules.planned_many", { day, count: d.planned }) : d.next_at ? t("schedules.planned", { when: at(d.next_at) }) : "";
+  if (!d.last) {
+    if (!planned) return <i className="sched-none" />;
+    return (
+      <span className="sched-planned" role="img" title={planned} aria-label={planned}>
+        {d.planned > 1 && many(d.planned)}
+      </span>
+    );
+  }
+  const { status, pipeline_iid, ran_at } = d.last;
+  const ran = d.runs > 1 ? t(d.failed > 0 ? "schedules.ran_failed" : "schedules.ran_many", { day, count: d.runs, failed: d.failed }) : t("schedules.ran", { when: at(ran_at), status: statusWord(status) });
+  const says = planned ? `${ran}\n${planned}` : ran;
+  const tone = status === "success" && d.failed > 0 ? "warn" : status;
+  return (
+    <Link to={`${ctx.web}/-/pipelines/${pipeline_iid}`} title={says} aria-label={says}>
+      {d.runs > 1 ? <span className={`sched-count st-${tone}`}>{many(d.runs)}</span> : <StatusIcon status={status} size={18} />}
+    </Link>
+  );
+}
+
+/** A schedule: when it runs, in words; its last week and its next, a day a column; when next. */
 function ScheduleRow({
   ctx,
   s,
-  runs,
+  now,
+  tz,
   onPlay,
   onToggle,
   onEdit,
@@ -242,103 +293,182 @@ function ScheduleRow({
   fresh = "",
 }: {
   ctx: Ctx;
-  s: S["ScheduleDto"];
+  s: Listed;
+  now: number;
+  /** the reader's time zone, which the days are in */
+  tz: string;
   /** " just-added" when it was just added or saved */
   fresh?: string;
-  runs: S["PipelineSummary"][];
   onPlay: () => void;
   onToggle: () => void;
   onEdit: () => void;
   onRemove: () => void;
 }) {
   const { t } = useTranslation(["ci", "common"]);
+  const { days, last, failing, ref_gone } = s.weeks;
   const words = cadence(s.cron);
   // without a name, it is called by when it runs: the sentence then does not say it twice
   const name = s.description || words || t("schedules.custom_name");
-  const said = words != null && !!s.description;
+  const next = s.active && !ref_gone ? s.next_run_at : null;
+  // one that runs seldom: its days say nothing of how it went
+  const before = last && !days.some((d) => d.last) ? last : null;
+  const file = s.workflow_file ?? s.workflow;
   return (
     <article className={`sched-row${s.active ? "" : " paused"}${fresh}`} aria-label={t("schedules.label", { name })}>
       <div className="sched-main">
         <div className="sched-name-line">
-          <h2 className="sched-name ellipsis">{name}</h2>
+          <h2 className="sched-name">{name}</h2>
           {!s.active && (
             <StateBadge tone="neutral" icon={Pause}>
               {t("schedules.paused")}
             </StateBadge>
           )}
         </div>
-        <p
-          className="sched-sentence"
-          title={`cron: ${s.cron}`} // not words: a cron line
+        <div
+          className="row-meta"
+          title={`cron: ${s.cron}\n${s.owner_username ? t("schedules.runs_as", { name: s.owner_username }) : t("schedules.runs_as_nobody")}`} // not words: a cron line
         >
           {words == null ? (
             <span>
               <Trans t={t} i18nKey="schedules.custom" components={{ code: <code>{s.cron}</code> }} />
             </span>
           ) : (
-            said && <span>{words}</span>
+            s.description && <span>{words}</span>
           )}
-          <span className="faint">{words == null || said ? `(${s.cron_timezone})` : t("schedules.zone", { zone: s.cron_timezone })}</span>
-          <span>{t("schedules.on")}</span>
-          <Link className="ref-chip small" to={refLink(ctx.web, "tree", s.ref)}>
-            <GitBranch size={11} /> {s.ref}
-          </Link>
-        </p>
-        <div className="row-meta">
-          {s.active ? (
-            s.next_run_at ? (
-              <span title={moment(s.next_run_at)}>{t("schedules.next", { when: until(s.next_run_at) })}</span>
-            ) : (
-              <span>{t("schedules.not_planned")}</span>
-            )
+          {zoneName(s.cron_timezone) !== zoneName(tz) && <span>{t("schedules.zone", { zone: s.cron_timezone })}</span>}
+          {ref_gone ? (
+            <span className="ref-chip small">
+              <GitBranch size={11} /> {s.ref}
+            </span>
           ) : (
-            <span>{t("schedules.paused_hint")}</span>
+            <Link className="ref-chip small" to={refLink(ctx.web, "tree", s.ref)}>
+              <GitBranch size={11} /> {s.ref}
+            </Link>
           )}
-          <span>{s.owner_username != null ? t("schedules.runs_as", { name: s.owner_username }) : t("schedules.runs_as_nobody")}</span>
-          {s.workflow && (
-            <span>
-              <Trans t={t} i18nKey="schedules.runs" components={{ a: <Link to={refLink(ctx.web, "blob", s.ref, s.workflow)}>{s.workflow}</Link> }} />
+          {file && (
+            <span title={file}>
+              <Trans t={t} i18nKey={s.workflow_file ? "schedules.from" : "schedules.runs"} components={{ a: <Link to={refLink(ctx.web, "blob", s.ref, file)}>{file.split("/").at(-1)}</Link> }} />
             </span>
           )}
-          {s.workflow_file && (
-            <span>
-              <Trans t={t} i18nKey="schedules.from" components={{ a: <Link to={refLink(ctx.web, "blob", s.ref, s.workflow_file)}>{s.workflow_file}</Link> }} />
-            </span>
-          )}
-          {runs.length > 0 && (
-            <span>
-              {t("schedules.last_runs")}{" "}
-              <span className="sched-dots">
-                {runs.map((p) => (
-                  <Link key={p.id} to={`${ctx.web}/-/pipelines/${p.iid}`} className={`st-${p.status}`} title={`#${p.iid} ${statusWord(p.status).toLowerCase()} · ${ago(p.created_at)}`}>
-                    <StatusIcon status={p.status} size={15} />
-                  </Link>
-                ))}
-              </span>
-            </span>
+          {before && (
+            <Link className="sched-before" to={`${ctx.web}/-/pipelines/${before.pipeline_iid}`}>
+              <StatusIcon status={before.status} size={14} /> {t("schedules.last_run", { when: dayName(Date.parse(before.ran_at), now) })}
+            </Link>
           )}
         </div>
+        {s.active && ref_gone && <p className="sched-wrong">{t("schedules.ref_gone", { ref: s.ref })}</p>}
+        {s.active && !ref_gone && failing && (
+          <p className="sched-wrong">
+            <Trans
+              t={t}
+              i18nKey="schedules.failing"
+              count={failing.times}
+              components={{ a: <Link to={failing.job_id != null ? `${ctx.web}/-/jobs/${failing.job_id}` : `${ctx.web}/-/pipelines/${failing.pipeline_iid}`}>{failing.job ?? `#${failing.pipeline_iid}`}</Link> }}
+            />
+            {failing.more > 0 && <span title={t("schedules.failing_more", { count: failing.more })}> +{failing.more}</span>}
+          </p>
+        )}
+        {s.owner_username == null && <p className="sched-wrong care">{s.workflow_file ? t("schedules.owner_gone", { ref: s.ref }) : t("schedules.owner_gone_edit")}</p>}
       </div>
-      <div className="sched-actions">
-        <button className="btn small" onClick={onPlay}>
-          <Play size={13} /> {t("run_now")}
-        </button>
-        {/* a workflow file's: changed in that file only */}
-        {!s.workflow_file && (
+      <ul className="sched-days" aria-label={t("schedules.days")}>
+        {days.map((d, i) => (
+          <li key={d.date} className={i === TODAY ? "today" : undefined} aria-hidden={(!d.last && !d.planned) || undefined}>
+            <DayMark ctx={ctx} d={d} today={i === TODAY} />
+          </li>
+        ))}
+      </ul>
+      <div className="sched-next" title={next ? moment(next) : undefined}>
+        {next ? (
           <>
-            <button className="btn small" onClick={onToggle}>
-              {s.active ? <Pause size={13} /> : <RotateCw size={13} />} {t(s.active ? "pause" : "resume")}
-            </button>
-            <button className="icon-btn" aria-label={t("schedules.edit_label")} title={t("common:actions.edit")} onClick={onEdit}>
-              <Pencil size={15} />
-            </button>
-            <button className="icon-btn" aria-label={t("schedules.delete")} title={t("common:actions.delete")} onClick={onRemove}>
-              <Trash2 size={15} />
-            </button>
+            <strong>{capital(nextTime(Date.parse(next), now))}</strong>
+            <span>{until(next)}</span>
           </>
+        ) : (
+          <span>{t("schedules.not_planned")}</span>
         )}
       </div>
+      <RowActions
+        name={name}
+        items={[
+          { label: t("run_now"), icon: <Play size={14} />, onSelect: onPlay },
+          // a workflow file's: changed in that file only
+          ...(s.workflow_file
+            ? []
+            : ([
+                { label: t(s.active ? "pause" : "resume"), icon: s.active ? <Pause size={14} /> : <RotateCw size={14} />, onSelect: onToggle },
+                { label: t("common:actions.edit"), icon: <Pencil size={14} />, onSelect: onEdit },
+                "separator",
+                { label: t("common:actions.delete"), icon: <Trash2 size={14} />, onSelect: onRemove, danger: true },
+              ] satisfies MenuItem[])),
+        ]}
+      />
     </article>
+  );
+}
+
+/** The days of the rows under it, a column each. */
+function DaysHead({ days }: { days: Day[] }) {
+  const { t } = useTranslation("ci");
+  return (
+    <div className="sched-head" aria-hidden>
+      <div className="sched-days">
+        {days.map((d, i) => (
+          <span key={d.date} className={i === TODAY ? "today" : undefined}>
+            {i === TODAY ? (
+              t("schedules.today")
+            ) : (
+              <>
+                <span className="wide">{inLocale(dateOf(d.date), { weekday: "short" })}</span>
+                <span className="letter">{inLocale(dateOf(d.date), { weekday: "narrow" })}</span>
+              </>
+            )}
+            <b>{dateOf(d.date).getDate()}</b>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The times to start from, for a project with no schedule yet. */
+const PRESETS = [
+  { id: "night", when: DEFAULT_WHEN },
+  { id: "monday", when: { ...DEFAULT_WHEN, repeat: "week", hour: 6 } },
+  { id: "month", when: { ...DEFAULT_WHEN, repeat: "month", hour: 8 } },
+] as const satisfies { id: string; when: When }[];
+
+/** None yet: a few times to start from, each the form filled. Where no workflow of the default branch runs by
+ *  hand, a schedule would have nothing to start: that, and how to have one. */
+function FirstSchedule({ ctx, onPick }: { ctx: Ctx; onPick: (when: When) => void }) {
+  const { t } = useTranslation("ci");
+  const branch = ctx.p.default_branch ?? "main";
+  const manual = useQuery({ ...manualQuery(ctx.p.id, branch), retry: false });
+  if (manual.isPending) return <Spinner />;
+  // refused for another reason than a branch that is not there yet, it says nothing of what the branch has
+  const none = manual.data ? !manual.data.length : manual.error instanceof ApiError && manual.error.status === 404;
+  return (
+    <div className="card sched-first">
+      <CalendarClock size={26} aria-hidden />
+      <h2>{t("schedules.none")}</h2>
+      <p>{none ? <Trans t={t} i18nKey="schedules.none_manual" values={{ branch }} components={{ code: <code /> }} /> : t("schedules.none_body")}</p>
+      {!none && (
+        <>
+          <div className="sched-presets">
+            {PRESETS.map(({ id, when }) => (
+              <button key={id} type="button" onClick={() => onPick(when)}>
+                <strong>{t(`schedules.preset.${id}`)}</strong>
+                <span>{t(`schedules.preset.${id}_when`, { day: ordinal(when.monthday), time: `${pad(when.hour)}:${pad(when.minute)}` })}</span>
+                <span className="muted small">{t(`schedules.preset.${id}_for`, { branch })}</span>
+                <ChevronRight size={16} aria-hidden />
+              </button>
+            ))}
+          </div>
+          <button className="btn" onClick={() => onPick(DEFAULT_WHEN)}>
+            <Plus size={14} /> {t("schedules.preset.other")}
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -349,7 +479,18 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
   const confirm = useConfirm();
   const { user } = useSession();
   const base = `/projects/${ctx.p.id}/pipeline_schedules`;
-  const q = useQuery({ queryKey: ["schedules", ctx.p.id], queryFn: () => api.get<S["ScheduleDto"][]>(base) });
+  // a browser without a configured zone reports one the server does not know
+  // (Etc/Unknown in containers): UTC then
+  const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tz = browserTz && zones().includes(browserTz) ? browserTz : "UTC";
+  const now = useMinute();
+  // with the pipelines, which are read again as one starts or ends; and past midnight, its days have moved
+  const q = useQuery({
+    queryKey: ["pipelines", ctx.p.id, "schedules", tz, new Date(now).toDateString()],
+    queryFn: () => api.get<Listed[]>(`${base}${qs({ tz })}`),
+    placeholderData: keepPreviousData,
+  });
+  const again = () => qc.invalidateQueries({ queryKey: ["pipelines", ctx.p.id, "schedules"] });
   useBranches(ctx, { later: true });
   const [form, setForm] = useState<Form | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -358,10 +499,8 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
     setForm(null);
     setError(null);
   };
-  // a browser without a configured zone reports one the server does not know
-  // (Etc/Unknown in containers): offer UTC then
-  const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const tz = browserTz && zones().includes(browserTz) ? browserTz : "UTC";
+  const add = (when: When) =>
+    setForm({ opened: Date.now(), description: "", ref: ctx.p.default_branch ?? "main", cron: cronOf(when), cron_timezone: tz, active: true, custom: false });
   const save = async (runs: Runs) => {
     if (!form) return;
     setError(null);
@@ -372,7 +511,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
       fresh.mark(id);
       toast.ok(t("schedules.saved"));
       close();
-      qc.invalidateQueries({ queryKey: ["schedules", ctx.p.id] });
+      again();
     } catch (err) {
       setError(err);
     }
@@ -381,7 +520,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
     try {
       const r = await api.post<{ pipeline_iid?: number }>(`${base}/${id}/play`);
       toast.ok(r.pipeline_iid ? t("schedules.started", { iid: r.pipeline_iid }) : t("schedules.nothing"));
-      qc.invalidateQueries({ queryKey: ["schedules", ctx.p.id] });
+      again();
     } catch (e) {
       toast.error(e);
     }
@@ -401,28 +540,18 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
     try {
       await api.put(`${base}/${s.id}`, { description: s.description, ref: s.ref, cron: s.cron, cron_timezone: s.cron_timezone, active: !s.active, variables: s.variables, workflow: s.workflow });
       toast.ok(t(s.active ? "schedules.was_paused" : "schedules.was_resumed"));
-      qc.invalidateQueries({ queryKey: ["schedules", ctx.p.id] });
+      again();
     } catch (e) {
       toast.error(e);
     }
   };
-  // each schedule's latest runs: the pipelines it started, however busy its branch
-  const ids = (q.data ?? []).map((s) => s.id);
-  const recent = useQueries({
-    queries: ids.map((id) => ({
-      queryKey: ["pipelines", ctx.p.id, "schedule-runs", id],
-      queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${ctx.p.id}/pipelines${qs({ schedule_id: id, per_page: RUNS })}`),
-      staleTime: 30_000,
-    })),
-  });
-  const runsOf = (s: S["ScheduleDto"]) => [...(recent[ids.indexOf(s.id)]?.data ?? [])].reverse();
   const remove = async (id: number) => {
     const name = q.data?.find((s) => s.id === id)?.description;
     const title = name ? t("schedules.delete_named", { name }) : t("schedules.delete_this");
     if (!(await confirm({ title, body: t("schedules.delete_body"), action: t("schedules.delete"), danger: true }))) return;
     try {
       await api.del(`${base}/${id}`);
-      qc.invalidateQueries({ queryKey: ["schedules", ctx.p.id] });
+      again();
     } catch (e) {
       toast.error(e);
     }
@@ -444,10 +573,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
   return (
     <div className="stack list-page">
       <ListHead title={t("schedules.title")} sub={t("schedules.sub")}>
-        <button
-          className="btn primary"
-          onClick={() => setForm({ opened: Date.now(), description: "", ref: ctx.p.default_branch ?? "main", cron: cronOf(DEFAULT_WHEN), cron_timezone: tz, active: true, custom: false })}
-        >
+        <button className="btn primary" onClick={() => add(DEFAULT_WHEN)}>
           <Plus size={14} /> {t("schedules.add")}
         </button>
       </ListHead>
@@ -457,11 +583,12 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
       <Q q={q}>
         {(list) =>
           list.length === 0 ? (
-            <Empty>{t("schedules.empty")}</Empty>
+            <FirstSchedule ctx={ctx} onPick={add} />
           ) : (
             <div className="sched-list">
+              <DaysHead days={list[0].weeks.days} />
               {list.map((s) => (
-                <ScheduleRow key={s.id} ctx={ctx} s={s} runs={runsOf(s)} onPlay={() => play(s.id)} onToggle={() => toggle(s)} onEdit={() => edit(s)} onRemove={() => remove(s.id)} fresh={fresh.fresh(s.id)} />
+                <ScheduleRow key={s.id} ctx={ctx} s={s} now={now} tz={tz} onPlay={() => play(s.id)} onToggle={() => toggle(s)} onEdit={() => edit(s)} onRemove={() => remove(s.id)} fresh={fresh.fresh(s.id)} />
               ))}
             </div>
           )

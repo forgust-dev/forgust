@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle2, ChevronsRight, CircleDashed, CircleSlash, Clock, Loader2, PauseCircle, PlayCircle, TriangleAlert, XCircle } from "lucide-react";
 import i18next from "i18next";
@@ -130,6 +130,16 @@ const never = () => () => {};
 
 /** The server's time in whole seconds, each second while something is `live`; 0 when nothing is. */
 export const useNow = (live: boolean) => useSyncExternalStore(live ? everySecond : never, () => (live ? Math.floor(serverNow() / 1000) : 0));
+
+/** The time, again each minute: a page left open goes from a day to the next. */
+export function useMinute() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setNow(Date.now()), 60_050 - (Date.now() % 60_000));
+    return () => window.clearTimeout(timer);
+  }, [now]);
+  return now;
+}
 
 /**
  * A pipeline or a job, timed: `duration` is what the server had counted when it answered. A job

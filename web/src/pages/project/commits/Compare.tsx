@@ -12,8 +12,9 @@ import { usePageTitle } from "../../../shell/title";
 import { RefField, useBranches, useTags } from "../Code";
 import { PagedDiff } from "../Diff";
 import type { Ctx } from "../Project";
+import { useMinute } from "../ci/Status";
 import { Flow, Older, OtherWay } from "./Flow";
-import { inHundreds, useBlocks, useCompared, useGraphLive, useLastVisit, useLine, useMinute, useSignaturesOf, useStatuses, useUnfolding } from "./queries";
+import { inHundreds, useBlocks, useCompared, useGraphLive, useLastVisit, useLine, useSignaturesOf, useStatuses, useUnfolding } from "./queries";
 import { lineOf } from "./rows";
 
 /** `/-/compare/<from>...<to>`: what `to` has that `from` has not, its commits then its code (`?view=changes`).

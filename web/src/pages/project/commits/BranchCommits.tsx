@@ -10,9 +10,10 @@ import { RefPicker } from "../Code";
 import { CompareButton } from "../History";
 import { useLiveUpdates } from "../mrQueries";
 import type { Ctx } from "../Project";
+import { useMinute } from "../ci/Status";
 import { Flow, Older } from "./Flow";
 import { askCard, OpenCard } from "./OpenCard";
-import { inHundreds, useBlocks, useGraphLive, useLanding, useLastVisit, useLine, useLooked, useMinute, useMrBlocksOf, useOpen, useSignaturesOf, useStatuses, useUnfolding } from "./queries";
+import { inHundreds, useBlocks, useGraphLive, useLanding, useLastVisit, useLine, useLooked, useMrBlocksOf, useOpen, useSignaturesOf, useStatuses, useUnfolding } from "./queries";
 import { lineOf } from "./rows";
 
 type View = "list" | "tree";

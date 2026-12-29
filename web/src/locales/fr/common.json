@@ -10,6 +10,7 @@
   "undo": "Annuler",
   "just_now": "à l’instant",
   "date_time": "le {{day}} à {{time}}",
+  "weekday_time": "{{day}} à {{time}}",
   "not_found": {
     "title": "Page introuvable",
     "text": "Cette page n’existe pas, ou vous n’y avez pas accès."

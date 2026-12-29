@@ -424,6 +424,10 @@ jobs:
       await page.getByRole("option", { name: option, exact: true }).click();
     };
     const row = (name: string) => page.getByRole("article", { name: `Schedule ${name}` });
+    const act = async (name: string, action: string) => {
+      await row(name).getByRole("button", { name: `Actions for ${name}` }).click();
+      await page.getByRole("menuitem", { name: action }).click();
+    };
     const saved = async (name: string) => {
       await expect(win).toHaveCount(0);
       const list = (await api("get", schedules)) as { description: string; workflow?: string | null; active: boolean; variables: unknown[] }[];
@@ -438,18 +442,18 @@ jobs:
     await win.getByRole("button", { name: "Add schedule" }).click();
     const file = ".forgust/workflows/nightly.yml";
     expect(await saved("New")).toEqual({ workflow: file, active: true, variables: [{ key: "target", value: "production" }] });
-    await expect(row("New")).toContainText(`runs ${file}`);
+    await expect(row("New")).toContainText("runs nightly.yml");
     // paused, it keeps what it runs; edited, its inputs are its fields, not variables
-    await row("New").getByRole("button", { name: "Pause" }).click();
+    await act("New", "Pause");
     await expect(row("New")).toContainText("Paused");
-    await row("New").getByRole("button", { name: "Edit schedule" }).click();
+    await act("New", "Edit");
     await expect(win.getByRole("combobox", { name: "target" })).toContainText("production");
     await expect(win.getByLabel("Variable name")).toHaveCount(0);
     await win.getByRole("checkbox", { name: "dry-run" }).uncheck();
     await win.getByRole("button", { name: "Save" }).click();
     expect(await saved("New")).toEqual({ workflow: file, active: false, variables: [{ key: "target", value: "production" }, { key: "dry-run", value: "false" }] });
     // the old one still runs them all, its variables as they were, until one is chosen
-    await row("Old").getByRole("button", { name: "Edit schedule" }).click();
+    await act("Old", "Edit");
     await expect(win.getByRole("combobox", { name: "Workflow" })).toContainText("All that run by hand");
     await expect(win.getByLabel("Variable name")).toHaveCount(2);
     // edited before its workflow is chosen, a variable is still its input
@@ -463,7 +467,7 @@ jobs:
     // a value its workflow no longer takes is to choose again, even with a default
     const push = (message: string, action: object) => api("post", `/projects/${project.id}/repository/commits`, { branch: "main", commit_message: message, actions: [action] });
     await push("Other targets", { action: "update", file_path: file, content: nightly.replace("production], required: true", "preprod], default: preprod") });
-    await row("New").getByRole("button", { name: "Edit schedule" }).click();
+    await act("New", "Edit");
     await expect(win.getByText("It was saved with “production”")).toBeVisible();
     await expect(win.getByRole("button", { name: "Save" })).toBeDisabled();
     await pick("target", "preprod");
@@ -472,14 +476,14 @@ jobs:
     await expect(win).toHaveCount(0);
     // its workflow gone: said, and no other in its place
     await push("No nightly", { action: "delete", file_path: file });
-    await row("New").getByRole("button", { name: "Edit schedule" }).click();
+    await act("New", "Edit");
     await expect(win.getByText(`${file} does not run by hand on this branch`)).toBeVisible();
     // one workflow left: all of them can still be chosen, and it taken back
     await pick("Workflow", "Docs");
     await pick("Workflow", "All that run by hand");
     await win.getByRole("button", { name: "Cancel" }).click();
     await expect(win).toHaveCount(0);
-    await row("New").getByRole("button", { name: "Edit schedule" }).click();
+    await act("New", "Edit");
     await expect(win.getByRole("combobox", { name: "Workflow" })).toContainText(file);
     await win.getByRole("button", { name: "Save" }).click();
     expect((await saved("New")).workflow).toBe(file);
@@ -501,8 +505,9 @@ test("schedules", async ({ page }) => {
   // a row, in words; its cron line in the sentence's title
   const row = page.getByRole("article", { name: "Schedule Nightly e2e" }).first();
   await expect(row).toContainText("Every weekday at 03:00");
-  await expect(row.locator(".sched-sentence")).toHaveAttribute("title", "cron: 0 3 * * 1-5");
-  await row.getByRole("button", { name: "Delete schedule" }).click();
+  await expect(row.locator(".row-meta")).toHaveAttribute("title", /^cron: 0 3 \* \* 1-5\nruns as /);
+  await row.getByRole("button", { name: "Actions for Nightly e2e" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete schedule" }).click();
   await expect(page.getByRole("article", { name: "Schedule Nightly e2e" })).toHaveCount(0);
 });

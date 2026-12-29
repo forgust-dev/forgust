@@ -8078,64 +8078,276 @@ button.time-part:hover {
   font-weight: 600;
 }
 
-/* pipeline schedules, one row each, said in words (ci/Schedules.tsx) */
+/* pipeline schedules (ci/Schedules.tsx): a row each, the days around today across it, one under the other */
 .sched-list {
+  container: scheds / inline-size;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--bg);
-  overflow: hidden;
+  /* not hidden: the days' names stay under the top bar as the rows go by */
+  overflow: clip;
+}
+.sched-head,
+.sched-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 532px 136px 32px;
+  align-items: center;
+  gap: 0 16px;
+  padding: 0 16px;
 }
 .sched-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 16px;
-  padding: 14px 16px;
+  min-height: 72px;
+}
+.sched-row + .sched-row {
   border-top: 1px solid var(--border);
 }
-.sched-row:first-child {
-  border-top: 0;
+.sched-head {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: 1;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
 }
-.sched-row.paused {
-  background: var(--bg-subtle);
+.sched-head > .sched-days {
+  grid-column: 2;
 }
 .sched-main {
-  display: flex;
-  flex: 1 1 320px;
-  flex-direction: column;
-  gap: 5px;
   min-width: 0;
+  padding: 11px 0;
 }
 .sched-name-line {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
 }
 .sched-name {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 15px;
   font-weight: 600;
 }
-.sched-sentence {
-  display: flex;
-  flex-wrap: wrap;
+.sched-before {
+  display: inline-flex;
   align-items: center;
-  gap: 4px 6px;
+  gap: 5px;
+}
+/* what keeps it from its work */
+.sched-wrong {
+  margin: 4px 0 0;
+  color: var(--danger);
+  font-size: 13px;
+}
+.sched-wrong.care {
+  color: var(--warn);
+}
+.sched-wrong a {
+  color: inherit;
+  font: 12.5px var(--mono);
+  font-variant-ligatures: none;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+/* a column a day, today's tinted from the top to the bottom */
+.sched-days {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sched-days > * {
+  display: grid;
+  place-content: center;
+  place-items: center;
+}
+.sched-days > .today {
+  background: var(--bg-hover);
+}
+.sched-days > li > a {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+.sched-days > li:has(> a) {
+  place-content: stretch;
+}
+.sched-days a:hover {
+  background: var(--row-hover);
+}
+.sched-head > .sched-days {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 17px;
+}
+.sched-head > .sched-days > * {
+  padding: 6px 0;
+  white-space: nowrap;
+}
+.sched-head b {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.sched-count,
+.sched-planned {
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.sched-count {
+  background: var(--tone-soft);
+}
+.sched-planned {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text-faint) 55%, transparent);
+  color: var(--text-muted);
+}
+.sched-planned:empty {
+  min-width: 15px;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+}
+.sched-none {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+.sched-next {
+  display: grid;
+  gap: 1px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.sched-next strong {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.sched-row.paused :is(.sched-name, .sched-days) {
+  opacity: 0.55;
+}
+/* its days under it, where they have no room beside its name */
+@container scheds (max-width: 979px) {
+  .sched-head,
+  .sched-row {
+    grid-template: "main next acts" auto "days days days" 38px / minmax(0, 1fr) 136px 32px;
+  }
+  .sched-head {
+    grid-template-rows: 0 auto;
+  }
+  .sched-days {
+    grid-area: days;
+  }
+  .sched-head > .sched-days {
+    grid-column: 1 / -1;
+  }
+}
+@container scheds (max-width: 559px) {
+  .sched-row {
+    grid-template: "main acts" auto "days days" 40px "next next" auto / minmax(0, 1fr) 32px;
+  }
+  .sched-next {
+    grid-area: next;
+    grid-auto-flow: column;
+    justify-content: start;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 0 12px;
+  }
+  .sched-count,
+  .sched-planned:not(:empty) {
+    min-width: 21px;
+    padding: 0 1px;
+    font-size: 10.5px;
+  }
+  /* a day's initial, where its first letters would touch */
+  .sched-head .wide {
+    display: none;
+  }
+  .sched-head > .sched-days > .today {
+    font-size: 10px;
+  }
+}
+@container scheds (min-width: 560px) {
+  .sched-head .letter {
+    display: none;
+  }
+}
+/* none yet: a few times to start from */
+.sched-first {
+  container: sched-first / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 10px;
+  padding: 34px 22px;
+  text-align: center;
+}
+.sched-first > * {
   margin: 0;
 }
-.sched-dots {
-  display: inline-flex;
-  gap: 2px;
-  vertical-align: -3px;
+.sched-first > h2 {
+  font-size: 19px;
 }
-.sched-dots a {
-  display: inline-flex;
+.sched-first > p {
+  max-width: 640px;
+  color: var(--text-muted);
+  text-wrap: balance;
 }
-.sched-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.sched-presets {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  max-width: 860px;
+  margin: 12px 0;
+}
+/* the three side by side, or one under the other: never two and one */
+@container sched-first (min-width: 520px) {
+  .sched-presets {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.sched-presets > button {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  padding: 15px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sched-presets > button:hover {
+  border-color: var(--border-strong);
+  background: var(--row-hover);
+}
+.sched-presets > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.sched-presets strong {
+  padding-right: 20px;
+}
+.sched-presets svg {
+  position: absolute;
+  top: 17px;
+  right: 13px;
+  color: var(--text-muted);
 }
 /* the form (in its window): when it runs, as a sentence of fields */
 .sched-when {
