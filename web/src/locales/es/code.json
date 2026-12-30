@@ -328,6 +328,7 @@
     "source_code": "Código fuente",
     "environments": "Desplegada en",
     "live_since": "activa desde {{when}}",
+    "replaced": "{{when}}, ya sustituida",
     "since": "Desde {{tag}}",
     "see_changes": "Ver los cambios",
     "older": "Versión anterior: {{tag}}",

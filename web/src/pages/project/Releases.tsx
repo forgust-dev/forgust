@@ -58,7 +58,7 @@ const listOf = (ctx: Ctx, page: number) =>
     queryFn: () => api.get<Release[]>(`/projects/${ctx.p.id}/releases${qs({ details: true, per_page: PER_PAGE, page })}`),
   });
 const releaseOf = (ctx: Ctx, tag: string) =>
-  queryOptions({ queryKey: ["releases", ctx.p.id, tag], queryFn: () => api.get<S["ReleaseDetail"]>(`/projects/${ctx.p.id}/releases/${enc(tag)}${qs({ details: true })}`) });
+  queryOptions({ queryKey: ["releases", ctx.p.id, "one", tag], queryFn: () => api.get<S["ReleaseDetail"]>(`/projects/${ctx.p.id}/releases/${enc(tag)}${qs({ details: true })}`) });
 
 /** Delete a release, once asked: true when it is gone. */
 function useDelete(ctx: Ctx) {
@@ -218,7 +218,9 @@ function Reached({ ctx, r }: { ctx: Ctx; r: Release }) {
           const next = e.next && NEXT[e.next];
           const since = e.since && dayTime(Date.parse(e.since));
           const live = e.here && since && runs.has(e.id);
-          const says = live ? t("releases.live_since", { when: since }) : e.here ? since : next ? t(`common:${next.says}`) : e.until ? t("common:reach.rolled_back", { when: dayTime(Date.parse(e.until)) }) : t("common:reach.not_yet");
+          // there, and what runs there now is newer
+          const replaced = e.here && since && t("releases.replaced", { when: since });
+          const says = live ? t("releases.live_since", { when: since }) : e.here ? replaced : next ? t(`common:${next.says}`) : e.until ? t("common:reach.rolled_back", { when: dayTime(Date.parse(e.until)) }) : t("common:reach.not_yet");
           const tone = live ? "ok" : e.here ? undefined : (next?.tone ?? (!next && e.until ? "warn" : undefined));
           return (
             <li key={e.id} className={e.here ? undefined : "not"}>

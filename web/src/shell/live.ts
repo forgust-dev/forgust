@@ -136,8 +136,8 @@ export function useCiLive(pid: number) {
         // what the menu's notes say (a failed pipeline or schedule run, production)
         for (const key of ["pipelines", "pipeline", "pipeline-broken", "job", "commit-statuses", "mr-pipelines", "mr-tests", "mr-coverage", "mr-coverage-change", "map-ci", "map-broken", "folder-block", "environments", "environment", "reach", "attention"])
           qc.invalidateQueries({ queryKey: [key, pid] });
-        // the environments that run each release
-        qc.invalidateQueries({ queryKey: ["releases", pid, "list"] });
+        // the environments that run each release, on their page and on its own
+        for (const of of ["list", "one"]) qc.invalidateQueries({ queryKey: ["releases", pid, of] });
       }, 250),
     );
   });

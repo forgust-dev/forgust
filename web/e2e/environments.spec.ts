@@ -122,7 +122,7 @@ test("what runs in production, what the next deployment brings, and the way back
     // back to the first one: what goes is said before
     await deployments.nth(1).getByRole("button", { name: "Roll back to it" }).click();
     await expect(asked).toContainText(`Roll back production to ${first}?`);
-    await expect(asked).toContainText("7 commits will no longer be in production:");
+    await expect(asked).toContainText("7 commits will no longer be in production, but stay in the repository:");
     await expect(asked.locator(".change-title > a")).toHaveText(titles.slice(0, 3));
     await expect(asked.getByRole("link", { name: "And more: see all 7 commits", exact: true })).toHaveAttribute("href", all);
     await asked.getByRole("button", { name: "Cancel" }).click();
@@ -172,7 +172,7 @@ test("what runs in production, what the next deployment brings, and the way back
     await runner.finish(await runner.next(), "success");
     await expect(card).toHaveCount(0);
     await expect(third).toHaveCount(0);
-    await page.getByRole("button", { name: "1 other that never ran" }).click();
+    await page.getByRole("button", { name: "1 other deployment that never ran" }).click();
     await expect(third).toContainText("waits to be deployed");
   } finally {
     runner.close();
@@ -184,7 +184,7 @@ test("the way to production: where what waits runs already, and one card that as
   test.slow();
   const job = (name: string, more = "") => `  ${name}: { environment: ${name}, steps: [{ run: make deploy }]${more} }\n`;
   const ci = `on: { push: { branches: [main] } }\ndefaults: { image: alpine, runs-on: [e2e-way] }\njobs:\n${job("staging")}${job("production", ", when: manual, needs: [staging]")}`;
-  const { project, web, api, git, remove } = await freshProject(page, "way", { ".forgust/workflows/ci.yml": ci });
+  const { project, web, api, git, commit, remove } = await freshProject(page, "way", { ".forgust/workflows/ci.yml": ci });
   const { token } = await api("post", `/projects/${project.id}/runners`, { description: "e2e way", tags: ["e2e-way"], run_untagged: false });
   const runner = await FakeForgustRunner.start(page.request, E2E_URL, token);
   const [staging, production] = ["staging", "production"].map((name) => page.getByRole("region", { name: `Environment ${name}` }));
@@ -207,6 +207,16 @@ test("the way to production: where what waits runs already, and one card that as
     await twoDaysApart(page);
     await page.reload();
     await expect(page.locator(".env-lane-name")).toHaveText(["production", "staging"]);
+
+    // a release says who runs it, and where a newer version took its place, while its page is open
+    await api("post", `/projects/${project.id}/releases`, { tag_name: "v1.0.0", ref: "main", name: "The first one" });
+    await page.goto(`${web}/-/releases/v1.0.0`);
+    const places = page.getByRole("region", { name: "Deployed to" }).getByRole("listitem");
+    await expect(places).toHaveText([/^staging ?live since today \d\d:\d\d$/, /^production ?live since today \d\d:\d\d$/]);
+    commit("feat: a second way", { "way.txt": "second" });
+    git("push", "-q", "origin", "main");
+    await runner.finish(await runner.next(), "success");
+    await expect(places).toHaveText([/^staging ?today \d\d:\d\d, replaced since$/, /^production ?live since today \d\d:\d\d$/]);
   } finally {
     runner.close();
     await remove();
