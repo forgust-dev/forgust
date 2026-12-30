@@ -35,9 +35,9 @@ export function comingOf(d: Deployment | null | undefined, toStart: boolean): Co
   if (d.status === "created" || d.status === "blocked") return toStart ? "waits" : "queued";
 }
 
-/** What each says; its version in a tag of its own (`Trans`), which a tip leaves out. */
+/** What each says; its version in a tag of its own (`Trans`), which a tip leaves out (`untagged`). */
 export const COMING = { waits: "env.waits", queued: "env.is_queued", runs: "env.is_deploying", failed: "env.did_fail" } as const satisfies Record<Coming, string>;
-export const untagged = (said: string) => said.replace(/<\/?\w+>/g, "");
+export const untagged = (said: string) => said.replaceAll("<v>", "").replaceAll("</v>", "");
 
 /** A link to an environment's site, when it is a web address. */
 export const siteOf = (e: Env) => (e.external_url && /^https?:\/\//i.test(e.external_url) ? e.external_url : null);

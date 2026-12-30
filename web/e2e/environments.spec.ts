@@ -217,6 +217,10 @@ test("the way to production: where what waits runs already, and one card that as
     git("push", "-q", "origin", "main");
     await runner.finish(await runner.next(), "success");
     await expect(places).toHaveText([/^staging ?today \d\d:\d\d, replaced since$/, /^production ?live since today \d\d:\d\d$/]);
+
+    // over the last weeks, what waits is an icon, which says it in its tip
+    await page.goto(`${web}/-/environments`);
+    await expect(page.locator(".env-lane-next")).toHaveAccessibleName(`${git("rev-parse", "HEAD").slice(0, 8)} waits to be deployed`);
   } finally {
     runner.close();
     await remove();
