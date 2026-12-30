@@ -198,7 +198,7 @@
   "reach": {
     "not_yet": "aún no",
     "rolled_back": "revertido {{when}}",
-    "to_start": "espera a que alguien lo inicie",
+    "to_start": "espera su despliegue",
     "queued": "en cola",
     "deploying": "desplegándose",
     "failed": "el despliegue falló",

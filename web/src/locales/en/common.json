@@ -347,7 +347,7 @@
   "reach": {
     "not_yet": "not yet",
     "rolled_back": "rolled back {{when}}",
-    "to_start": "waits to be started",
+    "to_start": "waits to be deployed",
     "queued": "queued",
     "deploying": "deploying",
     "failed": "deployment failed",

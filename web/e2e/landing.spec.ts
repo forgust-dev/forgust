@@ -101,11 +101,11 @@ test("a merged one says how far it got, and so do its commit and the issue it cl
 
     // the branch took it: the rest is to come, and comes by itself
     await page.goto(`${web}/-/merge_requests/${iid}`);
-    const awaited = (place: string) => `Waited for: ${place}waits to be started`;
+    const awaited = (place: string) => `Waited for: ${place}waits to be deployed`;
     await expect(line).toHaveText([new RegExp(`^Done: main${sha.slice(0, 8)}${now.source}`), awaited("staging"), awaited("production")]);
     await deployed(sha, "staging");
     await expect(line).toHaveText([/^Done: main/, new RegExp(`^Done: staging${now.source}`), awaited("production")]);
-    await expect(line.last().getByRole("link", { name: "waits to be started" })).toHaveClass(/tone-warn/);
+    await expect(line.last().getByRole("link", { name: "waits to be deployed" })).toHaveClass(/tone-warn/);
 
     // whoever waits for it reads as much on the issue: where it is, then its stops after who had it
     await page.goto(`${web}/-/issues/${issue}`);
