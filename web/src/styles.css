@@ -15618,6 +15618,7 @@ span.ide-deleted {
 .reached li > a {
   flex-wrap: wrap;
   gap: 0 12px;
+  padding: 4px 0;
 }
 .reached li > a > .ellipsis {
   flex: 0 1 auto;
