@@ -363,7 +363,7 @@ export function useHeld<R extends { id: number }>(q: { data: Grouped<R> | undefi
     } else if (held?.data !== data || held.acted !== acted || held.asked !== asked) {
       // what the browser had kept shows until the server answers: sorted as of now, once
       const same = held?.asked === asked && held.settled;
-      setHeld({ asked, data, acted, settled: !isFetching, shown: same ? hold(held.shown, data, acted) : data });
+      setHeld({ asked, data, acted, settled: same || !isFetching, shown: same ? hold(held.shown, data, acted) : data });
     } else if (!held.settled && !isFetching) setHeld({ ...held, settled: true });
   }
   const keep = (id: number, r?: R) =>

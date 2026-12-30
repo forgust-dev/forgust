@@ -42,7 +42,7 @@ async function plain(page: Page, within: string, said: () => Promise<string[]>, 
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
       for (let n: Node | null = root; n; n = walk.nextNode()) {
         if (n instanceof Text) {
-          if (!n.parentElement?.closest("style, script, code, pre, kbd, .markdown, .cm-editor, .hs-x, .code-hit-chunk, .log, .diff-tree")) out.push(n.data);
+          if (!n.parentElement?.closest("style, script, code, pre, kbd, .markdown, .thread-line > .ellipsis, .cm-editor, .hs-x, .code-hit-chunk, .log, .diff-tree")) out.push(n.data);
         } else if (n instanceof Element && !n.closest(".markdown")) for (const a of ["title", "aria-label", "placeholder", "alt", "aria-valuetext", "aria-description"]) if (n.hasAttribute(a)) out.push(n.getAttribute(a)!);
       }
     }
