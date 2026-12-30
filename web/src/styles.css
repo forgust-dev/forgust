@@ -13781,7 +13781,6 @@ a.label-chip:hover {
   margin-bottom: 6px;
 }
 .toolbar-end > .search-field {
-  flex: 0 4 280px;
   min-width: 140px;
 }
 .toolbar-end > .select {
@@ -13790,13 +13789,13 @@ a.label-chip:hover {
 .toolbar-end > .btn {
   flex: none;
 }
-/* with a switch after it (List | Board), the search gives way before the row breaks, and has back what is left */
+/* beside the tabs, the search gives way before the row breaks, and has back what is left */
 @media (min-width: 761px) {
-  .toolbar-end:has(> .search-field + .segmented) {
+  .toolbar-end:has(> .search-field) {
     flex: 1 1 auto;
     justify-content: flex-end;
   }
-  .toolbar-end > .search-field:has(+ .segmented) {
+  .toolbar-end > .search-field {
     flex: 1 4 auto;
     width: 170px;
     max-width: 280px;
