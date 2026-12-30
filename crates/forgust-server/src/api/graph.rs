@@ -154,7 +154,7 @@ pub struct GraphRelease {
 }
 
 /// An environment, and its last deployment that went through.
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Serialize, ToSchema)]
 pub struct GraphEnvironment {
     pub id: i64,
     pub name: String,
@@ -568,6 +568,19 @@ pub struct GraphChange {
     pub breaking: bool,
 }
 
+impl From<Change> for GraphChange {
+    fn from(c: Change) -> Self {
+        Self { title: c.title, merge_request: c.merge_request, commit: c.commit, breaking: c.breaking }
+    }
+}
+
+/// The first two of these changes, for a row that says the rest once it is opened: the updates of dependencies only where
+/// there is nothing else.
+pub fn first_two(told: Vec<Change>) -> Vec<GraphChange> {
+    let (updates, others): (Vec<_>, Vec<_>) = told.into_iter().partition(|c| c.update && !c.breaking);
+    others.into_iter().chain(updates).take(2).map(GraphChange::from).collect()
+}
+
 /// What changes where a branch, a tag or a commit takes the place of another one: what a deployment
 /// or a release brings, or takes back.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/repository/graph/changes", params(ChangesQuery), responses((status = 200, body = GraphChanges)), tag = "repository")]
@@ -584,13 +597,12 @@ pub async fn changes(
     let found = Branch { state: &state, project: p.id, name: &name, head: &head }.changes(&not).await?;
     let (total, breaking) = (found.told.len(), found.told.iter().filter(|c| c.breaking).count());
     let (updates, told): (Vec<_>, Vec<_>) = found.told.into_iter().partition(|c| c.update && !c.breaking);
-    let change = |c: Change| GraphChange { title: c.title, merge_request: c.merge_request, commit: c.commit, breaking: c.breaking };
     Ok(Json(GraphChanges {
         commits: found.commits,
         behind: found.behind,
         total,
         breaking,
-        changes: told.into_iter().take(TOLD).map(change).collect(),
+        changes: told.into_iter().take(TOLD).map(GraphChange::from).collect(),
         updates: updates.into_iter().filter_map(|c| c.merge_request).collect(),
     }))
 }

@@ -124,9 +124,9 @@
     "pages": "Pages",
     "published": "Publié {{when}}",
     "released": "Publiée {{when}}",
-    "assets_one": "{{count, number}} fichier",
-    "assets_many": "{{count, number}} de fichiers",
-    "assets_other": "{{count, number}} fichiers",
+    "files_one": "{{count, number}} fichier",
+    "files_many": "{{count, number}} de fichiers",
+    "files_other": "{{count, number}} fichiers",
     "pushed_image": "Image poussée {{when}}",
     "done": "{{done}} sur {{total}} terminés",
     "empty": "Vide pour l’instant",
@@ -141,10 +141,10 @@
     "more_charts_other": "{{count, number}} autres charts"
   },
   "deploy": {
-    "running": "Déploiement #{{iid}} en cours",
     "tag_done": "{{ref}} déployé {{when}}",
     "done": "Déployé {{when}}",
-    "failed": "Le déploiement #{{iid}} a échoué {{when}}"
+    "deploying": "{{version}} est en cours de déploiement",
+    "did_fail": "Échec du déploiement de {{version}} {{when}}"
   },
   "due": {
     "late_one": "en retard de {{count, number}} jour",

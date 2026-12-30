@@ -241,6 +241,23 @@ impl<'a> Versions<'a> {
     }
 }
 
+/// The version each of these commits is, by the tags on them (a tag and its commit). None where no tag is one (`stable`),
+/// nor where they are versions of several things (`api-v1.2.0` and `web-v3.0.0`).
+pub fn of_commits(tags: Vec<(String, String)>) -> HashMap<String, String> {
+    let mut on: HashMap<String, Vec<Tagged>> = HashMap::new();
+    for (name, commit) in tags {
+        on.entry(commit.clone()).or_default().push(Tagged { name, commit, at: 0 });
+    }
+    let version = |tags: &[Tagged]| {
+        let versions = Versions::of(tags);
+        let out = versions.all.iter().any(|(_, v)| !v.pre);
+        let among = || versions.all.iter().filter(|(_, v)| !(out && v.pre));
+        let of_what: HashSet<_> = among().map(|(_, v)| v.of_what()).collect();
+        (of_what.len() == 1).then(|| Versions::last(among()))?.map(|t| t.name.clone())
+    };
+    on.into_iter().filter_map(|(commit, tags)| Some((commit, version(&tags)?))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,6 +311,22 @@ mod tests {
         assert_eq!(after("v1.0.0-rc.10", "v1.0.0-rc.9"), Ordering::Greater);
         assert_eq!(after("v1.0.0-rc.1", "v1.0.0-beta.4"), Ordering::Greater);
         assert_eq!(after("1.0.post1", "1.0"), Ordering::Greater);
+    }
+
+    #[test]
+    fn a_commit_goes_by_its_version() {
+        let on = |tags: &[&str]| of_commits(tags.iter().map(|t| (t.to_string(), "c1".into())).collect()).remove("c1");
+        assert_eq!(on(&["v1.2.0"]).as_deref(), Some("v1.2.0"));
+        assert_eq!(on(&["latest", "v1.2", "v1.2.0"]).as_deref(), Some("v1.2.0"));
+        assert_eq!(on(&["v1.2.0", "v1.2.0-rc.3"]).as_deref(), Some("v1.2.0"));
+        assert_eq!(on(&["v1.2.0-rc.3", "v1.2.0-rc.2"]).as_deref(), Some("v1.2.0-rc.3"));
+        assert_eq!(on(&["nightly-2024-12-03", "v1.2.0"]).as_deref(), Some("v1.2.0"));
+        // a tag that moves names nothing, and two packages are not one
+        assert_eq!(on(&["stable"]), None);
+        assert_eq!(on(&["api-v1.2.0", "web-v3.0.0"]), None);
+        // each commit has its own
+        let two = of_commits(vec![("v1.0.0".into(), "c1".into()), ("v1.1.0".into(), "c2".into())]);
+        assert_eq!((two["c1"].as_str(), two["c2"].as_str()), ("v1.0.0", "v1.1.0"));
     }
 
     #[test]

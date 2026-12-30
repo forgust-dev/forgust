@@ -1,5 +1,5 @@
 import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
-import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, X, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, Copy, Eye, EyeOff, Loader2, Lock, Search, X, type LucideIcon } from "lucide-react";
 import { Link, matchPath, useLocation } from "react-router-dom";
 import { ApiError, isRefusal, LEVELS } from "../api/client";
 import { size } from "../words";
@@ -266,6 +266,27 @@ export function StateBadge({ tone, icon: Icon, children, className, title }: { t
       {Icon && <Icon size={13} aria-hidden className={Icon === Loader2 ? "spin" : undefined} />}
       {children}
     </span>
+  );
+}
+
+/** Shows, in their place, those over the few of a list that show at first ("6 more"). */
+export const ShowMore = ({ says, onClick }: { says: string; onClick: () => void }) => (
+  <button type="button" className="btn small flow-fold" aria-expanded={false} onClick={onClick}>
+    {says} <ChevronDown size={13} aria-hidden />
+  </button>
+);
+
+/** A button whose click looks something up, or asks, before it acts: busy meanwhile, so that it acts once. */
+export function BusyButton({ run, disabled, children, ...rest }: { run: () => Promise<unknown>; className: string; disabled?: boolean; title?: string; children: ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  const click = () => {
+    setBusy(true);
+    void run().finally(() => setBusy(false));
+  };
+  return (
+    <button type="button" {...rest} disabled={disabled || busy} aria-busy={busy || undefined} onClick={click}>
+      {children}
+    </button>
   );
 }
 

@@ -379,6 +379,7 @@
       "git": "<who/> clonó <about/> u obtuvo sus cambios por {{protocol}}"
     },
     "environment_stopped": "<who/> detuvo el entorno {{environment}}<in> en <about/></in>",
+    "deployed_again": "<who/> desplegó de nuevo <ref>{{version}}</ref> en {{environment}}<in> en <about/></in>",
     "registry_tag_deleted": "<who/> eliminó la imagen {{repository}}:{{tag}}<in> en <about/></in>",
     "registry_repository_deleted": "<who/> eliminó las imágenes de {{repository}}<in> en <about/></in>",
     "registry_cleanup_policy_changed": "<who/> cambió la limpieza del registro de contenedores<in> en <about/></in>",

@@ -2641,6 +2641,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/environments/recent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What ran where in the last two weeks, but in review apps: the deployments that went through or failed, from the oldest,
+         *     after the one that ran before them. A thousand of each environment at most.
+         */
+        get: operations["recent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/environments/{env_id}": {
         parameters: {
             query?: never;
@@ -2648,12 +2668,32 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One environment: its last 100 deployments, whether it is protected and whether you may stop it. */
+        /** One environment: its last 100 deployments and what each brought, whether it is protected and whether you may stop it. */
         get: operations["show"];
         put?: never;
         post?: never;
         /** Delete a stopped environment and its deployment history. */
         delete: operations["delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/environments/{env_id}/deployments/{deployment_iid}/again": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deploy again what an environment ran before: the job of that deployment runs once more, as you. What came after it is taken
+         *     away (a roll back), or, for one that was rolled back, what it had comes back.
+         */
+        post: operations["deploy_again"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4658,7 +4698,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One release by its tag: notes, links, and the tagged commit and source archives for those who read the code. */
+        /** One release by its tag: notes, links, those beside it, and the tagged commit and source archives for those who read the code. */
         get: operations["show"];
         /** Change a release's name, notes or release date (Developer+, or a CI job of the project acting for one). */
         put: operations["update"];
@@ -7546,6 +7586,11 @@ export interface components {
             user_type: string;
             username: string;
         };
+        /**
+         * @description Which way deploying an older deployment again goes.
+         * @enum {string}
+         */
+        Again: "back" | "forward";
         /** @description `/describe`'s latest suggestion. */
         AiDescription: {
             applied: boolean;
@@ -7628,6 +7673,14 @@ export interface components {
             /** Format: int64 */
             project_id: number;
         };
+        /** @description An environment that has what another one waits for, since then. */
+        Already: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** Format: date-time */
+            since: string;
+        };
         Approval: {
             /**
              * Format: int32
@@ -7675,9 +7728,11 @@ export interface components {
             truncated: boolean;
         };
         AttentionEnvironment: {
+            /** @description Whether you may deploy there (a protected one asks for more than push access). */
+            can_deploy: boolean;
             /** @description Its last deployment, the one to run again or to start (the Overview's For you). */
-            deployment: components["schemas"]["Deployment"];
-            live?: components["schemas"]["Deployment"] | null;
+            deployment: components["schemas"]["Deployed"];
+            live?: components["schemas"]["Deployed"] | null;
             name: string;
             /** @description `failed` or `blocked`. */
             status: string;
@@ -8154,7 +8209,11 @@ export interface components {
         Brought: {
             /** @description Whether it went back. */
             back: boolean;
-            /** @description How many commits of the default branch it came with, or went back. */
+            /** @description How many breaking changes are among them: a merge request is one. */
+            breaking: number;
+            /** @description The first two of these changes: what breaks, then what is new, then what is repaired. */
+            changes: components["schemas"]["GraphChange"][];
+            /** @description How many commits it came with, or went back, a merge being one. */
             commits: number;
             /**
              * Format: int64
@@ -9175,6 +9234,11 @@ export interface components {
             token_prefix?: string | null;
             username: string;
         };
+        /** @description A deployment, and what it is called. */
+        Deployed: components["schemas"]["Deployment"] & {
+            /** @description The tag it was deployed from, else the version its commit is tagged with. None for a commit that is none. */
+            version?: string | null;
+        };
         Deployment: {
             /** Format: int64 */
             build_id?: number | null;
@@ -9198,8 +9262,11 @@ export interface components {
             username?: string | null;
         };
         /** @description A deployment, with the pipeline and the merge request it came from. */
-        DeploymentRow: components["schemas"]["Deployment"] & {
+        DeploymentRow: components["schemas"]["Deployed"] & {
+            again?: components["schemas"]["Again"] | null;
             brought?: components["schemas"]["Brought"] | null;
+            /** @description Whether you may run its job, when it can run: you may deploy there and run jobs on its ref. */
+            can_run: boolean;
             /**
              * Format: double
              * @description How long its job ran, in seconds, the wait to start it apart (once it finished).
@@ -9211,6 +9278,10 @@ export interface components {
              * @description The pipeline of its job.
              */
             pipeline_iid?: number | null;
+            /** @description The title of its commit; none for one git no longer has. */
+            title?: string | null;
+            /** @description Whether it waits for someone to start its job. */
+            to_start: boolean;
         };
         DescriptionTemplate: {
             content: string;
@@ -9313,20 +9384,37 @@ export interface components {
         };
         EnvironmentDetail: components["schemas"]["Environment"] & {
             behind?: components["schemas"]["EnvironmentBehind"] | null;
+            /** @description Whether something is being deployed there, or is about to by itself: nothing is deployed again meanwhile. */
+            busy: boolean;
+            /** @description Whether you may stop it, and deploy to it. */
             can_stop: boolean;
             /** @description Protected: the role it asks for at least to deploy to it or stop it (developer, maintainer or owner). */
             deploy_role?: string | null;
+            /** @description Its last 100 deployments, the newest first, and what runs there if that is an older one. */
             deployments: components["schemas"]["DeploymentRow"][];
+            /**
+             * Format: int64
+             * @description What runs there, by its number: the newest one that went through. None while none did, or once it is stopped.
+             */
+            live?: number | null;
+            merge_request?: components["schemas"]["Shown"] | null;
             protected: boolean;
+            /** @description Whether it is a review app, as the list says it. */
+            review_app: boolean;
         };
-        EnvironmentRow: components["schemas"]["EnvironmentSummary"] & {
+        EnvironmentRow: components["schemas"]["Environment"] & {
             behind?: components["schemas"]["EnvironmentBehind"] | null;
-            /** @description Whether you may stop it (a protected one asks for more than push access). */
+            /** @description Whether you may stop it, and deploy to it (a protected one asks for more than push access). */
             can_stop: boolean;
-        };
-        EnvironmentSummary: components["schemas"]["Environment"] & {
-            last_deployment?: components["schemas"]["Deployment"] | null;
-            live?: components["schemas"]["Deployment"] | null;
+            last_deployment?: components["schemas"]["Deployed"] | null;
+            live?: components["schemas"]["Deployed"] | null;
+            merge_request?: components["schemas"]["Shown"] | null;
+            next?: components["schemas"]["NextDeployment"] | null;
+            /**
+             * @description Whether it is a review app: it shows a branch that is not the default one. Never production, staging nor testing,
+             *     whatever is tried there for a while.
+             */
+            review_app: boolean;
             /**
              * @description Whether that one waits for someone to start its job. One that is `blocked` otherwise waits for its turn or its
              *     time, and starts by itself.
@@ -12119,6 +12207,19 @@ export interface components {
             /** @description What to pull, but for its tag: `host/group/project[/name]`. */
             location: string;
         };
+        /** @description What the newest deployment of an environment does once it goes through, beside what runs there. */
+        NextDeployment: {
+            already?: components["schemas"]["Already"] | null;
+            behind?: number | null;
+            /** @description How many breaking changes are among the first ones, or, when it brings none, among the others. */
+            breaking: number;
+            /** @description Whether you may start it, when it waits for someone (`to_start`): you may deploy there and run jobs on its ref. */
+            can_start: boolean;
+            /** @description The commits it brings, and those it takes away. None while nothing runs there, and for what git cannot tell. */
+            commits?: number | null;
+            /** @description What its job asks to confirm first, if anything. */
+            confirmation?: string | null;
+        };
         Note: {
             /** @description Written by a bot (an AI review, Renovate, a token's bot), not a person. */
             author_bot: boolean;
@@ -13121,6 +13222,25 @@ export interface components {
             html: string;
             path: string;
         };
+        /** @description A deployment that went through, or failed. */
+        RecentDeployment: {
+            /**
+             * Format: date-time
+             * @description When it did.
+             */
+            at: string;
+            /** Format: int64 */
+            environment_id: number;
+            /** Format: int64 */
+            iid: number;
+            ref: string;
+            sha: string;
+            /** @description Whether it went through; else it failed. */
+            success: boolean;
+            tag: boolean;
+            /** @description The tag it was deployed from, else the version its commit is tagged with. None for a commit that is none. */
+            version?: string | null;
+        };
         RecoveryCodesLeft: {
             /**
              * Format: int64
@@ -13240,6 +13360,17 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description What a release has that the one before it has not. */
+        ReleaseBrought: {
+            /** @description How many breaking changes are among them: a merge request is one. */
+            breaking: number;
+            /** @description The first two of its changes: what breaks, then what is new, then what is repaired. */
+            changes: components["schemas"]["GraphChange"][];
+            /** @description The commits it has and `since` has not (20,000 at most), a merge being one: as comparing the two counts them. */
+            commits: number;
+            /** @description The tag of the release it comes after, by their numbers. None for the first one. */
+            since?: string | null;
+        };
         ReleaseCadence: {
             /**
              * Format: int64
@@ -13255,11 +13386,21 @@ export interface components {
             /** @description Releases of the period, newest first (at most 100). */
             releases: components["schemas"]["ReleasePoint"][];
         };
+        /** @description A release, and those right before and after it in the list. */
+        ReleaseDetail: components["schemas"]["ReleaseDto"] & {
+            newer?: components["schemas"]["ReleaseName"] | null;
+            older?: components["schemas"]["ReleaseName"] | null;
+        };
         ReleaseDto: components["schemas"]["Release"] & {
+            brought?: components["schemas"]["ReleaseBrought"] | null;
             /** @description The viewer may change and delete it (a protected tag's: as its rule says who may create the tag). */
             can_change: boolean;
             commit?: components["schemas"]["CommitBrief"] | null;
             description_html: string;
+            /** @description With `details`: the environments that run its commit, for those who read the code. */
+            environments: components["schemas"]["GraphEnvironment"][];
+            /** @description The project's last release: by the numbers of their tags, when these are versions, else by their dates. */
+            latest: boolean;
             links: components["schemas"]["LinkDto"][];
             sources: components["schemas"]["Source"][];
             /** @description Released in the future. */
@@ -13277,6 +13418,11 @@ export interface components {
             /** Format: int64 */
             release_id: number;
             url: string;
+        };
+        /** @description A release, by what names it. */
+        ReleaseName: {
+            name: string;
+            tag_name: string;
         };
         ReleasePoint: {
             /** @description The project it belongs to (a group's releases come from several). */
@@ -14177,6 +14323,17 @@ export interface components {
             /** Format: int64 */
             group_id: number;
             max_access_level: string;
+        };
+        /** @description The merge request a review app shows. */
+        Shown: {
+            author?: components["schemas"]["UserBrief"] | null;
+            /** Format: int64 */
+            iid: number;
+            /** @description Who wrote it where it was imported from, when they have no account here. */
+            imported_author?: string | null;
+            /** @description opened, merged or closed */
+            state: string;
+            title: string;
         };
         SignaturesQuery: {
             /** @description Full commit ids (at most 100). */
@@ -19045,7 +19202,10 @@ export interface operations {
             query?: {
                 /** @description available (default), stopped, or all. */
                 state?: string;
-                /** @description Also how far behind the default branch each is (`behind`). */
+                /**
+                 * @description Also how far behind the default branch each is (`behind`), what is on its way there (`next`), whose work a review
+                 *     app shows (`merge_request`), and the versions of what was deployed from a branch.
+                 */
                 details?: boolean;
             };
             header?: never;
@@ -19060,6 +19220,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvironmentRow"][];
+                };
+            };
+        };
+    };
+    recent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentDeployment"][];
                 };
             };
         };
@@ -19097,6 +19276,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    deploy_again: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDto"];
+                };
             };
         };
     };
@@ -22128,7 +22326,10 @@ export interface operations {
     };
     list: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Also what each release brought since the one before it, and the environments that run it. */
+                details?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -22170,7 +22371,10 @@ export interface operations {
     };
     show: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Also what each release brought since the one before it, and the environments that run it. */
+                details?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -22182,7 +22386,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReleaseDto"];
+                    "application/json": components["schemas"]["ReleaseDetail"];
                 };
             };
         };

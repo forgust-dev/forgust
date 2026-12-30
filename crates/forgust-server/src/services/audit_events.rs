@@ -492,6 +492,13 @@ pub const EVENTS: &[EventType] = &[
     e("schedule_removed", BUILTIN, P, SCHEDULE, "A pipeline schedule was removed."),
     e("environment_deleted", BUILTIN, P, &["environment"], "A stopped environment was deleted, with its deployments."),
     e("environment_stopped", BUILTIN, P, &["environment"], "An environment was stopped."),
+    e(
+        "deployed_again",
+        BUILTIN,
+        P,
+        &["environment", "version", "sha", "previous"],
+        "The job of an older deployment was run again, to put back what it deployed (`version`: its tag, else its commit; `previous`: the commit that ran there).",
+    ),
     e("registry_tag_deleted", BUILTIN, P, &["repository", "tag"], "A container image tag was deleted."),
     e("registry_repository_deleted", BUILTIN, P, &["repository"], "A container image repository was deleted."),
     e("registry_chart_deleted", BUILTIN, P, &["repository"], "A Helm chart was deleted, with all its versions."),

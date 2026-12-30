@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.id AS \"deployment_id!\", x.id AS \"build_id!\", x.status AS \"status!\"\n             FROM deployments d\n             JOIN ci_builds b ON b.id = d.build_id\n             JOIN ci_builds x ON x.pipeline_id = b.pipeline_id AND x.name = b.name AND NOT x.retried\n             LEFT JOIN ci_job_definitions f ON f.id = x.definition_id\n            WHERE d.id = ANY($1) AND coalesce(x.spec, f.spec) ? 'forgust_workflow'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "deployment_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "deployments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "build_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "status!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bb028ab453bbfd18d2fef1d113a8a21f3e43b7b3de9f1e610da5141d4952cea0"
+}

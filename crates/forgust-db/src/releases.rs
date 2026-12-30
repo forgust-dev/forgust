@@ -73,6 +73,28 @@ pub async fn out(e: impl PgExecutor<'_>, project_id: i64, limit: i64) -> Result<
     .await
 }
 
+/// The releases right before and right after one in their list, by its date: (older, newer).
+pub async fn beside(e: impl PgExecutor<'_>, r: &Release) -> Result<(Option<Out>, Option<Out>)> {
+    let rows = sqlx::query!(
+        r#"(SELECT tag_name AS "tag_name!", name AS "name!", released_at AS "released_at!", false AS "newer!" FROM releases
+             WHERE project_id = $1 AND (released_at, id) < ($2, $3) ORDER BY released_at DESC, id DESC LIMIT 1)
+           UNION ALL
+           (SELECT tag_name, name, released_at, true FROM releases
+             WHERE project_id = $1 AND (released_at, id) > ($2, $3) ORDER BY released_at, id LIMIT 1)"#,
+        r.project_id,
+        r.released_at,
+        r.id
+    )
+    .fetch_all(e)
+    .await?;
+    let (mut older, mut newer) = (None, None);
+    for r in rows {
+        let it = Some(Out { tag_name: r.tag_name, name: r.name, released_at: r.released_at });
+        if r.newer { newer = it } else { older = it }
+    }
+    Ok((older, newer))
+}
+
 pub async fn count(e: impl PgExecutor<'_>, project_id: i64) -> Result<i64> {
     Ok(sqlx::query_scalar!("SELECT count(*) FROM releases WHERE project_id = $1", project_id).fetch_one(e).await?.unwrap_or(0))
 }

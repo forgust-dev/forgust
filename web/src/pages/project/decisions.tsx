@@ -8,12 +8,13 @@ import { api, enc, qs, type S } from "../../api/client";
 import { ago } from "../../words";
 import { Menu, type MenuItem } from "../../components/controls";
 import { DecideCard, type DecideRow } from "../../components/decide";
-import { awaiting } from "../../components/ui";
+import { awaiting, BusyButton } from "../../components/ui";
 import { useConfirm } from "../../shell/dialog";
 import { attentionQuery } from "../../prefetch";
 import { useAct, useToast } from "../../shell/toast";
 import { runsAt, useChangeRows, useChanges } from "./changes";
 import { useTags } from "./Code";
+import { jobOf, useDeploy, versionOf } from "./deploy";
 import type { Ctx } from "./Project";
 
 /**
@@ -32,7 +33,7 @@ export type Decision = {
   late?: boolean;
   title: ReactNode;
   sub?: ReactNode;
-  act: { label: ReactNode; to?: string; run?: () => void };
+  act: { label: ReactNode; to?: string; run?: () => Promise<unknown> };
   /** a second, lighter way, the card's only: open the log, compare */
   more?: ReactNode;
   /** it may be put away, by the one it asks, for themselves alone: until when, to choose from */
@@ -46,14 +47,15 @@ export type Decision = {
 type Asked = { decision: Decision | null; pending: boolean };
 
 function Act({ d, className }: { d: Decision; className: string }) {
-  return d.act.to ? (
-    <Link className={className} to={d.act.to}>
-      {d.act.label}
+  const { to, run, label } = d.act;
+  return to ? (
+    <Link className={className} to={to}>
+      {label}
     </Link>
   ) : (
-    <button type="button" className={className} onClick={d.act.run}>
-      {d.act.label}
-    </button>
+    <BusyButton className={className} run={run!}>
+      {label}
+    </BusyButton>
   );
 }
 
@@ -140,22 +142,18 @@ export function useConfirmRun() {
 }
 
 /**
- * An environment's latest deployment, when it waits on someone who can run it: a manual job
- * to start, or a failed one to run again. None otherwise. `live`: what runs there meanwhile,
- * which it takes the place of: what it brings is said beside.
+ * An environment's latest deployment, when it waits on the one reading, who may deploy there (`env.may`): a manual
+ * job to start, or a failed one to run again. None otherwise. `live`: what runs there meanwhile, which it takes the
+ * place of: what it brings is said beside.
  */
-export function useDeployDecision(ctx: Ctx, env: { name: string } | undefined, d: S["Deployment"] | null | undefined, live?: S["Deployment"] | null): Asked {
+export function useDeployDecision(ctx: Ctx, env: { name: string; may: boolean } | undefined, d: S["Deployed"] | null | undefined, live?: S["Deployed"] | null): Asked {
   const { t } = useTranslation(["mergeRequests", "common"]);
   const qc = useQueryClient();
-  const confirmRun = useConfirmRun();
+  const deploy = useDeploy(ctx);
   const changeRows = useChangeRows(ctx.web);
-  const wanted = !!d && d.build_id != null && d.status !== "success" && d.status !== "running";
-  const job = useQuery({
-    queryKey: ["job", ctx.p.id, d?.build_id],
-    queryFn: () => api.get<S["JobDetail"]>(`/projects/${ctx.p.id}/jobs/${d!.build_id}`),
-    enabled: wanted,
-  });
-  const changes = useChanges(ctx, wanted && ctx.p.can_push ? d.sha : undefined, live?.sha);
+  const wanted = !!env?.may && !!d && d.build_id != null && d.status !== "success" && d.status !== "running";
+  const job = useQuery({ ...jobOf(ctx, d?.build_id ?? 0), enabled: wanted });
+  const changes = useChanges(ctx, wanted ? d.sha : undefined, live?.sha);
   const run = useAct(() => {
     qc.invalidateQueries({ queryKey: ["environment", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["environments", ctx.p.id] });
@@ -164,12 +162,16 @@ export function useDeployDecision(ctx: Ctx, env: { name: string } | undefined, d
   // the first try only: a failing request's retries don't hold the page
   const pending = wanted && (awaiting(job) || awaiting(changes));
   const j = job.data;
-  if (!env || !d || !j || !j.can_run) return { decision: null, pending };
-  const where = (
+  if (!wanted || !j || !j.can_run) return { decision: null, pending };
+  // its title says its tag, or its commit; here the other one
+  const where = d.tag ? (
+    <span className="mono">{d.sha.slice(0, 8)}</span>
+  ) : (
     <>
       <span className="mono">{d.ref}</span> @<span className="mono">{d.sha.slice(0, 8)}</span>
     </>
   );
+  const what = { version: versionOf(d), env: env.name };
   // each has commits the other does not: neither a step ahead nor one back, nothing is said
   const c = changes.data;
   const step = c && !c.commits !== !c.behind ? c : undefined;
@@ -183,7 +185,7 @@ export function useDeployDecision(ctx: Ctx, env: { name: string } | undefined, d
         label: t("decide.waiting"),
         icon: Clock3,
         eyebrow: t("decide.waiting"),
-        title: t("decide.deploy", { iid: d.iid, env: env.name }),
+        title: t("decide.deploy", what),
         sub: <Trans t={t} i18nKey="decide.manual" values={{ job: j.name }} components={{ where, job: <span className="mono" /> }} />,
         act: {
           label: (
@@ -191,9 +193,7 @@ export function useDeployDecision(ctx: Ctx, env: { name: string } | undefined, d
               <Play size={14} /> {t("decide.start")}
             </>
           ),
-          run: async () => {
-            if (await confirmRun(j)) run(() => api.post(`/projects/${ctx.p.id}/jobs/${j.id}/play`), t("decide.started", { name: j.name }));
-          },
+          run: () => deploy({ env: env.name, d, live, way: "start" }),
         },
       },
     };
@@ -208,7 +208,7 @@ export function useDeployDecision(ctx: Ctx, env: { name: string } | undefined, d
         late: true,
         icon: XCircle,
         eyebrow: j.finished_at ? t("decide.failed_when", { when: ago(j.finished_at) }) : t("decide.failed"),
-        title: t("decide.failed_title", { iid: d.iid, env: env.name }),
+        title: t("decide.failed_title", what),
         sub: (
           <Trans
             t={t}
@@ -285,7 +285,7 @@ export function useTriageDecision(ctx: Ctx, counts: S["SecurityCounts"] | undefi
       eyebrow: t("decide.triage"),
       title,
       sub: t("decide.triage_sub"),
-      act: top[0] ? { label: t("decide.first"), ...(onOpen ? { run: () => onOpen(top[0]) } : { to: to(top[0]) }) } : { label: t("decide.open_findings"), to: `${ctx.web}/-/security` },
+      act: top[0] ? { label: t("decide.first"), ...(onOpen ? { run: async () => onOpen(top[0]) } : { to: to(top[0]) }) } : { label: t("decide.open_findings"), to: `${ctx.web}/-/security` },
       rows: top.map((f) => ({
         key: String(f.id),
         tone: f.severity === "critical" ? "bad" : "warn",
@@ -334,6 +334,9 @@ function useReleaseReminder(ctx: Ctx) {
     hide: (for_good: boolean) => void change(() => api.put(path, { for_good }), () => toast.ok(t("decide.dismissed"), { detail: t("decide.dismissed_back"), undo: show })),
   };
 }
+
+/** The last release out, among the newest ones: by the numbers, as the server says (`latest`), else the newest. */
+export const latestOf = (list: S["ReleaseDto"][] = []) => list.find((r) => r.latest) ?? list.find((r) => !r.upcoming_release);
 
 /**
  * For those who release: what is not released yet. The newest tag newer than the latest release

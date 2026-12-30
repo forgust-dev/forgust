@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM deployments d LEFT JOIN ci_builds b ON b.id = d.build_id\n                           WHERE d.environment_id = $1 AND d.status IN ('created', 'running', 'blocked')\n                             AND (d.status = 'running' OR b.status IN ('pending', 'running', 'waiting_for_resource'))) AS \"busy!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "busy!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6a24780efd59c3292ff46829cc7d6def8c697c07b188a75d4daa4bc1f22aa2c0"
+}

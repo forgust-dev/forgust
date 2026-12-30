@@ -55,7 +55,8 @@ import { daysUntil } from "../../dates";
 import { canClose, nextMilestone, progressOf, useMilestones } from "./Milestones";
 import { RecentBranchBanner } from "./MrStack";
 import { PartRows, mainParts, partsToShow, useBlocksNow, type BlocksNow } from "./parts";
-import { DecisionCard, DecisionRow, useDeployDecision, useOpenFindings, useTriageDecision, useUnreleasedDecision, type Decision } from "./decisions";
+import { DecisionCard, DecisionRow, latestOf, useDeployDecision, useOpenFindings, useTriageDecision, useUnreleasedDecision, type Decision } from "./decisions";
+import { versionOf } from "./deploy";
 import { seesFindings } from "../../shell/navItems";
 import type { Ctx } from "./Project";
 
@@ -200,7 +201,7 @@ function CodelessOverview({ ctx, instead }: { ctx: Ctx; instead: ReactNode }) {
     <div className="repo-layout overview">
       <div className="repo-main stack">{instead}</div>
       <div className="overview-side">
-        <WhereItIs ctx={ctx} release={releases.data?.[0]} milestone={shownMilestone(milestones.data)} />
+        <WhereItIs ctx={ctx} release={latestOf(releases.data)} milestone={shownMilestone(milestones.data)} />
       </div>
     </div>
   );
@@ -226,7 +227,8 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   const production = useProduction(p.id, environments.data);
   const pages = usePages(p.id);
   const pictures = useFirstPictures(readme.data?.html);
-  const forYou = useForYou(ctx, releases.data?.[0]);
+  const latest = latestOf(releases.data);
+  const forYou = useForYou(ctx, latest);
   const contributors = useContributors(ctx);
   const install = useInstall(ctx);
   // the parts of the Smart View broken now: none while it is off
@@ -293,7 +295,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
           broken={broken.data}
           production={production.rows}
           site={site}
-          release={releases.data?.[0]}
+          release={latest}
           image={image.data}
           milestone={shownMilestone(milestones.data)}
         />
@@ -435,8 +437,8 @@ function useForYou(ctx: Ctx, latest: S["ReleaseDto"] | undefined) {
   const { p } = ctx;
   // production that failed or waits, as the menu's note says it: the same answer (the server's rule)
   const attention = useQuery(attentionQuery(p.id));
-  const env = attention.data?.production ?? undefined;
-  const deploy = useDeployDecision(ctx, env, env?.deployment, env?.live);
+  const env = attention.data?.production;
+  const deploy = useDeployDecision(ctx, env ? { name: env.name, may: env.can_deploy } : undefined, env?.deployment, env?.live);
   const findings = useOpenFindings(ctx, seesFindings(p));
   const triage = useTriageDecision(ctx, findings.data?.counts, findings.data?.findings);
   const unreleased = useUnreleasedDecision(ctx, latest);
@@ -1029,11 +1031,11 @@ function dueText(due: string) {
 
 /** A production deployment that ran, in words: "deployed" once it went through, else that it
  *  runs or failed. */
-function deployText(d: S["Deployment"]) {
-  if (d.status === "running") return say("deploy.running", { iid: d.iid });
+function deployText(d: S["Deployed"]) {
+  if (d.status === "running") return say("deploy.deploying", { version: versionOf(d) });
   const when = ago(d.finished_at ?? d.created_at);
-  if (d.status !== "success") return say("deploy.failed", { iid: d.iid, when });
-  return d.tag ? say("deploy.tag_done", { ref: d.ref, when }) : say("deploy.done", { when });
+  if (d.status !== "success") return say("deploy.did_fail", { version: versionOf(d), when });
+  return d.version ? say("deploy.tag_done", { ref: d.version, when }) : say("deploy.done", { when });
 }
 
 /** The most parts broken now that the Status card names; the others are counted. */
@@ -1136,7 +1138,7 @@ function WhereItIs({
               </Link>
               <span>
                 {t("where.released", { when: ago(release.released_at) })}
-                {release.links.length + release.sources.length > 0 && <> · {t("where.assets", { count: release.links.length + release.sources.length })}</>}
+                {release.links.length > 0 && <> · {t("where.files", { count: release.links.length })}</>}
               </span>
             </div>
           </li>
@@ -1307,7 +1309,7 @@ const useEnvironments = (projectId: number) =>
 const RAN = new Set(["running", "success", "failed"]);
 
 /** A production environment and its newest deployment that ran. */
-type Ran = { env: S["EnvironmentRow"]; d: S["Deployment"] };
+type Ran = { env: S["EnvironmentRow"]; d: S["Deployed"] };
 
 /**
  * What runs in production: each production environment's newest deployment that ran. Its last
@@ -1344,7 +1346,7 @@ const useRepoStats = (projectId: number, ref: string) =>
     staleTime: 60_000,
   });
 
-/** The project's releases, the latest first: the same request as the Releases page. */
+/** The project's releases, the newest first. */
 const useReleases = (projectId: number) =>
   useQuery({ queryKey: ["releases", projectId], queryFn: () => api.get<S["ReleaseDto"][]>(`/projects/${projectId}/releases?per_page=50`) });
 

@@ -790,4 +790,71 @@ async fn a_version_says_what_it_brought(pool: sqlx::PgPool) {
     must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "v0.4.0"]).await);
     wait_jobs(&srv.state).await;
     assert_eq!(read(&versions("").await["next"]), says("main", Some("v0.4.0"), [0; 5]));
+
+    // the releases say the same, beside the release before: of those alone that were released
+    let releases = format!("/api/v1/projects/{proj}/releases");
+    for (tag, day) in [("v0.1.0", 1), ("v0.3.0", 9), ("stable", 10), ("v0.2.1", 11), ("v0.3.0-rc.1", 12)] {
+        let at = format!("2026-03-{day:02}T12:00:00Z");
+        owner.ok_post(&releases, json!({ "tag_name": tag, "name": format!("Release {tag}"), "released_at": at })).await;
+    }
+    let told = |r: &Value| {
+        let b = &r["brought"];
+        let titles: Vec<_> = b["changes"].as_array()?.iter().map(|c| c["title"].as_str().unwrap().to_string()).collect();
+        Some((b["since"].as_str().map(String::from), b["commits"].as_u64()?, b["breaking"].as_u64()?, titles))
+    };
+    let brought = |since: Option<&str>, commits: u64, breaking: u64, first: &[&str]| {
+        Some((since.map(String::from), commits, breaking, first.iter().map(|t| t.to_string()).collect::<Vec<_>>()))
+    };
+    let list = owner.ok_get(&format!("{releases}?details=true")).await;
+    let list = list.as_array().unwrap();
+    assert_eq!(names_of(list, "tag_name"), ["v0.3.0-rc.1", "v0.2.1", "stable", "v0.3.0", "v0.1.0"]);
+    let all: Vec<_> = list.iter().map(told).collect();
+    let expected = [
+        brought(Some("v0.2.1"), 1, 0, &["feat: six"]),
+        brought(Some("v0.1.0"), 5, 1, &["feat!: four", "feat: one"]),
+        None,
+        brought(Some("v0.2.1"), 2, 0, &["feat: six", "fix: seven"]),
+        brought(None, 0, 0, &[]),
+    ];
+    assert_eq!(all, expected, "nothing of a name that is no version");
+    // the last one by its number: neither a patch of an older one nor what is not out yet, though they came later
+    let latest = |list: &[Value]| names_of(&list.iter().filter(|r| r["latest"] == true).cloned().collect::<Vec<_>>(), "tag_name");
+    assert_eq!(latest(list), ["v0.3.0"]);
+    // without the details, no more than that
+    let plain = owner.ok_get(&releases).await;
+    let plain = plain.as_array().unwrap();
+    assert_eq!(latest(plain), ["v0.3.0"]);
+    assert!(plain.iter().all(|r| r["brought"].is_null() && r["environments"] == json!([])));
+    // one that is dated for later is first in the list, and not the last one until then
+    owner.ok_post(&releases, json!({ "tag_name": "v0.4.0", "name": "Later", "released_at": "2099-01-01T12:00:00Z" })).await;
+    let later = owner.ok_get(&format!("{releases}?details=true")).await;
+    let later = later.as_array().unwrap();
+    assert_eq!(
+        (&later[0]["name"], &later[0]["upcoming_release"], latest(later)),
+        (&json!("Later"), &json!(true), vec!["v0.3.0".to_string()])
+    );
+    assert_eq!(told(&later[0]), brought(Some("v0.3.0"), 1, 0, &["chore: eight"]));
+    assert_eq!(owner.delete(&format!("{releases}/v0.4.0")).await.0, 204);
+    // where one runs, and the ones beside it in the list
+    let sha = must(git(&work, &["rev-parse", "v0.2.1"]).await);
+    sqlx::query("UPDATE deployments SET sha = $1").bind(&sha).execute(&srv.state.db).await.unwrap();
+    let one = owner.ok_get(&format!("{releases}/v0.2.1?details=true")).await;
+    assert_eq!(
+        (&one["environments"][0]["name"], &one["older"]["name"], &one["newer"]["tag_name"]),
+        (&json!("live"), &json!("Release stable"), &json!("v0.3.0-rc.1"))
+    );
+    assert_eq!(told(&one), expected[1]);
+    let first = owner.ok_get(&format!("{releases}/v0.1.0")).await;
+    assert_eq!((&first["older"], &first["newer"]["tag_name"], &first["brought"]), (&json!(null), &json!("v0.3.0"), &json!(null)));
+    // a guest reads the notes, not the code: which one is the last, and nothing of what they changed
+    let guest = srv.user("gus", false).await;
+    owner.ok_post(&format!("/api/v1/projects/{proj}/members"), json!({ "username": "gus", "access_level": "guest" })).await;
+    let read = guest.ok_get(&format!("{releases}?details=true")).await;
+    let read = read.as_array().unwrap();
+    assert_eq!(latest(read), ["v0.3.0"]);
+    assert!(read.iter().all(|r| r["brought"].is_null() && r["environments"] == json!([]) && r["commit"].is_null()));
+}
+
+fn names_of(list: &[Value], key: &str) -> Vec<String> {
+    list.iter().map(|x| x[key].as_str().unwrap().to_string()).collect()
 }

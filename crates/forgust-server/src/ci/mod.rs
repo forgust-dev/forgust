@@ -179,6 +179,23 @@ pub async fn may_run(state: &AppState, p: &Principal, proj: &Project, git_ref: &
     crate::services::mr::branch_rights(state, p, proj, git_ref, true).await
 }
 
+/// [`may_run`] for many refs (a ref, and whether it is a tag), the project's rules read once. It only answers: what
+/// runs something asks `may_run`, which also audits it.
+pub async fn may_run_on(state: &AppState, p: &Principal, proj: &Project) -> crate::error::ApiResult<impl Fn(&str, bool) -> bool + use<>> {
+    use crate::auth::authz::{ProjectAction, asking, can_project, project_role};
+    use forgust_db::{access::DEVELOPER, protected_branches as rules};
+    let runs = !proj.archived() && p.direct_user().is_some() && asking(can_project(state, p, ProjectAction::Push, proj)).await?;
+    let level = if runs { asking(project_role(state, p, proj)).await?.level } else { 0 };
+    let (branches, tags) = tokio::try_join!(rules::list(&state.db, proj.id), rules::tags(&state.db, proj.id))?;
+    Ok(move |git_ref: &str, tag: bool| {
+        level >= DEVELOPER
+            && match tag {
+                true => rules::tag_refusal(&tags, git_ref, level).is_none(),
+                false => crate::services::mr::branch_allows(&rules::matching(&branches, git_ref), level, true),
+            }
+    })
+}
+
 /// `name` as a branch, else as a tag: `(sha, is_tag)`.
 pub async fn resolve_ref(state: &AppState, project_id: i64, name: &str) -> anyhow::Result<Option<(String, bool)>> {
     if let Some(sha) = state.storage.resolve(project_id, &format!("refs/heads/{name}")).await? {

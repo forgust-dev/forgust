@@ -1,0 +1,107 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH d AS (\n               SELECT d.environment_id, d.project_id, d.ref, d.tag, p.merge_request_id\n                 FROM deployments d LEFT JOIN ci_builds b ON b.id = d.build_id LEFT JOIN ci_pipelines p ON p.id = b.pipeline_id\n                WHERE d.id = ANY($1)),\n           its AS (\n               SELECT environment_id, merge_request_id AS id FROM d WHERE merge_request_id IS NOT NULL\n               UNION ALL\n               SELECT d.environment_id, m.id FROM d JOIN merge_requests m ON m.project_id = d.project_id AND m.source_branch = d.ref\n                WHERE d.merge_request_id IS NULL AND NOT d.tag)\n           SELECT DISTINCT ON (its.environment_id) its.environment_id AS \"environment_id!\", m.iid, m.title, m.state, m.imported_author,\n                  u.id AS \"author_id?\", u.username AS \"username?\", u.name AS \"name?\"\n             FROM its JOIN merge_requests m ON m.id = its.id LEFT JOIN users u ON u.id = m.author_id\n            ORDER BY its.environment_id, m.state = 'opened' DESC, m.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "environment_id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "iid",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "iid"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "imported_author",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "imported_author"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "author_id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "username?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d6cb513096ff1086b66aceb1fefd5669580a10f0ad251f1133454586e5aa6537"
+}

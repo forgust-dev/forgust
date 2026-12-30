@@ -416,6 +416,7 @@
       "commit": "<who/> cherry-picked the commit <code>{{sha}}</code> to <ref>{{branch}}</ref><via> with {{ref}}</via><in> in <about/></in>"
     },
     "environment_stopped": "<who/> stopped the environment {{environment}}<in> in <about/></in>",
+    "deployed_again": "<who/> deployed <ref>{{version}}</ref> again to {{environment}}<in> in <about/></in>",
     "registry_tag_deleted": "<who/> deleted the image {{repository}}:{{tag}}<in> in <about/></in>",
     "registry_repository_deleted": "<who/> deleted the images of {{repository}}<in> in <about/></in>",
     "registry_cleanup_policy_changed": "<who/> changed the registry's cleanup<in> in <about/></in>",

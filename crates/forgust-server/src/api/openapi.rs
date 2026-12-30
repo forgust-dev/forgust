@@ -46,7 +46,7 @@ use super::{
         renovate::group_get, renovate::group_set, renovate::admin_get, renovate::admin_set,
         bot::get, bot::set, bot::commands, bot::group_get, bot::group_set,
         ai_review::get, ai_review::set, ai_review::mr_status, ai_review::mr_request, ai_review::mr_apply_description, ai_review::admin_get, ai_review::admin_set, ai_review::admin_models,
-        environments::list, environments::show, environments::protected, environments::protect,
+        environments::list, environments::recent, environments::show, environments::deploy_again, environments::protected, environments::protect,
         mr::add_to_train, mr::merge_trains,
         // the rest of the router: every route is documented (code mode's search_api reads this)
         super::resolve_path, super::highlight_css, super::version, spec,
@@ -138,10 +138,10 @@ use super::{
         bot::BotStatus, bot::BotLabelRules, bot::BotCommand, bot::BotSettingsBody, bot::GroupBot, bot::GroupBotStatus,
         ai_review::AiReviewSettings, ai_review::AiReviewSettingsBody, ai_review::AiReviewRun, ai_review::AiReviewStatus, ai_review::AiDescription,
         ai_review::AdminAiReview, ai_review::AdminAiReviewStatus, ai_review::AdminAiReviewModelsBody, ai_review::AdminAiReviewModels,
-        environments::EnvironmentDetail, environments::DeploymentRow, forgust_db::merge_requests::MrRef, environments::ProtectEnvironment, forgust_db::environments::Environment,
+        environments::EnvironmentDetail, environments::DeploymentRow, environments::Again, environments::NextDeployment, environments::Already, environments::RecentDeployment, forgust_db::environments::Shown, forgust_db::merge_requests::MrRef, environments::ProtectEnvironment, forgust_db::environments::Environment,
         mr::RequestChangesBody, notifications::Inbox, forgust_db::notifications::Notification, super::admin::AuditCatalogue,
         crate::services::audit_events::EventType, super::admin::CodeIndexStorage,
-        forgust_db::environments::EnvironmentSummary, environments::EnvironmentRow, environments::EnvironmentBehind, environments::Brought, forgust_db::environments::Deployment, forgust_db::environments::ProtectedEnvironment,
+        environments::Deployed, environments::EnvironmentRow, environments::EnvironmentBehind, environments::Brought, forgust_db::environments::Deployment, forgust_db::environments::ProtectedEnvironment,
         ci::JobEnvironment, forgust_db::merge_trains::Car,
     )),
     tags((name = "admin"), (name = "auth"), (name = "user"), (name = "groups"), (name = "projects"), (name = "repository"), (name = "merge_requests"), (name = "issues"), (name = "releases"), (name = "imports"), (name = "registry"), (name = "packages"))

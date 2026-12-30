@@ -37,9 +37,9 @@
     "pages": "Pages",
     "published": "Publicado {{when}}",
     "released": "Publicada {{when}}",
-    "assets_one": "{{count, number}} archivo",
-    "assets_many": "{{count, number}} de archivos",
-    "assets_other": "{{count, number}} archivos",
+    "files_one": "{{count, number}} archivo",
+    "files_many": "{{count, number}} de archivos",
+    "files_other": "{{count, number}} archivos",
     "done": "{{done}} de {{total}} hechas",
     "empty": "Aún está vacío",
     "closable": "se puede cerrar",
@@ -141,10 +141,10 @@
     "pypi": "Añade la dirección de este proyecto a [project.urls] en su pyproject.toml."
   },
   "deploy": {
-    "running": "Despliegue #{{iid}} en curso",
     "tag_done": "{{ref}} desplegado {{when}}",
     "done": "Desplegado {{when}}",
-    "failed": "El despliegue #{{iid}} falló {{when}}"
+    "deploying": "{{version}} se está desplegando",
+    "did_fail": "Falló el despliegue de {{version}} {{when}}"
   },
   "due": {
     "late_one": "venció hace {{count, number}} día",

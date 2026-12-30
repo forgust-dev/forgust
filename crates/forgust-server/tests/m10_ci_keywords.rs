@@ -1163,6 +1163,92 @@ async fn a_deployment_says_whether_someone_has_to_start_it(pool: sqlx::PgPool) {
     }
 }
 
+/// What waits for production says what it brings, where it runs already and what is asked first; what ran there before is
+/// deployed again by the job that did it (a roll back), and so is what that took away.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_older_deployment_is_put_back(pool: sqlx::PgPool) {
+    let ci = workflow(
+        "  try: { environment: staging, steps: [{ run: x }] }\n  deploy: { when: manual, manual-confirmation: \"Is the team there?\", environment: production, steps: [{ run: y }] }\n",
+    );
+    let mut fx = fixture(pool, &[(CI_FILE, &ci)]).await;
+    protect_production_and_main(&fx).await;
+    let mut dave = Client::new(&fx.srv.base);
+    dave.login("dave", &password("dave")).await;
+    let envs = format!("/api/v1/projects/{}/environments", fx.project);
+    let production = async |who: &Client| {
+        let list = who.ok_get(&format!("{envs}?details=true")).await;
+        list.as_array().unwrap().iter().find(|e| e["name"] == "production").unwrap().clone()
+    };
+    let done = async |fx: &mut Fx, name: &str| {
+        let job = fx.next().await;
+        assert_eq!(job.job.name, name);
+        job.complete(&fx.srv, &[], Outcome::Success).await;
+    };
+    let mut shas = vec![must(git(&fx.work, &["rev-parse", "main"]).await)];
+    for (i, title) in ["", "feat: one", "fix!: two"].into_iter().enumerate() {
+        if i > 0 {
+            commit_file(&fx.work, "a.txt", title, title).await;
+            must(git(&fx.work, &["push", "-q", &fx.srv.http_url("olivia", REPO), "main"]).await);
+            wait_jobs(&fx.srv.state).await;
+            shas.push(must(git(&fx.work, &["rev-parse", "main"]).await));
+        }
+        done(&mut fx, "try").await;
+        // staging has it: production waits for someone who may
+        let next = production(&fx.owner).await["next"].clone();
+        let (commits, breaking) = if i == 0 { (json!(null), 0) } else { (json!(1), i - 1) };
+        assert_eq!((&next["commits"], &next["breaking"]), (&commits, &json!(breaking)), "{next}");
+        assert_eq!((&next["confirmation"], &next["can_start"]), (&json!("Is the team there?"), &json!(true)), "{next}");
+        assert!(next["already"]["name"] == "staging" && next["already"]["since"].is_string(), "{next}");
+        assert_eq!(production(&dave).await["next"]["can_start"], false);
+        job_action(&fx, i as i64 + 1, "deploy", "play").await;
+        done(&mut fx, "deploy").await;
+        assert_eq!(production(&fx.owner).await["next"], Value::Null);
+    }
+
+    // which ones may be put back, by whom
+    let page = format!("{envs}/{}", production(&fx.owner).await["id"]);
+    let ways = async |who: &Client| {
+        let detail = who.ok_get(&page).await;
+        let of = |d: &Value| (d["iid"].as_i64().unwrap(), d["again"].as_str().map(String::from));
+        detail["deployments"].as_array().unwrap().iter().map(of).collect::<Vec<_>>()
+    };
+    let way = |iid: i64, way: Option<&str>| (iid, way.map(String::from));
+    let (first, second, third) = (2, 4, 6);
+    assert_eq!(ways(&fx.owner).await, [way(third, None), way(second, Some("back")), way(first, Some("back"))]);
+    assert_eq!(ways(&dave).await, [way(third, None), way(second, None), way(first, None)]);
+    for (who, may) in [(&fx.owner, true), (&dave, false)] {
+        assert!(who.ok_get(&page).await["deployments"].as_array().unwrap().iter().all(|d| d["can_run"] == may));
+    }
+    let again = |iid: i64| format!("{page}/deployments/{iid}/again");
+    assert_eq!(dave.post(&again(first), json!({})).await.0, 403);
+    assert_eq!(fx.srv.user("sam", false).await.post(&again(first), json!({})).await.0, 404);
+    // what runs there, one of another environment, one that never was
+    for (iid, refused) in [(third, 409), (1, 404), (99, 404)] {
+        assert_eq!(fx.owner.post(&again(iid), json!({})).await.0, refused, "#{iid}");
+    }
+
+    // back to the first: its job, as whoever asked; one at a time
+    let job = fx.owner.ok_post(&again(first), json!({})).await;
+    assert_eq!((&job["name"], &job["pipeline_id"]), (&json!("deploy"), &pipeline(&fx, 1).await["id"]));
+    assert_eq!(fx.owner.ok_get(&page).await["busy"], true);
+    assert_eq!(fx.owner.post(&again(second), json!({})).await.0, 409);
+    done(&mut fx, "deploy").await;
+    let detail = fx.owner.ok_get(&page).await;
+    let newest = &detail["deployments"][0];
+    assert_eq!((&newest["iid"], &newest["sha"], &detail["live"], &detail["busy"]), (&json!(7), &json!(shas[0]), &json!(7), &json!(false)));
+    let brought = &newest["brought"];
+    assert_eq!(
+        (&brought["since"], &brought["commits"], &brought["back"], &brought["breaking"]),
+        (&json!(third), &json!(2), &json!(true), &json!(1))
+    );
+    // what it took away may come back; the first is what runs now
+    let expected = [way(7, None), way(third, Some("forward")), way(second, Some("forward")), way(first, None)];
+    assert_eq!(ways(&fx.owner).await, expected);
+    let sql = "SELECT details FROM audit_events WHERE action = 'deployed_again'";
+    let audited: Vec<Value> = sqlx::query_scalar(sql).fetch_all(&fx.srv.state.db).await.unwrap();
+    assert_eq!(audited, [json!({ "environment": "production", "version": shas[0][..8], "sha": shas[0], "previous": shas[2] })]);
+}
+
 /// What an administrator deploys past an environment's rule is in the audit log once, as the job
 /// starts, and never from the address of whoever made way for it.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

@@ -1163,15 +1163,53 @@ async fn an_environment_says_what_runs_there_and_how_far_behind_it_is(pool: sqlx
     assert_eq!(told("eu"), (Some(7), Some(7), behind(3, 1)), "what the branch has since it left");
     assert_eq!(told("us"), (Some(8), Some(8), Value::Null), "it holds what the branch does not");
     assert_eq!(told("old"), (None, Some(9), Value::Null), "stopped");
+    // which ones show a branch, and whose work that is; of the others, what their newest deployment would change
+    let apps: Vec<_> = list.as_array().unwrap().iter().filter(|e| e["review_app"] == true).map(|e| e["name"].clone()).collect();
+    assert_eq!(apps, ["review/feature"]);
+    let next = |commits: Value, breaking: i64| {
+        let behind = if commits.is_null() { json!(null) } else { json!(0) };
+        json!({ "can_start": false, "confirmation": null, "commits": commits, "behind": behind, "breaking": breaking, "already": null })
+    };
+    assert_eq!(env("production")["next"], next(json!(3), 1));
+    assert_eq!(env("qa")["next"], next(json!(null), 0), "nothing runs there to compare it with");
+    assert_eq!((&env("staging")["next"], &env("review/feature")["next"]), (&json!(null), &json!(null)));
+    let shown = &env("review/feature")["merge_request"];
+    assert_eq!(
+        (&shown["title"], &shown["state"], &shown["author"]["username"]),
+        (&json!("Title of feature"), &json!("opened"), &json!("olivia"))
+    );
+    assert!(env("us")["merge_request"].is_null(), "production shows no merge request, whatever it was deployed from");
     // the page of one says the same; the list, only when asked
     let page = owner.ok_get(&format!("{path}/{}", env("production")["id"])).await;
-    assert_eq!(page["behind"], behind(3, 1));
+    assert_eq!((&page["behind"], &page["live"], &page["review_app"]), (&behind(3, 1), &json!(1), &json!(false)));
+    let app = owner.ok_get(&format!("{path}/{}", env("review/feature")["id"])).await;
+    assert_eq!((&app["merge_request"], &app["review_app"], &page["merge_request"]), (shown, &json!(true), &json!(null)));
     let short = owner.ok_get(&path).await;
-    assert!(short.as_array().unwrap().iter().all(|e| e["behind"].is_null()), "{short}");
+    let bare = |e: &Value| ["behind", "next", "merge_request"].iter().all(|k| e[k].is_null());
+    assert!(short.as_array().unwrap().iter().all(bare), "{short}");
+
+    // a commit goes by its version wherever it runs, though it was deployed from the branch
+    must(git(&work, &["tag", "-a", "v1.0.0", "-m", "first", "main~3"]).await);
+    must(git(&work, &["tag", "stable", "main~3"]).await);
+    must(git(&work, &["tag", "v2.0.0", "main"]).await);
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "v1.0.0", "stable", "v2.0.0"]).await);
+    let list = owner.ok_get(&format!("{path}?state=all&details=true")).await;
+    let env = |name: &str| list.as_array().unwrap().iter().find(|e| e["name"] == name).unwrap();
+    let named = |d: &Value| d["version"].as_str().map(str::to_string);
+    assert_eq!(named(&env("production")["live"]).as_deref(), Some("v1.0.0"));
+    assert_eq!(named(&env("production")["last_deployment"]).as_deref(), Some("v2.0.0"));
+    assert_eq!((named(&env("staging")["live"]).as_deref(), named(&env("eu")["live"])), (Some("v2.0.0"), None));
+    let page = owner.ok_get(&format!("{path}/{}", env("production")["id"])).await;
+    let versions: Vec<_> = page["deployments"].as_array().unwrap().iter().map(named).collect();
+    assert_eq!(versions, [Some("v2.0.0".to_string()), Some("v1.0.0".to_string())]);
+    let recent = owner.ok_get(&format!("{path}/recent")).await;
+    let ran = recent.as_array().unwrap().iter().find(|d| d["environment_id"] == env("staging")["id"]).unwrap();
+    assert_eq!(named(ran).as_deref(), Some("v2.0.0"));
 
     // what waits for production says what it would take the place of
     let waits = &owner.ok_get(&format!("/api/v1/projects/{proj}/attention")).await["production"];
     assert_eq!((&waits["status"], &waits["deployment"]["iid"], &waits["live"]["iid"]), (&json!("blocked"), &json!(2), &json!(1)));
+    assert_eq!((named(&waits["deployment"]).as_deref(), named(&waits["live"]).as_deref()), (Some("v2.0.0"), Some("v1.0.0")));
 
     // each deployment, beside the one before that went through: three commits on, the same again, back by two
     let (two, three) = (sha("main~2").await, sha("main~1").await);
@@ -1186,20 +1224,47 @@ async fn an_environment_says_what_runs_there_and_how_far_behind_it_is(pool: sqlx
         deployed(&srv, proj, "production", "production", iid, sha, status).await;
     }
     let page = owner.ok_get(&format!("{path}/{}", env("production")["id"])).await;
+    let told = |b: &Value| {
+        let titles: Vec<_> = b["changes"].as_array()?.iter().map(|c| c["title"].as_str().unwrap().to_string()).collect();
+        Some((b["since"].as_i64()?, b["commits"].as_i64()?, b["back"].as_bool()?, b["breaking"].as_i64()?, titles))
+    };
     let brought: Vec<_> =
-        page["deployments"].as_array().unwrap().iter().map(|d| (d["iid"].as_i64().unwrap(), d["brought"].clone())).collect();
-    let since = |iid: i64, commits: i64, back: bool| json!({ "since": iid, "commits": commits, "back": back });
+        page["deployments"].as_array().unwrap().iter().map(|d| (d["iid"].as_i64().unwrap(), told(&d["brought"]))).collect();
+    let since = |iid: i64, commits: i64, back: bool, breaking: i64, first: &[&str]| {
+        Some((iid, commits, back, breaking, first.iter().map(|t| t.to_string()).collect::<Vec<_>>()))
+    };
     let expected = [
-        (15, Value::Null),
-        (14, Value::Null),
-        (13, since(12, 2, true)),
-        (12, since(10, 0, false)),
-        (11, Value::Null),
-        (10, since(1, 3, false)),
-        (2, Value::Null),
-        (1, Value::Null),
+        (15, since(14, 2, false, 1, &["feat!: two", "Merge the side"])),
+        (14, None),
+        (13, since(12, 2, true, 0, &["three", "Merge the side"])),
+        (12, since(10, 0, false, 0, &[])),
+        (11, None),
+        (10, since(1, 3, false, 1, &["feat!: two", "three"])),
+        (2, None),
+        (1, None),
     ];
-    assert_eq!(brought, expected, "nothing of the side, which is not of the branch's own line, nor of the first");
+    assert_eq!(brought, expected, "nothing where each has something of its own (the side, and what came to the branch), nor of the first");
+    let titles: Vec<_> = page["deployments"].as_array().unwrap().iter().map(|d| d["title"].clone()).collect();
+    assert_eq!(titles[..3], ["Merge the side", "on the side", "feat!: two"]);
+    // without a job of its own, nothing can be deployed again
+    assert!(page["deployments"].as_array().unwrap().iter().all(|d| d["again"].is_null() && d["to_start"] == false), "{page}");
+
+    // the last two weeks: what was deployed or failed, after what ran before; of those that follow the branch
+    let ago = async |iid: i64, days: i32| {
+        let sql = "UPDATE deployments SET finished_at = now() - make_interval(days => $2) WHERE iid = $1";
+        sqlx::query(sql).bind(iid).bind(days).execute(&srv.state.db).await.unwrap();
+    };
+    for (iid, days) in [(1, 40), (10, 20), (11, 18), (12, 16), (13, 12), (14, 3)] {
+        ago(iid, days).await;
+    }
+    let recent = owner.ok_get(&format!("{path}/recent")).await;
+    let of = |name: &str| {
+        let its = recent.as_array().unwrap().iter().filter(|d| d["environment_id"] == env(name)["id"]);
+        its.map(|d| (d["iid"].as_i64().unwrap(), d["success"].as_bool().unwrap())).collect::<Vec<_>>()
+    };
+    assert_eq!(of("production"), [(12, true), (13, true), (14, true), (15, true)]);
+    assert_eq!((of("qa"), of("staging")), (vec![(5, false)], vec![(3, true)]));
+    assert_eq!((of("review/feature"), of("old")), (vec![], vec![]), "a review app, and one that was stopped");
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
