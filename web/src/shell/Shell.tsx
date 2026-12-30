@@ -248,7 +248,7 @@ function ContextSwitcher({
       </BMenu.Trigger>
       <BMenu.Portal>
         <BMenu.Positioner className="positioner" side="bottom" align="start" sideOffset={6}>
-          <BMenu.Popup className="dropdown switcher-menu">
+          <BMenu.Popup className="dropdown of-frame switcher-menu">
             {/* signed out, Home is only the way in: what is public */}
             {user ? <SwitchLink to="/" icon={<Home size={15} />} label={t("menu.home")} /> : <SwitchLink to="/explore" icon={<Compass size={15} />} label={t("menu.explore")} />}
             {/* the groups it sits in, from the top: the breadcrumbs start after the card */}
@@ -655,7 +655,7 @@ function TopbarMenu({ trigger, children }: { trigger: ReactElement; children: Re
       <BMenu.Trigger render={trigger} />
       <BMenu.Portal>
         <BMenu.Positioner className="positioner" side="bottom" align="end" sideOffset={6}>
-          <BMenu.Popup className="dropdown topbar-menu">{children}</BMenu.Popup>
+          <BMenu.Popup className="dropdown of-frame topbar-menu">{children}</BMenu.Popup>
         </BMenu.Positioner>
       </BMenu.Portal>
     </BMenu.Root>
@@ -704,7 +704,7 @@ function MenuSets<T extends string>({ icon, label, ...choice }: { icon: ReactNod
       <BMenu.Portal>
         {/* beside: 4 px from the menu, its first line level with the one that opened it (a menu's edge is 5 px) */}
         <BMenu.Positioner className="positioner" {...(under ? { side: "bottom", align: "end", sideOffset: 2 } : { side: "inline-start", align: "start", sideOffset: 9, alignOffset: -5 })}>
-          <BMenu.Popup className={under ? "dropdown under" : "dropdown"}>
+          <BMenu.Popup className={`dropdown of-frame${under ? " under" : ""}`}>
             <MenuChoices {...choice} />
           </BMenu.Popup>
         </BMenu.Positioner>

@@ -734,7 +734,7 @@ export function UiKit() {
                 </button>
               }
             />
-            <span className="muted small">A menu has a title where its entries alone don't say what they do (Menu); what is to come is greyed, "Soon" at its end.</span>
+            <span className="muted small">A menu opened in a page is as small as its buttons, and as wide as its words; it has a title where its entries alone don't say what they do (Menu); what is to come is greyed, "Soon" at its end.</span>
           </div>
           <div className="ui-kit-row">
             <RowActions name="acme/shop" items={[{ label: "Repack", onSelect: () => {} }, { label: "Settings", to: "/-/ui" }]} />
