@@ -1071,9 +1071,13 @@ impl Inner {
             };
             // the shared network was removed meanwhile (`docker network prune`), which the engine
             // may only say at start: made again, once, and the container with it
-            if retried || network != shared || !e.to_string().contains(&format!("network {shared} not found")) {
+            // by the status, not the name: an engine may name the network by its id
+            let missing = matches!(&e, bollard::errors::Error::DockerResponseServerError { status_code: 404, message }
+                if message.contains("network ") && message.contains("not found"));
+            if retried || network != shared || !missing {
                 return Err(system(format!("{what}: {e}")));
             }
+            warn!(network = %shared, error = %e, "the jobs' network is gone: made again");
             retried = true;
             // there is none when creating it is what failed
             let _ = self.docker.remove_container(name, Some(RemoveContainerOptions { force: true, v: true, ..Default::default() })).await;
