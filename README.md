@@ -112,7 +112,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Search issues, merge requests and projects by title, and the code by its text: in the project you are in, in its organization or everywhere
 - Go to definition and find references (exact with SCIP, else tree-sitter)
 - Previews of 3D models and CSV files
-- Markdown as GitHub renders it, with Mermaid and math
+- Markdown as GitHub renders it, with Mermaid and math; a link to lines of a file at a commit shows the code itself
 - [Smart View](crates/forgust-assay): the code's main parts first, what each needs, what the code runs with and is deployed with, also on the project's Overview; then every block, whatever its languages, with what is broken now and who to ask, the CI jobs, the test coverage, the tests and the open findings of each; on a merge request, a drawing of what it changes to an API (OpenAPI, Protocol Buffers, GraphQL) or to the database (SQL migrations), the blocks it may break and who to ask; and in a line wherever it helps: beside a folder, at the end of a finding, in the list of merge requests and in their diff
 - Protected branches, push rules, signed commits
 - Releases: what each one brought and where it runs, immutable if you want (their tag and files can't change), and install commands for public projects

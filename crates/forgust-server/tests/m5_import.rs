@@ -979,6 +979,11 @@ async fn links_to_the_project_itself_lead_here(pool: sqlx::PgPool) {
     assert!(notes.to_string().contains(&format!("Fixes <a href=\\\"{own}/issues/1\\\"")), "{notes}");
     let preview = owner.ok_post(&format!("{api}/markdown"), json!({ "text": format!("{on}/issues/3") })).await;
     assert!(preview["html"].as_str().unwrap().contains(r#"title="Asked">#3</a>"#), "{preview}");
+    // lines of code at a commit show, as those of this instance do
+    let lines = format!("{on}/blob/{topic}/a.txt#L1");
+    let preview = owner.ok_post(&format!("{api}/markdown"), json!({ "text": lines })).await;
+    let head = format!(r#"<div class="snippet"><div class="snippet-head"><a class="snippet-file" href="{own}/blob/{topic}/a.txt#L1">"#);
+    assert!(preview["html"].as_str().unwrap().contains(&head), "{preview}");
     for (path, field) in [("/repository/readme", "html"), ("/repository/blob?path=README.md", "markdown_html")] {
         for title in ["Secret plan", "Public plan"] {
             sqlx::query("UPDATE issues SET title = $2 WHERE project_id = $1 AND iid = 1")

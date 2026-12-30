@@ -53,6 +53,7 @@ pub mod scanning;
 pub mod security;
 pub mod signatures;
 pub mod smart_view;
+pub mod snippets;
 pub mod stack;
 pub mod stored_secrets;
 pub mod suggestions;

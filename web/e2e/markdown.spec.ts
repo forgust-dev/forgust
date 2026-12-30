@@ -245,3 +245,46 @@ test("a README written for GitHub", async ({ page }) => {
     await remove();
   }
 });
+
+test("a link to lines at a commit, copied from the file, shows them in a comment", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const code = Array.from({ length: 40 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n");
+  const { api, git, project, web, remove } = await freshProject(page, "snippets", { "src/shop.ts": `${code}\n` });
+  try {
+    const sha = git("rev-parse", "HEAD");
+    // from the branch's page, the link is to the commit
+    await page.goto(`${web}/-/blob/main/src/shop.ts#L3-5`);
+    const copy = page.getByRole("button", { name: "Copy a permanent link" });
+    const more = page.getByRole("button", { name: "More on this file" });
+    await expect(copy.or(more).first()).toBeVisible();
+    if (await more.isVisible()) {
+      await more.click();
+      await page.getByRole("menuitem", { name: "Copy a permanent link" }).click();
+    } else await copy.click();
+    const at = `${web}/-/blob/${sha}/src/shop.ts`;
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`${at}#L3-5$`));
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+
+    const all = link.replace("#L3-5", "#L1-40");
+    const branch = link.replace(sha, "main");
+    const { iid } = await api("post", `/projects/${project.id}/issues`, { title: "Look", description: `Here:\n${link}\n\n${all}\n\n${branch}` });
+    await page.goto(`${web}/-/issues/${iid}`);
+    const snippets = page.locator(".markdown .snippet");
+    await expect(snippets).toHaveCount(2);
+    const first = snippets.first();
+    await expect(first.locator(".snippet-line")).toHaveText(["const line3 = 3;", "const line4 = 4;", "const line5 = 5;"]);
+    await expect(first.locator(".hl-numeric").first()).toBeVisible();
+    await expect(first.getByRole("link", { name: sha.slice(0, 8) })).toHaveAttribute("href", `${web}/-/commit/${sha}`);
+    await expect(first.locator(".snippet-more")).toHaveCount(0);
+    await expect(snippets.last().locator(".snippet-line")).toHaveCount(30);
+    await expect(snippets.last().getByRole("link", { name: "See all 40 lines" })).toHaveAttribute("href", `${at}#L1-40`);
+    await expect(page.getByRole("link", { name: branch })).toBeVisible();
+    // no wider than the page
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/snippet-${isMobile(page) ? "phone" : "desktop"}.png` });
+    await first.getByRole("link", { name: "src/shop.ts:3-5" }).click();
+    await expect(page.locator(".code-line.target")).toHaveCount(3);
+  } finally {
+    await remove();
+  }
+});

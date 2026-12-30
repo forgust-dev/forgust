@@ -75,6 +75,9 @@
     "command": "Copier la commande pour {{name}}"
   },
   "outline": "Sommaire",
+  "see_lines_one": "Voir la ligne",
+  "see_lines_many": "Voir les {{count}} de lignes",
+  "see_lines_other": "Voir les {{count}} lignes",
   "bad_diagram": "Diagramme non valide : {{error}}",
   "editor": {
     "write": "Écrire",
