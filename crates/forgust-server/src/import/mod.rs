@@ -848,7 +848,7 @@ impl<'a> Runner<'a> {
             if let Some(a) = &auth {
                 req = req.header("authorization", a);
             }
-            let resp = req.send().await.map_err(|e| SourceError::Transient(format!("LFS batch: {e}")))?;
+            let resp = req.send().await.map_err(|e| SourceError::Transient(format!("LFS batch: {}", client::failure(e))))?;
             if !resp.status().is_success() {
                 self.warnings.push(format!("Git LFS objects were not copied: the source's LFS API answered {}.", resp.status()));
                 return Ok(());
@@ -886,7 +886,7 @@ impl<'a> Runner<'a> {
         for (k, v) in &d.header {
             req = req.header(k.as_str(), v.as_str());
         }
-        let resp = req.send().await.map_err(|e| e.to_string())?;
+        let resp = req.send().await.map_err(client::failure)?;
         if !resp.status().is_success() {
             return Err(resp.status().to_string());
         }
