@@ -39,7 +39,7 @@ pub struct IssueDto {
     pub assignees: Vec<forgust_db::people::UserBrief>,
 }
 
-async fn with_labels(state: &AppState, list: Vec<Issue>) -> ApiResult<Vec<IssueDto>> {
+pub(super) async fn with_labels(state: &AppState, list: Vec<Issue>) -> ApiResult<Vec<IssueDto>> {
     let ids: Vec<i64> = list.iter().map(|i| i.id).collect();
     let (labels, people) = tokio::try_join!(idb::labels_of_issues(&state.db, &ids), forgust_db::people::issue_assignees(&state.db, &ids))?;
     let (mut by_issue, mut assignees) = (forgust_db::group_by_id(labels), forgust_db::group_by_id(people));
@@ -217,8 +217,15 @@ pub struct IssueDetail {
     pub can_set_confidential: bool,
     /// Reporter+: may write (and reads) internal comments.
     pub can_comment_internal: bool,
-    /// Merge requests that reference this issue (for readers of the code).
+    /// The viewer may assign it to themselves.
+    pub can_take: bool,
+    /// Merge requests that reference this issue, the last updated or merged first (for readers of the code).
     pub merge_requests: Vec<RelatedMr>,
+    /// The branch named after it (`12-remember-the-cart`), while it is open and no open merge request closes it (for readers of the code).
+    pub branch: Option<crate::services::issue_turns::IssueBranch>,
+    /// Where what is merged is on its way to: production, else a release; none in a project with neither (for readers
+    /// of the code).
+    pub until: Option<crate::services::issue_turns::Until>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -227,6 +234,9 @@ pub struct RelatedMr {
     pub title: String,
     /// opened, merged, closed or locked
     pub state: String,
+    pub draft: bool,
+    /// Who opened it, but for one opened elsewhere (imported).
+    pub author: Option<forgust_db::people::UserBrief>,
     /// Its description closes this issue when it merges (`Closes #12`), into the default branch.
     pub closes: bool,
 }
@@ -249,6 +259,8 @@ async fn related_mrs(state: &AppState, p: &Project, i: &Issue, members: bool) ->
             let refs = crate::render::refs_in_prose(&format!("{}\n\n{}", m.title, m.description));
             (named || mentioned.contains(&m.iid) || refs.issues.contains(&i.iid)).then_some(RelatedMr {
                 iid: m.iid,
+                draft: m.draft,
+                author: m.author(),
                 title: m.title,
                 state: m.state,
                 closes,
@@ -265,13 +277,22 @@ pub async fn show(State(state): State<AppState>, Viewer(v): Viewer, Path((id, ii
     let can_label = v.direct_user().is_some() && crate::auth::authz::asking(can_project(&state, &v, ProjectAction::Push, &p)).await?;
     let can_comment_internal = can_project(&state, &v, ProjectAction::ReadInternal, &p).await?;
     let can_assign = !p.archived() && (can_comment_internal || v.direct_user().is_some_and(|u| i.author_id == Some(u.id)));
+    let can_take = crate::services::issue_turns::may_take(&state, &v, &p).await?;
     let can_set_confidential = !p.archived() && issues::may_set_confidential(&state, &v, &i, can_comment_internal).await?;
     let description_html = render_for(&state, &v, &p, &[&i.description]).await.pop().unwrap_or_default();
     // MR titles are for readers of the code (a Guest sees none)
-    let merge_requests = if can_project(&state, &v, ProjectAction::ReadCode, &p).await? {
-        related_mrs(&state, &p, &i, can_comment_internal).await?
-    } else {
-        Vec::new()
+    let code = can_project(&state, &v, ProjectAction::ReadCode, &p).await?;
+    let merge_requests = if code { related_mrs(&state, &p, &i, can_comment_internal).await? } else { Vec::new() };
+    let branch = match code && i.state == "opened" && !merge_requests.iter().any(|m| m.closes && m.state == "opened") {
+        true => crate::services::issue_turns::branches(&state, &p, &[i.iid]).await?.remove(&i.iid),
+        false => None,
+    };
+    let until = match code {
+        true => crate::services::issue_turns::until(&state, &p).await.unwrap_or_else(|e| {
+            tracing::warn!(project = p.id, error = %e, "issue: where a merged change goes");
+            None
+        }),
+        false => None,
     };
     let issue = with_labels(&state, vec![i]).await?.remove(0);
     Ok(Json(IssueDetail {
@@ -282,7 +303,10 @@ pub async fn show(State(state): State<AppState>, Viewer(v): Viewer, Path((id, ii
         can_assign,
         can_set_confidential,
         can_comment_internal,
+        can_take,
         merge_requests,
+        branch,
+        until,
     }))
 }
 

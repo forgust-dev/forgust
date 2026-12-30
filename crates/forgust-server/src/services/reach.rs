@@ -146,7 +146,7 @@ pub async fn reach(state: &AppState, p: &Project, commits: &[String]) -> ApiResu
             Place { next: next.map(|(next, _)| *next), environment, standing }
         })
         .collect();
-    environments.sort_by_key(|p| TIERS.iter().position(|t| *t == p.environment.tier).unwrap_or(TIERS.len()));
+    environments.sort_by_key(|p| closeness(&p.environment.tier));
 
     let whole = releases.len() < RELEASES as usize;
     let has = |r: &Out| tags.get(&r.tag_name).is_some_and(|c| having.contains(c));
@@ -157,6 +157,11 @@ pub async fn reach(state: &AppState, p: &Project, commits: &[String]) -> ApiResu
 
 /// From the one that matters most, as `ci::environments::tier_of` names them.
 const TIERS: [&str; 4] = ["production", "staging", "testing", "development"];
+
+/// How far from production an environment of this tier is.
+pub fn closeness(tier: &str) -> usize {
+    TIERS.iter().position(|t| *t == tier).unwrap_or(TIERS.len())
+}
 
 #[cfg(test)]
 mod tests {

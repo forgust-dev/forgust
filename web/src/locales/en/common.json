@@ -58,6 +58,7 @@
     "cancel": "Cancel",
     "save": "Save",
     "edit": "Edit",
+    "assign": "Assign",
     "delete": "Delete",
     "choose": "Choose"
   },
@@ -155,12 +156,7 @@
   },
   "people": {
     "none": "None",
-    "review_requested": "Review requested",
-    "commented": "Commented",
-    "approved": "Approved",
-    "requested_changes": "Requested changes",
     "changes_hint": "@{{name}} requested changes: see the comment",
-    "see_comment": "{{state}}: see the comment",
     "ask_again": "Ask {{name}} to review again",
     "rerequest": "Re-request review from {{name}}",
     "search": "Search people",
@@ -209,7 +205,11 @@
     "all": "All",
     "comments": "Comments",
     "history": "History",
-    "empty": "Nothing yet."
+    "empty": "Nothing yet.",
+    "new_since_one": "{{count}} update since your last visit",
+    "new_since_many": "{{count}} updates since your last visit",
+    "new_since_other": "{{count}} updates since your last visit",
+    "new": "New"
   },
   "note": {
     "closed": "closed",
@@ -302,6 +302,7 @@
     "revert_opened": "opened {{ref}}, which reverts this"
   },
   "and": "{{list}} and {{last}}",
+  "or": "{{a}} or {{b}}",
   "source": {
     "push": "push",
     "web": "run manually",
@@ -346,7 +347,7 @@
   "reach": {
     "not_yet": "not yet",
     "rolled_back": "rolled back {{when}}",
-    "to_start": "waits to be started",
+    "to_start": "waits to be deployed",
     "queued": "queued",
     "deploying": "deploying",
     "failed": "deployment failed",
@@ -362,14 +363,24 @@
     "in_some_other": "in {{count, number}} of them",
     "in": "In <names/>",
     "in_since": "In <names/> since {{when}}",
+    "since": "Since {{when}}",
     "in_not_yet": "In <names/>, not in <left/> yet",
     "in_not_others": "In <names/>, not in the others yet",
     "in_no_longer": "In <names/>, no longer in <left/> since {{when}}",
     "nowhere_yet": "Not in <left/> yet",
+    "not_others": "Not in the others yet",
     "no_longer": "No longer in <left/> since {{when}}",
     "released": "Released in <release>{{tag}}</release>",
+    "merged_into": "Merged into {{branch}}",
     "not_released": "Not released yet",
     "production": "production"
+  },
+  "step": {
+    "done": "Done:",
+    "now": "Your turn:",
+    "run": "Waited for:",
+    "bad": "Problem:",
+    "todo": "Not done yet:"
   },
   "charts": {
     "empty": "Nothing in this period",
@@ -517,5 +528,25 @@
     "see_all_since_one": "And more: see the commit since {{ref}}",
     "see_all_since_many": "And more: see all {{count, number}} commits since {{ref}}",
     "see_all_since_other": "And more: see all {{count, number}} commits since {{ref}}"
+  },
+  "reason": {
+    "draft": "It is a draft",
+    "after": "!{{iid}} merges first: a stack merges from the bottom up",
+    "held": "Put on hold: `/unhold` in a comment lifts it",
+    "held_by": "Put on hold by @{{name}}: `/unhold` in a comment lifts it",
+    "branch_gone": "The branch `{{branch}}` is gone",
+    "findings_one": "{{count}} new critical or high security finding to fix or dismiss",
+    "findings_many": "{{count}} new critical or high security findings to fix or dismiss",
+    "findings_other": "{{count}} new critical or high security findings to fix or dismiss",
+    "archived": "This project is archived: nothing is merged here",
+    "mirror": "This project is a mirror of {{url}}: nothing is merged here",
+    "quota": "No storage left: {{used}} of {{quota}} used",
+    "may": {
+      "nobody": "Nobody can merge into `{{branch}}`",
+      "developers": "Developers and Maintainers can merge into `{{branch}}`",
+      "maintainers": "Maintainers can merge into `{{branch}}`",
+      "owners": "Owners can merge into `{{branch}}`",
+      "not_you": "You are not allowed to merge into `{{branch}}`"
+    }
   }
 }

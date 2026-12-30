@@ -2023,3 +2023,288 @@ async fn how_far_a_change_got(pool: sqlx::PgPool) {
     assert_eq!(places(&reach(&format!("commit={next}")).await)[1], no("production-eu"));
     assert_eq!(reach(&format!("merge_request={first}")).await["release"]["tag"], json!("v2"), "the first of both");
 }
+
+// ------------------------------------------------------------------ whose turn it is
+
+/// What each group of merge requests, or of issues, shows: its total, and its rows by number.
+fn groups<const N: usize>(v: &Value, names: [&str; N], rows: &str) -> [(i64, Vec<i64>); N] {
+    names.map(|g| {
+        let of = v[g][rows].as_array().unwrap_or_else(|| panic!("{g}: {v}"));
+        (v[g]["total"].as_i64().unwrap(), of.iter().map(|m| m["iid"].as_i64().unwrap()).collect())
+    })
+}
+
+/// What a row says is next: the step, whether it is the viewer's, whose it is else, and who led there.
+fn next_of(v: &Value, group: &str, rows: &str, iid: i64) -> (String, bool, Vec<String>, Vec<String>) {
+    let row = v[group][rows].as_array().unwrap().iter().find(|m| m["iid"] == iid).unwrap_or_else(|| panic!("!{iid} in {group}: {v}"));
+    let turn = if rows == "issues" { &row["merge_request"]["turn"] } else { &row["turn"] };
+    let names = |of: &str| turn[of].as_array().unwrap().iter().map(|p| p["username"].as_str().unwrap().to_string()).collect();
+    (turn["step"].as_str().unwrap().to_string(), turn["yours"].as_bool().unwrap(), names("whose"), names("people"))
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn whose_turn_it_is_on_each_merge_request(pool: sqlx::PgPool) {
+    const GROUPS: [&str; 4] = ["yours", "others", "nobody", "drafts"];
+    let srv = TestServer::start(pool).await;
+    // Maintainers merge into main: olivia may, dave may not
+    let (owner, dev, proj, work) = setup(&srv).await;
+    let route = format!("/api/v1/projects/{proj}/merge_requests_by_turn");
+    let olivia = srv.user_id("olivia").await;
+    let names = |of: &[&str]| of.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+    let mine = |step: &str, people: &[&str]| (step.to_string(), true, vec![], names(people));
+    let row = |step: &str, whose: &[&str], people: &[&str]| (step.to_string(), false, names(whose), names(people));
+
+    let asked = opened(&srv, &dev, proj, &work, "asked", "main", &["asked"], "main").await;
+    dev.ok_put(&mr_path(proj, asked), json!({ "reviewer_ids": [olivia] })).await;
+    let alone = opened(&srv, &dev, proj, &work, "alone", "main", &["alone"], "main").await;
+    let ready = opened(&srv, &owner, proj, &work, "ready", "main", &["ready"], "main").await;
+    let layer = opened(&srv, &owner, proj, &work, "layer", "ready", &["layer"], "ready").await;
+    owner.ok_put(&format!("{}/stack", mr_path(proj, layer)), json!({ "on_iid": ready })).await;
+    let draft = opened(&srv, &dev, proj, &work, "draft", "main", &["draft"], "main").await;
+    dev.ok_put(&mr_path(proj, draft), json!({ "title": "Draft: later" })).await;
+    let bot = opened(&srv, &owner, proj, &work, "bot", "main", &["bot"], "main").await;
+    let red = opened(&srv, &dev, proj, &work, "red", "main", &["red"], "main").await;
+    let db = &srv.state.db;
+    srv.user("renovate", false).await;
+    let renovate = srv.user_id("renovate").await;
+    sqlx::query("UPDATE users SET user_type = 'renovate_bot' WHERE id = $1").bind(renovate).execute(db).await.unwrap();
+    sqlx::query("UPDATE merge_requests SET author_id = $1 WHERE iid = $2").bind(renovate).bind(bot).execute(db).await.unwrap();
+    let pipeline: i64 = sqlx::query_scalar(
+        "INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status, workflow, workflow_file)
+         VALUES ($1, 1, 'red', $2, 'push', 'failed', 'ci', '.forgust/workflows/ci.yml') RETURNING id",
+    )
+    .bind(proj)
+    .bind(must(git(&work, &["rev-parse", "red"]).await))
+    .fetch_one(db)
+    .await
+    .unwrap();
+    for (name, status) in [("build", "success"), ("test", "failed"), ("lint", "failed")] {
+        sqlx::query(
+            "INSERT INTO ci_builds (pipeline_id, project_id, name, depth, status, spec)
+             VALUES ($1, $2, $3, 0, $4, jsonb_build_object('forgust_workflow', jsonb_build_object('key', $3::text)))",
+        )
+        .bind(pipeline)
+        .bind(proj)
+        .bind(name)
+        .bind(status)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+
+    // olivia: the review asked of her, and her own that nothing holds back
+    let hers = owner.ok_get(&route).await;
+    assert_eq!(
+        groups(&hers, GROUPS, "merge_requests"),
+        [(2, vec![ready, asked]), (3, vec![red, layer, alone]), (1, vec![bot]), (1, vec![draft])]
+    );
+    let said = |v: &Value, g: &str, iid: i64| next_of(v, g, "merge_requests", iid);
+    assert_eq!(said(&hers, "yours", asked), mine("review", &[]));
+    assert_eq!(said(&hers, "yours", ready), mine("ready", &[]));
+    assert_eq!(said(&hers, "others", layer), row("after", &[], &[]));
+    assert_eq!(said(&hers, "others", alone), row("reviewer", &["dave"], &[]));
+    assert_eq!(said(&hers, "others", red), row("failed", &["dave"], &[]));
+    assert_eq!(said(&hers, "drafts", draft), row("draft", &["dave"], &[]));
+    // a bot's waits for whoever may merge it
+    assert_eq!(said(&hers, "nobody", bot), mine("ready", &[]));
+    let of = |v: &Value, g: &str, iid: i64| v[g]["merge_requests"].as_array().unwrap().iter().find(|m| m["iid"] == iid).unwrap().clone();
+    assert_eq!(of(&hers, "others", layer)["turn"]["after"], ready);
+    let failed = &of(&hers, "others", red)["turn"]["pipeline"];
+    assert_eq!(
+        (&failed["iid"], &failed["status"], &failed["failed"], &failed["job"]["name"]),
+        (&json!(1), &json!("failed"), &json!(2), &json!("test"))
+    );
+    assert_eq!((&of(&hers, "yours", asked)["author_name"], &of(&hers, "yours", asked)["notes_count"]), (&json!("dave"), &json!(0)));
+
+    // dave: his that failed, and the one nobody was asked to look at
+    let his = dev.ok_get(&route).await;
+    assert_eq!(
+        groups(&his, GROUPS, "merge_requests"),
+        [(2, vec![red, alone]), (3, vec![ready, layer, asked]), (1, vec![bot]), (1, vec![draft])]
+    );
+    assert_eq!(said(&his, "yours", red), mine("failed", &[]));
+    assert_eq!(said(&his, "yours", alone), mine("reviewer", &[]));
+    assert_eq!(said(&his, "others", asked), row("review", &["olivia"], &[]));
+    // she wrote it, she merges it; the bot's is nobody's by name
+    assert_eq!(said(&his, "others", ready), row("ready", &["olivia"], &[]));
+    assert_eq!(said(&his, "nobody", bot), row("ready", &[], &[]));
+    // the menu counts the same reviews
+    for (who, list) in [(&owner, &hers), (&dev, &his)] {
+        let reviews = list["yours"]["merge_requests"].as_array().unwrap().iter().filter(|m| m["turn"]["step"] == "review").count();
+        assert_eq!(who.ok_get(&format!("/api/v1/projects/{proj}/attention")).await["review_requests"], reviews);
+    }
+
+    // its page says the same, with what its merge waits for as data
+    let status = dev.ok_get(&format!("{}/merge_status", mr_path(proj, asked))).await;
+    assert_eq!(
+        (&status["turn"]["step"], &status["turn"]["yours"], &status["turn"]["whose"][0]["username"]),
+        (&json!("review"), &json!(false), &json!("olivia"))
+    );
+    assert_eq!(status["reasons"], json!([{ "kind": "merge_rule", "branch": "main", "may": "maintainers" }]));
+    assert_eq!(status["blockers"].as_array().unwrap().len(), 1);
+
+    // a page of one group, and the first of the others: what leaves it from there goes to them
+    let page = owner.ok_get(&format!("{route}?group=others&per_page=2&page=2")).await;
+    assert_eq!(groups(&page, GROUPS, "merge_requests"), [(2, vec![ready, asked]), (3, vec![alone]), (1, vec![bot]), (1, vec![draft])]);
+    let found = owner.ok_get(&format!("{route}?search=Title%20of%20a")).await;
+    assert_eq!(groups(&found, GROUPS, "merge_requests"), [(1, vec![asked]), (1, vec![alone]), (0, vec![]), (0, vec![])]);
+
+    // changes requested: his to make, then hers to look at again
+    owner.ok_post(&format!("{}/request_changes", mr_path(proj, asked)), json!({ "body": "Not yet" })).await;
+    let his = dev.ok_get(&route).await;
+    assert_eq!(said(&his, "yours", asked), mine("changes", &["olivia"]));
+    assert_eq!(said(&owner.ok_get(&route).await, "others", asked), row("changes", &["dave"], &[]));
+    dev.ok_post(&format!("{}/reviewers/{olivia}/rerequest", mr_path(proj, asked)), json!({})).await;
+    assert_eq!(said(&owner.ok_get(&route).await, "yours", asked).0, "review");
+    // approved: he may not merge it, she who reviewed it may
+    owner.ok_post(&format!("{}/approve", mr_path(proj, asked)), json!({})).await;
+    assert_eq!(said(&owner.ok_get(&route).await, "yours", asked), mine("ready", &[]));
+    assert_eq!(said(&dev.ok_get(&route).await, "others", asked), row("ready", &["olivia"], &["olivia"]));
+    // assigned to the bot's, it is hers
+    owner.ok_put(&mr_path(proj, bot), json!({ "assignee_ids": [olivia] })).await;
+    assert!(groups(&owner.ok_get(&route).await, GROUPS, "merge_requests")[0].1.contains(&bot));
+
+    // an archived project: nothing is anybody's to do
+    owner.ok_post(&format!("/api/v1/projects/{proj}/archive"), json!({})).await;
+    assert_eq!(groups(&owner.ok_get(&route).await, GROUPS, "merge_requests")[0], (0, vec![]));
+
+    // a Guest reads no code here, so no merge request
+    let guest = srv.user("gina", false).await;
+    assert_eq!(guest.get(&route).await.0, 404);
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn how_far_each_issue_got(pool: sqlx::PgPool) {
+    const GROUPS: [&str; 3] = ["yours", "others", "nobody"];
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, proj, work) = setup(&srv).await;
+    let base = format!("/api/v1/projects/{proj}");
+    let (turns, board) = (format!("{base}/issues_by_turn"), format!("{base}/issues_board"));
+    let guest = srv.user("gina", false).await;
+    let org = owner.ok_get(&base).await["namespace_id"].as_i64().unwrap();
+    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "gina", "access_level": "guest" })).await;
+    let (olivia, dave) = (srv.user_id("olivia").await, srv.user_id("dave").await);
+    let issue = async |title: &str, more: Value| {
+        let mut body = json!({ "title": title });
+        body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        owner.ok_post(&format!("{base}/issues"), body).await["iid"].as_i64().unwrap()
+    };
+    let start = must(git(&work, &["rev-parse", "main"]).await);
+
+    let untouched = issue("Untouched", json!({})).await;
+    let taken = issue("Taken", json!({ "assignee_ids": [dave] })).await;
+    let reviewed = issue("Reviewed", json!({ "assignee_ids": [dave] })).await;
+    let drafted = issue("Drafted", json!({})).await;
+    let secret = issue("Secret", json!({ "confidential": true })).await;
+    let done = issue("Done", json!({})).await;
+    let by_hand = issue("By hand", json!({})).await;
+    owner.ok_put(&format!("{base}/issues/{by_hand}"), json!({ "state_event": "close" })).await;
+    let closes = async |branch: &str, iid: i64, more: Value| {
+        let mr = opened(&srv, &dev, proj, &work, branch, "main", &[branch], "main").await;
+        let mut body = json!({ "description": format!("Closes #{iid}") });
+        body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        dev.ok_put(&mr_path(proj, mr), body).await;
+        mr
+    };
+    let review = closes("review", reviewed, json!({ "reviewer_ids": [olivia] })).await;
+    let draft = closes("draft", drafted, json!({ "title": "Draft: soon" })).await;
+    let merged = closes("merged", done, json!({})).await;
+    owner.ok_post(&format!("{}/merge", mr_path(proj, merged)), json!({ "method": "squash" })).await;
+    wait_jobs(&srv.state).await;
+    // the branch he works on, and one whose number is not the issue's
+    let branch = format!("{taken}-taken");
+    must(
+        git(
+            &work,
+            &["push", "-q", &srv.http_url("dave", REPO), &format!("main:refs/heads/{branch}"), &format!("main:refs/heads/{taken}0-other")],
+        )
+        .await,
+    );
+    wait_jobs(&srv.state).await;
+
+    // olivia: the review that closes one; the others are his, or nobody's
+    let hers = owner.ok_get(&turns).await;
+    assert_eq!(groups(&hers, GROUPS, "issues"), [(1, vec![reviewed]), (2, vec![drafted, taken]), (2, vec![secret, untouched])]);
+    assert_eq!((&hers["opened"], &hers["closed"], &hers["can_take"]), (&json!(5), &json!(2), &json!(true)));
+    assert_eq!(next_of(&hers, "yours", "issues", reviewed), ("review".into(), true, vec![], vec![]));
+    let of = |v: &Value, g: &str, iid: i64| v[g]["issues"].as_array().unwrap().iter().find(|i| i["iid"] == iid).unwrap().clone();
+    let closing = &of(&hers, "yours", reviewed)["merge_request"];
+    assert_eq!((&closing["iid"], &closing["author"]["username"]), (&json!(review), &json!("dave")));
+    assert_eq!(
+        (&of(&hers, "others", taken)["merge_request"], &of(&hers, "others", taken)["branch"]),
+        (&json!(null), &json!({ "name": branch, "ahead": false }))
+    );
+    assert_eq!(
+        (&of(&hers, "others", drafted)["merge_request"]["iid"], &of(&hers, "others", drafted)["merge_request"]["draft"]),
+        (&json!(draft), &json!(true))
+    );
+    // dave: the one he is assigned to, and the one his draft closes
+    let his = dev.ok_get(&turns).await;
+    assert_eq!(groups(&his, GROUPS, "issues"), [(2, vec![drafted, taken]), (1, vec![reviewed]), (2, vec![secret, untouched])]);
+    assert_eq!(next_of(&his, "others", "issues", reviewed), ("review".into(), false, vec!["olivia".into()], vec![]));
+    // the page of the issue has its branch too
+    assert_eq!(dev.ok_get(&format!("{base}/issues/{taken}")).await["branch"], json!({ "name": branch, "ahead": false }));
+    assert_eq!(dev.ok_get(&format!("{base}/issues/{reviewed}")).await["branch"], json!(null));
+    // with a commit of its own, there is something to open a merge request for
+    must(git(&work, &["checkout", "-q", "-b", &branch, "main"]).await);
+    commit_file(&work, "taken.txt", "taken", "taken").await;
+    must(git(&work, &["push", "-q", &srv.http_url("dave", REPO), &branch]).await);
+    wait_jobs(&srv.state).await;
+    assert_eq!(dev.ok_get(&format!("{base}/issues/{taken}")).await["branch"], json!({ "name": branch, "ahead": true }));
+    // a guest sees neither the merge requests nor the confidential one, and takes none
+    let theirs = guest.ok_get(&turns).await;
+    assert_eq!(groups(&theirs, GROUPS, "issues"), [(0, vec![]), (2, vec![reviewed, taken]), (2, vec![drafted, untouched])]);
+    assert!(
+        theirs["others"]["issues"].as_array().unwrap().iter().all(|i| i["merge_request"].is_null() && i["branch"].is_null()),
+        "{theirs}"
+    );
+    assert_eq!((&theirs["opened"], &theirs["can_take"]), (&json!(4), &json!(false)));
+
+    // the board: the same for both; nothing leaves its last column without a production nor a release
+    const COLUMNS: [&str; 3] = ["nobody", "in_progress", "in_review"];
+    let columns = [(2, vec![secret, untouched]), (2, vec![drafted, taken]), (1, vec![reviewed])];
+    for who in [&owner, &dev] {
+        let b = who.ok_get(&board).await;
+        assert_eq!((groups(&b, COLUMNS, "issues"), &b["merged"]), (columns.clone(), &json!(null)));
+    }
+    let b = guest.ok_get(&board).await;
+    assert_eq!(groups(&b, ["nobody", "in_progress"], "issues"), [(2, vec![drafted, untouched]), (2, vec![reviewed, taken])]);
+    assert_eq!((&b["in_review"], &b["merged"]), (&json!(null), &json!(null)));
+
+    // a release that has none of it: merged until one has it
+    let release = json!({ "tag_name": "v1", "ref": start, "name": "One" });
+    owner.ok_post(&format!("{base}/releases"), release).await;
+    let last = async || owner.ok_get(&board).await["merged"].clone();
+    let m = last().await;
+    assert_eq!((&m["until"], &m["total"]), (&json!("release"), &json!(1)));
+    let card = &m["issues"][0];
+    assert_eq!((&card["iid"], &card["merged_by"], &card["merged_by_title"]), (&json!(done), &json!(merged), &json!("Title of merged")));
+    assert_eq!((&card["merged_by_author"]["username"], &card["environment"]), (&json!("dave"), &json!(null)));
+    // the page of an issue says where it goes from there, to who reads the code
+    let until = async |who: &Client| who.ok_get(&format!("{base}/issues/{taken}")).await["until"].clone();
+    assert_eq!((until(&dev).await, until(&guest).await), (json!("release"), json!(null)));
+    // an environment that has it, then production, then an older one back in production
+    let sha = owner.ok_get(&mr_path(proj, merged)).await["merge_commit_sha"].as_str().unwrap().to_string();
+    deployed(&srv, proj, "production", "production", 1, &start, "success").await;
+    deployed(&srv, proj, "qa", "testing", 2, &sha, "success").await;
+    let m = last().await;
+    assert_eq!((&m["until"], &m["issues"][0]["environment"]), (&json!("production"), &json!("qa")));
+    assert_eq!(until(&dev).await, "production");
+    deployed(&srv, proj, "staging", "staging", 3, &sha, "success").await;
+    assert_eq!(last().await["issues"][0]["environment"], "staging");
+    deployed(&srv, proj, "production", "production", 4, &sha, "success").await;
+    assert_eq!(last().await, json!({ "until": "production", "total": 0, "issues": [] }));
+    deployed(&srv, proj, "production", "production", 5, &start, "success").await;
+    assert_eq!(last().await["total"], 1);
+    // opened again, it is not done
+    owner.ok_put(&format!("{base}/issues/{done}"), json!({ "state_event": "reopen" })).await;
+    let b = owner.ok_get(&board).await;
+    assert_eq!((&b["merged"]["total"], &b["nobody"]["total"]), (&json!(0), &json!(3)));
+    // filtered, and a few cards of each
+    let few = owner.ok_get(&format!("{board}?cards=1")).await;
+    assert_eq!(groups(&few, COLUMNS, "issues").map(|(total, rows)| (total, rows.len())), [(3, 1), (2, 1), (1, 1)]);
+    assert_eq!(
+        groups(&owner.ok_get(&format!("{board}?search=taken")).await, COLUMNS, "issues"),
+        [(0, vec![]), (1, vec![taken]), (0, vec![])]
+    );
+}

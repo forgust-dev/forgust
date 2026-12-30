@@ -44,14 +44,13 @@ const useShown = (ctx: Ctx, asked: { group?: Group; search: string; page: number
     placeholderData: keepPreviousData,
   });
 
-/** Create a branch from a branch, tag or commit. */
-function NewBranch({ ctx, onCreated, onCancel }: { ctx: Ctx; onCreated: (name: string) => void; onCancel: () => void }) {
+/** Create a branch from a branch, tag or commit; `named`, the name it is offered, and `hint`, what that one brings. */
+export function NewBranch({ ctx, named = "", hint, onCreated, onCancel }: { ctx: Ctx; named?: string; hint?: string; onCreated: (name: string) => void; onCancel: () => void }) {
   const { t } = useTranslation("code");
-  const [name, setName] = useState("");
+  const [name, setName] = useState(named);
   const [from, setFrom] = useState(ctx.p.default_branch ?? "main");
   const [error, setError] = useState<unknown>(null);
   const qc = useQueryClient();
-  const toast = useToast();
   return (
     <form
       className="stack"
@@ -60,7 +59,6 @@ function NewBranch({ ctx, onCreated, onCancel }: { ctx: Ctx; onCreated: (name: s
         setError(null);
         try {
           await api.post(`${ctx.base}/branches`, { branch: name.trim(), ref: from.trim() });
-          toast.ok(t("branches.created", { name: name.trim() }));
           qc.invalidateQueries({ queryKey: ["branches", ctx.p.id] });
           onCreated(name.trim());
         } catch (err) {
@@ -69,7 +67,7 @@ function NewBranch({ ctx, onCreated, onCancel }: { ctx: Ctx; onCreated: (name: s
       }}
     >
       <ErrorBox error={error} />
-      <Field label={t("branches.name")}>
+      <Field label={t("branches.name")} hint={hint}>
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="feature/my-change" {...AS_TYPED} />
       </Field>
       <Field label={t("refs.from")} hint={t("refs.from_hint")}>
@@ -325,6 +323,7 @@ export function Branches({ ctx }: { ctx: Ctx }) {
             ctx={ctx}
             onCancel={() => setCreating(false)}
             onCreated={(name) => {
+              toast.ok(t("branches.created", { name }));
               fresh.mark(name);
               setCreating(false);
               // among theirs, where the page opens

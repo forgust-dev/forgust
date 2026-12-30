@@ -1,9 +1,10 @@
 import { generateKeyPairSync } from "node:crypto";
-import { test as base, expect, type Locator, type Page } from "@playwright/test";
+import { request, test as base, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { E2E_URL } from "./forgust-runner";
 import { ADMIN, SEED } from "./global-setup";
 
 export { expect, SEED, ADMIN };
@@ -46,12 +47,14 @@ export async function at(page: Page, path: string | RegExp) {
   await expect.poll(() => page.evaluate(() => location.pathname + location.hash)).toMatch(typeof path === "string" ? new RegExp(`^${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) : path);
 }
 
+/** A menu or a list that has come in, and moves no more. */
+export const still = (popup: Locator) => expect.poll(() => popup.evaluate((e) => e.hasAttribute("data-starting-style") || e.getAnimations().length > 0)).toBe(false);
+
 /** Opens the avatar's menu, then the list one of its lines opens (the language's; the theme's, on
  * a phone), by a finger where there is one, and gives that list. Each has come in first: to click
  * on what still moves, Playwright scrolls the page, the pointer is off the line, the list closes. */
 export async function avatarList(page: Page, line: RegExp) {
   const menus = page.getByRole("menu");
-  const still = (m: Locator) => expect.poll(() => m.evaluate((e) => e.hasAttribute("data-starting-style") || e.getAnimations().length > 0)).toBe(false);
   await page.locator(".avatar-btn").click();
   await still(menus);
   const opens = menus.getByRole("menuitem", { name: line });
@@ -70,12 +73,36 @@ export async function csrfHeaders(page: Page): Promise<Record<string, string>> {
 /** Calls `/api/v1` as the signed-in user and fails the test on an error answer:
  * `const call = await apiCall(page); await call("post", "/projects", {...})`. */
 export async function apiCall(page: Page) {
-  const csrf = await csrfHeaders(page);
-  return async (method: "get" | "post" | "put" | "delete", url: string, data?: unknown) => {
-    const r = await page.request[method](`/api/v1${url}`, { headers: csrf, data });
-    expect(r.ok(), `${method} ${url}: ${await r.text()}`).toBeTruthy();
-    return r.status() === 204 ? null : r.json();
+  return calls(page.request, await csrfHeaders(page));
+}
+
+const calls = (as: APIRequestContext, headers: Record<string, string>) => async (method: "get" | "post" | "put" | "delete", url: string, data?: unknown) => {
+  const r = await as[method](`/api/v1${url}`, { headers, data });
+  expect(r.ok(), `${method} ${url}: ${await r.text()}`).toBeTruthy();
+  return r.status() === 204 ? null : r.json();
+};
+
+/** Somebody else, a member of `project`: their username, what they do through the API (`api`), and `remove`, once the
+ *  project is gone. */
+export async function colleague(page: Page, project: { id: number }, name: string, access_level = "developer") {
+  const admin = await apiCall(page);
+  const username = `${name}-${Date.now() % 100000}`;
+  const password = `${username}-Pass-2026!`;
+  const { id } = await admin("post", "/admin/users", { username, email: `${username}@example.com`, password });
+  const as = await request.newContext({ baseURL: E2E_URL });
+  const remove = async () => {
+    await as.dispose();
+    await admin("delete", `/admin/users/${id}`);
   };
+  try {
+    await admin("post", `/projects/${project.id}/members`, { username, access_level });
+    const login = await as.post("/api/v1/auth/login", { data: { login: username, password } });
+    expect(login.ok(), await login.text()).toBeTruthy();
+    return { id: id as number, username, remove, api: calls(as, { "x-csrf-token": (await login.json()).session.csrf_token }) };
+  } catch (e) {
+    await remove();
+    throw e;
+  }
 }
 
 /** A project of its own (settings other specs must not see), with a first

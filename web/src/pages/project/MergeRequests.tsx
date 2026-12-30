@@ -1,195 +1,53 @@
-import { useCallback, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, queryOptions, useAhead, useQueries, useQuery, useQueryClient } from "../../api/query";
-import { api, ApiError, qs, refLink, type S } from "../../api/client";
+import { useAhead, useQueries, useQuery, useQueryClient } from "../../api/query";
+import { api, qs, refLink, type S } from "../../api/client";
 import { ago, dayTime, moment } from "../../words";
 import { useSession } from "../../session";
-import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useNamed, useSend, useWaiting, Tabs, useListed } from "../../components/ui";
+import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, ImportedMark, InternalMark, InternalToggle, Q, Spinner, UserLink, noteAuthor, useSend, useWaiting, Tabs } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
-import { TemplatePicker, templatesOf } from "../../components/templates";
+import { TemplatePicker, defaultOf, startedFrom, useTemplates } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
 import { DetailHead } from "../../components/DetailHead";
-import { EditLabelsButton, LabelLine, LabelList, LabelPicker, MilestoneChip, SystemText, Ticked, useLabels } from "../../components/labels";
-import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
-import { Popover, Segmented, Select, Switch } from "../../components/controls";
-import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, FileText, GitBranch, GitPullRequestClosed, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Plus, RotateCcw, XCircle } from "lucide-react";
-import { attentionQuery, fetchers, keys, usePrefetch } from "../../prefetch";
-import { Lasted, StatusIcon, isActive, statusWord } from "./ci/Status";
-import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
+import { EditLabelsButton, LabelList, LabelPicker, SystemText, useLabels } from "../../components/labels";
+import { EditPeopleButton, PeopleList, PeoplePicker } from "../../components/people";
+import { Select, Switch } from "../../components/controls";
+import { ArrowRight, Check, ChevronDown, FileDiff, FileText, GitBranch, GitPullRequestClosed, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, RotateCcw } from "lucide-react";
+import { attentionQuery, fetchers, keys } from "../../prefetch";
+import { Lasted, StatusIcon, statusWord } from "./ci/Status";
+import { pipelineQuery } from "./ci/Pipelines";
 import { usePref } from "../../shell/theme";
 import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
-import { useCiLive } from "../../shell/live";
 import { useOneColumn } from "../../shell/media";
 import { PagedDiff, firstOf, lineKey, type Coverage, type LineKey, type NewComment, type Review, type Says } from "./Diff";
 import { CommitList, CommitRow } from "./History";
 import { useSignatures } from "./Signatures";
 import type { Ctx } from "./Project";
 import { MilestoneFact, useMilestones } from "./Milestones";
-import { recount } from "./milestones/stands";
+import { opening, recount } from "./milestones/stands";
 import { ReactionBar, reactionsOf } from "../../components/Reactions";
 import { MrCoverage, MrTestSummary, mrCoverage, mrTests } from "./ci/Tests";
 import { MrSecurity, mrSecurity } from "./Security";
-import { StackChip, StackMap, RecentBranchBanner, StackOnFact, openMrsOf, useOpenMrs, useStackTargets } from "./MrStack";
+import { StackMap, StackOnFact, openMrsOf, useOpenMrs, useStackTargets } from "./MrStack";
 import { useBranches, useBranchPage } from "./Code";
 import { Markdown } from "../../components/Markdown";
-import { Ring } from "../../components/decide";
-import { isReady, mergeRule, readinessChecks, readinessScore, trainBlockers } from "../../components/readiness";
-import { ActivityHead, Timeline, mergeRuns, pushOf, systemEvent, threadsOf, type ActivityShows, type LogEntry } from "../../components/timeline";
+import { ActivityHead, Timeline, mergeRuns, pushOf, systemEvent, threadsOf, useNews, type ActivityShows, type LogEntry } from "../../components/timeline";
 import { BlockFaces, ChipName } from "./blockMark";
-import { FactWords, SmartCard, askWords, smartTo } from "./MrSmartCard";
-import { SmartLine, StillRead } from "./MrSmartLine";
-import { FileNames, andSome } from "./mapWords";
+import { issueOfBranch, issueQuery } from "./issueNext";
+import { Answers, MrPath, OwnerLines, Reviews, ciPipelines, useMrPipelines } from "./MrPath";
+import { SmartCard, askWords, smartTo } from "./MrSmartCard";
+import { StillRead } from "./MrSmartLine";
+import { lastReview, notesOf, pushesOf, useMrRefresh, useNotes } from "./mrNotes";
 import { offered, stillRead } from "./mrSmart";
 import { ReplayButton } from "./Replay";
-import { ReachLine, goesOn, reachQuery } from "./reach";
-import { clashesQuery, mrCommitsQuery, useAskToReview, useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners, useMrLines, useMrSmart } from "./mrQueries";
-import { useListAddress } from "../../components/listAddress";
+import { reachQuery } from "./reach";
+import { clashesQuery, mrCommitsQuery, mrStatusQuery, useAskToReview, useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners, useMrSmart } from "./mrQueries";
 import { usePageTitle } from "../../shell/title";
 import { Choice, CreatePage, MarkdownField, PeopleChoice } from "../../components/Create";
 
-type Listed = "opened" | "merged" | "closed" | "all";
-
-export function MergeRequestList({ ctx }: { ctx: Ctx }) {
-  const { t } = useTranslation("mergeRequests");
-  // the state, the label, the milestone and the search are in the address, as the issues'
-  const { params, set, search: term, typed, setTyped } = useListAddress();
-  const state = (params.get("state") as Listed) || "opened";
-  const label = params.get("label") ?? "";
-  const milestone = params.get("milestone") ?? "";
-  const labels = useLabels(ctx.p.id);
-  const milestones = useMilestones(ctx.p.id, "all");
-  const q = useQuery({
-    queryKey: ["mrs", ctx.p.id, state, term, label, milestone],
-    queryFn: () => api.get<S["MrListItem"][]>(`/projects/${ctx.p.id}/merge_requests${qs({ state, search: term, label, milestone, per_page: 100 })}`),
-    placeholderData: keepPreviousData,
-  });
-  const listed = useListed(q, { state, term, picked: !!label || !!milestone });
-  const counts = useQuery({
-    queryKey: ["mrs", ctx.p.id, "count", term, label, milestone],
-    queryFn: () => api.get<S["MrCount"]>(`/projects/${ctx.p.id}/merge_requests_count${qs({ search: term, label, milestone })}`),
-    placeholderData: keepPreviousData,
-  });
-  const labelTo = (l: S["Label"]) => `${ctx.web}/-/merge_requests?label=${encodeURIComponent(l.name)}`;
-  const c = counts.data;
-  const { lines, waiting } = useMrLines(ctx, q.data);
-  // the branches you just pushed stand above the list, which waits for their line
-  const attention = useQuery({ ...attentionQuery(ctx.p.id), enabled: ctx.p.can_push });
-  // the menu names the page: the button ends the filter row (useNamed)
-  const named = useNamed(t("title"));
-  const newMr = ctx.p.can_push && (
-    <Link className="btn primary" to={`${ctx.web}/-/merge_requests/new`}>
-      <Plus size={14} /> {t("new")}
-    </Link>
-  );
-  return (
-    <div className="stack list-page">
-      <ListHead title={t("title")}>{!named && newMr}</ListHead>
-      <div className="list-toolbar">
-        <FilterTabs
-          label={t("state")}
-          value={state}
-          onChange={(v) => set("state", v === "opened" ? "" : v)}
-          options={[
-            { value: "opened", label: t("tabs.open"), count: c?.opened },
-            { value: "merged", label: t("tabs.merged"), count: c?.merged },
-            { value: "closed", label: t("tabs.closed"), count: c?.closed },
-            { value: "all", label: t("tabs.all"), count: c && c.opened + c.merged + c.closed },
-          ]}
-        />
-        {/* the search and the button keep together as the row wraps */}
-        <div className="toolbar-end">
-          {(labels.data?.length ?? 0) > 0 && (
-            <Select
-              label={t("filter.label")}
-              value={label}
-              onChange={(v) => set("label", v)}
-              options={[{ value: "", label: t("filter.any_label") }, ...(labels.data ?? []).map((l) => ({ value: l.name, label: l.name }))]}
-              style={{ width: 170 }}
-            />
-          )}
-          {(milestones.data?.length ?? 0) > 0 && (
-            <Select
-              label={t("filter.milestone")}
-              value={milestone}
-              onChange={(v) => set("milestone", v)}
-              // not words: the server's name for merge requests on none
-              options={[{ value: "", label: t("filter.any_milestone") }, { value: "None", label: t("filter.no_milestone") }, ...(milestones.data ?? []).map((m) => ({ value: m.title, label: m.title }))]}
-              style={{ width: 170 }}
-            />
-          )}
-          <SearchField value={typed} onChange={setTyped} placeholder={t("filter.search")} />
-          {named && newMr}
-        </div>
-      </div>
-      {state === "opened" && <RecentBranchBanner ctx={ctx} />}
-      <Q q={q} hold={waiting || awaiting(attention)}>
-        {(list) =>
-          list.length === 0 ? (
-            <Empty>
-              {listed.term ? t("none.search", { search: listed.term }) : listed.picked ? t("none.match") : t(`none.${listed.state === "opened" ? "open" : listed.state}`)}
-            </Empty>
-          ) : (
-            <div className="list rows">
-              {list.map((m) => (
-                <div className="item mr-row" key={m.id}>
-                  <MrStateIcon state={m.state} draft={m.draft} />
-                  <div className="grow" style={{ minWidth: 0 }}>
-                    <div className="row-title wrap">
-                      <MrLink ctx={ctx} m={m} />
-                      <StackChip stack={m.stack} />
-                      <LabelLine labels={m.labels} to={labelTo} />
-                    </div>
-                    <div className="row-meta">
-                      <span>!{m.iid}</span>
-                      <span>
-                        {m.state === "merged" && m.merged_at ? (
-                          <Trans t={t} i18nKey="row.merged" values={{ when: ago(m.merged_at) }} components={{ who: <AuthorLink x={m} /> }} />
-                        ) : m.state === "closed" && m.closed_at ? (
-                          <Trans t={t} i18nKey="row.closed" values={{ when: ago(m.closed_at) }} components={{ who: <AuthorLink x={m} /> }} />
-                        ) : (
-                          <Trans t={t} i18nKey="row.opened" values={{ when: ago(m.created_at) }} components={{ who: <AuthorLink x={m} /> }} />
-                        )}
-                      </span>
-                      {m.milestone_title && <MilestoneChip web={ctx.web} id={m.milestone_id} title={m.milestone_title} />}
-                      {lines?.has(m.iid) && <SmartLine s={lines.get(m.iid)!} to={smartTo(ctx, m)} />}
-                    </div>
-                  </div>
-                  <PeopleAvatars people={m.assignees} label={t("assignee")} />
-                  <PeopleAvatars people={m.reviewers} label={t("reviewer")} />
-                  <span className="mr-row-route hide-narrow" title={`${m.source_branch} → ${m.target_branch}`}>
-                    <span className="ref-chip small">{m.source_branch}</span>
-                    <ArrowRight size={13} className="faint" />
-                    <span className="ref-chip small">{m.target_branch}</span>
-                  </span>
-                  <span className="row-time" title={moment(m.updated_at)}>
-                    {ago(m.updated_at)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )
-        }
-      </Q>
-    </div>
-  );
-}
-
-function MrStateIcon({ state, draft }: { state: string; draft: boolean }) {
-  return <StateMark look={mrLook(state, draft)} className="row-icon" />;
-}
-
-function MrLink({ ctx, m }: { ctx: Ctx; m: S["MergeRequest"] }) {
-  const { t } = useTranslation("mergeRequests");
-  const pf = usePrefetch({ kind: "mr", pid: ctx.p.id, iid: m.iid });
-  return (
-    <Link to={`${ctx.web}/-/merge_requests/${m.iid}`} className="row-title" {...pf}>
-      {m.draft && <span className="draft-tag">{t("draft")}</span>}
-      <span className="ellipsis">{m.title}</span>
-    </Link>
-  );
-}
+export { MergeRequestList } from "./MrList";
 
 /** A title from a branch's name: `fix/stock-count` → "Stock count". */
 const titleOf = (branch: string) =>
@@ -240,10 +98,18 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
     enabled: !!source && !!target && source !== target,
   });
   const nothing = changes.data?.commits.length === 0;
-  // the branch's name, until something else is written
+  // a branch named after an issue (its page made it): the merge request has its title, and closes it once it lands
+  // where that counts
+  const iid = into === ctx.p.default_branch ? issueOfBranch(source) : 0;
+  const issue = useQuery({ ...issueQuery(ctx, iid), enabled: iid > 0 });
+  const named = issue.data?.state === "opened" ? issue.data : undefined;
+  const closes = named && `Closes #${named.iid}`;
+  // that, or the branch's name, until something else is written
   const [written, setTitle] = useState<string>();
-  const title = written ?? titleOf(source);
-  const [description, setDescription] = useState("");
+  const title = written ?? named?.title ?? titleOf(source);
+  const templates = useTemplates(ctx.p.id, "merge_request");
+  const [text, setDescription] = useState<string>();
+  const description = text ?? startedFrom(defaultOf(templates.data), closes);
   const [reviewers, setReviewers] = useState<S["UserBrief"][]>([]);
   const [assignees, setAssignees] = useState<S["UserBrief"][]>([]);
   const [milestone, setMilestone] = useState(0);
@@ -270,9 +136,12 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
     recount(qc, ctx.p.id);
     nav(`${ctx.web}/-/merge_requests/${m.iid}`);
   };
-  useAhead(templatesOf(ctx.p.id, "merge_request"));
-  // it comes with what its choices are made from: none slips in later among the others
-  if ([useWaiting(branches), useWaiting(openMrs), useWaiting(attention), useWaiting(details)].some(Boolean)) return <Spinner page />;
+  // it comes with what its choices are made from: none slips in later among the others; once here, it stays, whatever
+  // another branch asks for
+  const waits = [useWaiting(branches), useWaiting(openMrs), useWaiting(attention), useWaiting(details), useWaiting(templates), useWaiting(issue)].some(Boolean);
+  const [here, setHere] = useState(false);
+  if (!waits && !here) setHere(true);
+  if (waits && !here) return <Spinner page />;
   const same = !!source && source === target;
   return (
     <CreatePage
@@ -356,7 +225,7 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
         rows={11}
         value={description}
         onChange={setDescription}
-        template={<TemplatePicker projectId={ctx.p.id} kind="merge_request" description={description} setDescription={setDescription} />}
+        template={<TemplatePicker projectId={ctx.p.id} kind="merge_request" description={description} setDescription={setDescription} ends={closes} />}
       />
     </CreatePage>
   );
@@ -400,12 +269,12 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   useLiveUpdates(ctx.p.id);
   const q = useQuery({ queryKey: keys.mr(ctx.p.id, iid), queryFn: () => fetchers.mr(ctx.p.id, iid) });
   usePageTitle(q.data && t("page.title", { title: q.data.title, iid }));
-  // the readiness card's own questions (Readiness, same keys), asked with the merge request
+  // the card's own questions (MrPath, same keys), asked with the merge request
   // rather than once it is shown: the overview comes in one piece, where the card used to
   // push all below it down as it came (half a phone's screen)
   const open = tab === "overview" && (q.data?.state ?? "opened") === "opened";
   const path = `/projects/${ctx.p.id}/merge_requests/${iid}`;
-  const status = useQuery({ queryKey: ["mr", ctx.p.id, iid, "status"], queryFn: () => api.get<S["MergeStatus"]>(`${path}/merge_status`), enabled: open });
+  const status = useQuery({ ...mrStatusQuery(ctx, iid), enabled: open });
   const pipes = useQuery({ queryKey: ["mr-pipelines", ctx.p.id, iid], queryFn: () => api.get<S["PipelineSummary"][]>(`${path}/pipelines`), enabled: open });
   // and its pipelines' jobs, which the card lists
   const ci = ciPipelines(status.data, pipes.data);
@@ -441,7 +310,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
         // button hides them
         const aside = panel && !narrow && tab === "overview";
         // what it does to the Smart View's blocks comes before what it says of itself; in one
-        // column, right under what the merge box says of it
+        // column, right under what its steps say of it
         const card = <SmartCard ctx={ctx} m={m} said={narrow && m.state === "opened"} aside={aside || narrow} />;
         return (
           <div className="stack" style={{ gap: 0 }}>
@@ -450,9 +319,10 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
                 <>
                   <StateOf look={mrLook(m.state, m.draft)} />
                   <span>!{m.iid}</span>
-                  <span>
+                  <span title={moment(m.created_at)}>
                     <Trans t={t} i18nKey="page.opened" values={{ when: ago(m.created_at) }} components={{ who: <AuthorLink x={m} /> }} />
                   </span>
+                  <ImportedMark x={m} />
                   {m.updated_at !== m.created_at && <span>{t("page.updated", { when: ago(m.updated_at) })}</span>}
                 </>
               }
@@ -540,7 +410,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
               </div>
               {aside && (
                 <aside className="mr-aside" aria-label={t("facts.details")}>
-                  <MergeState ctx={ctx} m={m} />
+                  <MrPath ctx={ctx} m={m} />
                   <MrFacts ctx={ctx} m={m} />
                 </aside>
               )}
@@ -567,42 +437,6 @@ function DiffBar({ add, del }: { add: number; del: number }) {
   );
 }
 
-const notesOf = (ctx: Ctx, iid: number, version?: number) =>
-  queryOptions({
-    queryKey: ["mr", ctx.p.id, iid, "notes", version ?? "latest"],
-    queryFn: () => api.get<S["NoteDto"][]>(`/projects/${ctx.p.id}/merge_requests/${iid}/notes${qs({ version })}`),
-  });
-const useNotes = (ctx: Ctx, iid: number, version?: number) => useQuery(notesOf(ctx, iid, version));
-
-/** Reads a merge request again after a write, and what waits for the reader (a reviewer's comment
- *  counts as their review); ends once its head and its comments are there, not the slower rest. */
-function useMrRefresh(ctx: Ctx, iid: number) {
-  const qc = useQueryClient();
-  const pid = ctx.p.id;
-  // stable: the diff's comment boxes hold it (`review`)
-  return useCallback(() => {
-    const mr = ["mr", pid, iid];
-    void qc.invalidateQueries({ queryKey: mr });
-    void qc.invalidateQueries({ queryKey: ["work"] });
-    const joined = { cancelRefetch: false };
-    return Promise.all([qc.refetchQueries({ queryKey: mr, exact: true, type: "active" }, joined), qc.refetchQueries({ queryKey: [...mr, "notes"], type: "active" }, joined)]);
-  }, [qc, pid, iid]);
-}
-
-/** The merge request's CI: each workflow's pipeline for its latest commit, which the merge check
- *  reads, else the newest it had; not an AI review or a scan. */
-const ciPipelines = (s?: S["MergeStatus"], all?: S["PipelineSummary"][]): S["WorkflowPipeline"][] =>
-  s?.pipelines.length ? s.pipelines : (all ?? []).filter((x) => !isSystemPipeline(x)).slice(0, 1);
-
-/** Pipelines of this MR (MR and branch pipelines), newest first. */
-function useMrPipelines(ctx: Ctx, m: S["MrDetail"]) {
-  useCiLive(ctx.p.id);
-  return useQuery({
-    queryKey: ["mr-pipelines", ctx.p.id, m.iid],
-    queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${ctx.p.id}/merge_requests/${m.iid}/pipelines`),
-  });
-}
-
 /** What it says and what was said of it; in one column (`narrow`), whether it can merge first, then
  *  its details right under its description. */
 function Overview({ ctx, m, card, narrow, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode; narrow: boolean; editing: boolean; setEditing: (e: boolean) => void }) {
@@ -612,7 +446,7 @@ function Overview({ ctx, m, card, narrow, editing, setEditing }: { ctx: Ctx; m: 
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   return (
     <div className="stack" style={{ gap: 28 }}>
-      {narrow && <MergeState ctx={ctx} m={m} card={card} />}
+      {narrow && <MrPath ctx={ctx} m={m} card={card} />}
       <StackMap ctx={ctx} m={m} />
       {!narrow && card}
       {editing ? (
@@ -636,136 +470,14 @@ function Overview({ ctx, m, card, narrow, editing, setEditing }: { ctx: Ctx; m: 
   );
 }
 
-/** Whether it can merge (open), or how it ended; `card`, what goes under. */
-function MergeState({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card?: ReactNode }) {
-  const { t } = useTranslation("mergeRequests");
-  const merged = m.state === "merged";
-  const reach = useQuery({ ...reachQuery(ctx, { merge_request: m.iid }), enabled: merged && ctx.p.can_read_code }).data;
-  if (m.state === "opened") return <Readiness ctx={ctx} m={m} card={card} />;
-  return (
-    <>
-      <section className="mr-card">
-        <h2 className="mr-card-title">{merged ? t("merged") : t("closed")}</h2>
-        {merged && reach && goesOn(reach, m.target_branch) ? (
-          <ReachLine web={ctx.web} reach={reach} into={{ branch: m.target_branch, commit: m.merge_commit_sha, at: m.merged_at }} />
-        ) : (
-          <p className="small muted" style={{ margin: "6px 0 0" }}>
-            {merged ? (
-              <>
-                <Trans
-                  t={t}
-                  i18nKey={m.merge_commit_sha ? "facts.merged_as" : "facts.merged"}
-                  values={{ target: m.target_branch, sha: m.merge_commit_sha?.slice(0, 8) }}
-                  components={{ code: <code />, a: <Link to={`${ctx.web}/-/commit/${m.merge_commit_sha}`} /> }}
-                />
-                {m.merged_at && ` · ${ago(m.merged_at)}`}
-              </>
-            ) : (
-              m.closed_at && ago(m.closed_at)
-            )}
-          </p>
-        )}
-      </section>
-      {card}
-    </>
-  );
-}
-
-/** Its details, and what is done from them. */
+/** Its details, and what is done from them: what its card does not say (whose turn it is, who reviews it). */
 function MrFacts({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
-  const { t } = useTranslation("mergeRequests");
+  const { t } = useTranslation(["mergeRequests", "common"]);
+  const { user } = useSession();
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   const act = useMrAct(ctx, m.iid);
   return (
     <section className="mr-facts">
-      <div className="fact with-actions">
-        <span className="fact-label">{t("facts.approvals")}</span>
-        <div className="fact-value">
-          {m.approvals.length === 0 ? (
-            // merged or closed, none will come
-            <span className="muted">{m.state === "opened" ? t("facts.none_yet") : t("facts.no_approval")}</span>
-          ) : (
-            <span className="avatars">
-              {m.approvals.map((a) => (
-                <Avatar key={a.user_id} name={a.name || a.username} username={a.username} ok title={t("facts.approved_when", { name: a.name || a.username, when: ago(a.created_at) })} />
-              ))}
-            </span>
-          )}
-        </div>
-        {/* the two answers of a review, side by side under who gave theirs */}
-        {m.can_approve && (
-          <div className="fact-actions">
-            {m.approved_by_me ? (
-              <button className="btn" onClick={() => act(() => api.post(`${path}/unapprove`), t("facts.revoked"))}>
-                {t("facts.revoke")}
-              </button>
-            ) : (
-              <button className="btn primary" onClick={() => act(() => api.post(`${path}/approve`), t("facts.approved"))}>
-                {t("facts.approve")}
-              </button>
-            )}
-            <RequestChanges onSubmit={async (body) => void (await act(() => api.post(`${path}/request_changes`, { body }), t("facts.changes_requested")))} />
-          </div>
-        )}
-      </div>
-      <div className="fact">
-        <span className="fact-label">{t("assignees")}</span>
-        <div className="fact-value column">
-          <PeopleList people={m.assignees} />
-          {m.can_edit && m.state !== "merged" && (
-            <PeoplePicker
-              projectId={ctx.p.id}
-              label={t("assignees")}
-              selected={m.assignees}
-              onChange={(ids) => act(() => api.put(path, { assignee_ids: ids }), t("facts.assignees_updated"))}
-              trigger={<EditPeopleButton />}
-            />
-          )}
-        </div>
-      </div>
-      <div className="fact">
-        <span className="fact-label">{t("reviewers")}</span>
-        <div className="fact-value column">
-          <ReviewerList
-            reviewers={m.reviewers}
-            onRerequest={m.can_edit && m.state === "opened" ? (r) => act(() => api.post(`${path}/reviewers/${r.id}/rerequest`), t("facts.asked_again", { name: r.username })) : undefined}
-          />
-          {m.can_edit && m.state !== "merged" && (
-            <PeoplePicker
-              projectId={ctx.p.id}
-              label={t("reviewers")}
-              selected={m.reviewers}
-              leaveOut={m.author_id ? [m.author_id] : []}
-              onChange={(ids) => act(() => api.put(path, { reviewer_ids: ids }), t("facts.reviewers_updated"))}
-              trigger={<EditPeopleButton />}
-            />
-          )}
-        </div>
-      </div>
-      <CodeOwnersFact ctx={ctx} m={m} />
-      <BlocksFact ctx={ctx} m={m} />
-      <div className="fact">
-        <span className="fact-label">{t("facts.labels")}</span>
-        <div className="fact-value column">
-          {m.labels.length === 0 ? <span className="muted">{t("facts.no_labels")}</span> : <LabelList labels={m.labels} />}
-          {ctx.p.can_push && m.state !== "merged" && (
-            <LabelPicker
-              projectId={ctx.p.id}
-              manage={`${ctx.web}/-/labels`}
-              value={m.labels.map((l) => l.name)}
-              onChange={(names) => act(() => api.put(`${path}/labels`, { labels: names }), t("facts.labels_updated"))}
-              trigger={<EditLabelsButton />}
-            />
-          )}
-        </div>
-      </div>
-      <MilestoneFact
-        ctx={ctx}
-        current={m.milestone_id}
-        title={m.milestone_title}
-        canEdit={ctx.p.can_push && m.state !== "merged"}
-        onChange={(id) => act(() => api.put(path, { milestone_id: id }), t("facts.milestone_updated"))}
-      />
       {m.closes_issues.length > 0 && (
         <div className="fact">
           <span className="fact-label">{t("facts.closes")}</span>
@@ -780,15 +492,55 @@ function MrFacts({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           </div>
         </div>
       )}
-      <StackOnFact ctx={ctx} m={m} />
       <div className="fact">
-        <span className="fact-label">{t("facts.author")}</span>
-        <div className="fact-value">
-          <Avatar name={authorOf(m)} username={m.author_username} />
-          <AuthorLink x={m} />
-          <ImportedMark x={m} />
+        <span className="fact-label">{t("assignees")}</span>
+        <div className="fact-value with-edit">
+          <PeopleList people={m.assignees} />
+          {m.can_edit && m.state !== "merged" && (
+            <PeoplePicker
+              projectId={ctx.p.id}
+              label={t("assignees")}
+              selected={m.assignees}
+              onChange={(ids) => act(() => api.put(path, { assignee_ids: ids }))}
+              trigger={<EditPeopleButton>{m.assignees.length ? undefined : t("common:actions.assign")}</EditPeopleButton>}
+            />
+          )}
         </div>
       </div>
+      {/* open, its card says who reviews it */}
+      {m.state !== "opened" && m.reviewers.length + m.approvals.length > 0 && (
+        <div className="fact">
+          <span className="fact-label">{t("reviewers")}</span>
+          <div className="fact-value">
+            <Reviews m={m} me={user?.id} />
+          </div>
+        </div>
+      )}
+      <CodeOwnersFact ctx={ctx} m={m} />
+      <div className="fact">
+        <span className="fact-label">{t("facts.labels")}</span>
+        <div className="fact-value with-edit">
+          {m.labels.length === 0 ? <span className="muted">{t("facts.no_labels")}</span> : <LabelList labels={m.labels} />}
+          {ctx.p.can_push && m.state !== "merged" && (
+            <LabelPicker
+              projectId={ctx.p.id}
+              manage={`${ctx.web}/-/labels`}
+              value={m.labels.map((l) => l.name)}
+              onChange={(names) => act(() => api.put(`${path}/labels`, { labels: names }))}
+              trigger={<EditLabelsButton />}
+            />
+          )}
+        </div>
+      </div>
+      <BlocksFact ctx={ctx} m={m} />
+      <MilestoneFact
+        ctx={ctx}
+        current={m.milestone_id}
+        title={m.milestone_title}
+        canEdit={ctx.p.can_push && m.state !== "merged"}
+        onChange={(id) => act(() => api.put(path, { milestone_id: id }))}
+      />
+      <StackOnFact ctx={ctx} m={m} />
     </section>
   );
 }
@@ -829,51 +581,6 @@ function AiDescriptionApply({ ctx, m, noteId }: { ctx: Ctx; m: S["MrDetail"]; no
     >
       <FileText size={14} /> {t("describe.apply")}
     </button>
-  );
-}
-
-/** "Request changes" asks what to change: the comment goes on the timeline
- *  with the verdict, and the reviewer's state links to it. */
-function RequestChanges({ onSubmit }: { onSubmit: (body: string) => Promise<void> }) {
-  const { t } = useTranslation(["mergeRequests", "common"]);
-  const [open, setOpen] = useState(false);
-  const [body, setBody] = useState("");
-  const [busy, setBusy] = useState(false);
-  return (
-    <Popover
-      open={open}
-      onOpenChange={setOpen}
-      label={t("request.title")}
-      trigger={
-        <button className="btn" type="button">
-          {t("request.title")}
-        </button>
-      }
-    >
-      <form
-        className="request-changes"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          await onSubmit(body.trim());
-          setBusy(false);
-          setBody("");
-          setOpen(false);
-        }}
-      >
-        <strong>{t("request.title")}</strong>
-        <p className="small muted">{t("request.text")}</p>
-        <textarea autoFocus rows={5} value={body} onChange={(e) => setBody(e.target.value)} placeholder={t("request.placeholder")} aria-label={t("request.label")} />
-        <div className="row" style={{ justifyContent: "flex-end" }}>
-          <button type="button" className="btn small" onClick={() => setOpen(false)}>
-            {t("common:actions.cancel")}
-          </button>
-          <button className="btn small danger" disabled={!body.trim() || busy}>
-            {t("request.title")}
-          </button>
-        </div>
-      </form>
-    </Popover>
   );
 }
 
@@ -931,423 +638,17 @@ function EditMr({ projectId, m, path, refresh, close }: { projectId: number; m: 
   );
 }
 
-type Check = { key: string; tone: "ok" | "warn" | "bad" | "none"; text: ReactNode; action?: ReactNode };
-
-const METHODS: S["MergeMethod"][] = ["merge", "squash", "rebase", "fast_forward"];
-
-/** What stands between this MR and a merge, and the merge itself; `card`, between the two. */
-function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode }) {
-  const { t } = useTranslation(["mergeRequests", "common"]);
-  const methods = METHODS.map((value) => ({ value, label: t(`method.${value}`) }));
-  const qc = useQueryClient();
-  const toast = useToast();
-  const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
-  const st = useQuery({ queryKey: ["mr", ctx.p.id, m.iid, "status"], queryFn: () => api.get<S["MergeStatus"]>(`${path}/merge_status`) });
-  const pipelines = useMrPipelines(ctx, m);
-  // a pipeline must pass and none ran: has the branch a workflow to run one at all?
-  const head = st.data?.pipeline_required && !st.data.pipeline_status && pipelines.data?.length === 0 ? st.data.head_sha : undefined;
-  const workflows = useQuery({
-    queryKey: ["tree", ctx.p.id, head, ".forgust/workflows"],
-    queryFn: () =>
-      api.get<S["TreeResponse"]>(`${ctx.base}/tree${qs({ ref: head, path: ".forgust/workflows" })}`).then(
-        (tree) => tree.entries.length > 0,
-        (e) => (e instanceof ApiError && e.status === 404 ? false : Promise.reject(e)),
-      ),
-    enabled: !!head,
-  });
-  const alerts = useMrSmart(ctx, m)?.alerts ?? [];
-  const [method, setMethod] = useState<S["MergeMethod"]>(m.squash ? "squash" : "merge");
-  const [removeSource, setRemoveSource] = useState(m.remove_source_branch);
-  const [busy, setBusy] = useState(false);
-  const act = useAct(
-    () => {
-      qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
-      qc.invalidateQueries({ queryKey: ["mrs", ctx.p.id] });
-    },
-    { always: true },
-  );
-  const run = async (f: () => Promise<unknown>, done: string) => {
-    setBusy(true);
-    await act(f, done);
-    setBusy(false);
-  };
-  // the checks are the page's emphasized card; what to do about them (merge, the train, auto-merge) follows
-  return (
-    <div className="readiness">
-      <Q q={st}>
-        {(s) => {
-          const ci = ciPipelines(s, pipelines.data);
-          // where the check leads: to the one that tells the status
-          const p = ci.find((x) => x.iid === s.pipeline_iid) ?? ci[0];
-          const pstatus = s.pipeline_status ?? p?.status;
-          const canRebase = s.user_can_merge && !s.fast_forward && s.conflicts.length === 0;
-          // which checks there are and how they stand: shared with the rings of "Your work"
-          const checks: Check[] = readinessChecks(s, p?.status, m.approvals.length).map((c): Check => {
-            if (c.kind === "pipeline") {
-              // required, and nothing to run one: what to do about it, for whoever can
-              const none = !pstatus && workflows.data === false;
-              return {
-                key: c.key,
-                tone: c.tone,
-                text:
-                  !pstatus || !p
-                    ? t(none ? "ready.no_workflow" : "ready.no_pipeline")
-                    : ci.length > 1
-                      ? t("ready.workflows", { count: ci.length, status: statusWord(pstatus) })
-                      : t("ready.pipeline_n", { iid: p.iid, status: statusWord(pstatus) }),
-                action: p ? (
-                  <Link className="small" to={`${ctx.web}/-/pipelines/${p.iid}`}>
-                    {t("ready.checks")}
-                  </Link>
-                ) : (
-                  none && (
-                    <span className="check-actions">
-                      {ctx.p.can_push && (
-                        <Link className="small" to={refLink(ctx.web, "new", m.source_branch, ".forgust/workflows")}>
-                          {t("ready.add_workflow")}
-                        </Link>
-                      )}
-                      {ctx.p.can_admin && (
-                        <Link className="small" to={`${ctx.web}/-/settings/merge_requests#merge-checks`}>
-                          {t("ready.merge_checks")}
-                        </Link>
-                      )}
-                    </span>
-                  )
-                ),
-              };
-            }
-            if (c.kind === "approvals")
-              return { key: c.key, tone: c.tone, text: t("approved_by", { who: m.approvals.map((a) => a.username).join(", ") }) };
-            if (c.kind === "rule" && c.rule) {
-              const r = c.rule;
-              return {
-                key: c.key,
-                tone: c.tone,
-                text: r.satisfied ? t("ready.rule_ok", { name: r.name }) : t("ready.rule_left", { name: r.name, count: r.required - r.given }),
-                action: (
-                  <span className="mono small faint">
-                    {r.given}/{r.required}
-                  </span>
-                ),
-              };
-            }
-            if (c.kind === "threads")
-              return { key: c.key, tone: c.tone, text: s.unresolved_threads > 0 ? t("ready.threads", { count: s.unresolved_threads }) : t("ready.threads_ok") };
-            return s.conflicts.length > 0
-              ? { key: c.key, tone: c.tone, text: <Trans t={t} i18nKey="ready.conflicts" components={{ files: <>{s.conflicts.map((f) => <code key={f}>{f} </code>)}</> }} /> }
-              : { key: c.key, tone: c.tone, text: t("ready.no_conflicts", { target: m.target_branch }) };
-          });
-          // the target moved on since the branch left it: why one would rebase, with the button, on
-          // a line of its own (beside "No conflicts" the button seemed to fix something)
-          if (canRebase)
-            checks.push({
-              key: "behind",
-              tone: "none",
-              text: t("ready.behind", { target: m.target_branch }),
-              action: (
-                <button
-                  className="link-btn small"
-                  disabled={busy}
-                  title={t("ready.rebase_hint", { target: m.target_branch })}
-                  onClick={() => run(() => api.post(`${path}/rebase`), t("ready.rebased", { target: m.target_branch }))}
-                >
-                  {t("ready.rebase")}
-                </button>
-              ),
-            });
-          // who may merge, for one who may not: the rule, in grey under the rest, not an error
-          const rule = mergeRule(s);
-          const ready = isReady(s);
-          // blockers the checklist does not already show
-          const other = s.blockers.filter((b) => b !== rule && !/^(there are merge conflicts|approval rule|the pipeline must succeed)/.test(b));
-          const { passed, total } = readinessScore(checks);
-          const left = total - passed;
-          // what no check sees: it holds nothing back, but "Ready to merge" would hide it
-          const care = ready ? alerts : [];
-          return (
-            <>
-              <section className="mr-card ready-card" aria-label={t("ready.title")}>
-                <div className="readiness-head">
-                  <Ring done={passed} total={total} care={care.length > 0} title={t("ready.pass", { count: passed, total })} />
-                  <div className="grow">
-                    <h2 className={`mr-card-title${care.length ? " care" : ""}`}>
-                      {care.length === 1 ? <FactWords f={care[0]} max={1} /> : care.length ? t("ready.care", { count: care.length }) : ready ? t("ready.yes") : t("ready.no")}
-                    </h2>
-                    {care.length > 0 && <p className="readiness-sub">{care.length === 1 ? t("ready.care_one") : t("ready.care_none")}</p>}
-                    {!ready && left > 0 && (
-                      <p className="readiness-sub">{t("ready.left", { count: left })}</p>
-                    )}
-                  </div>
-                </div>
-                <ul className="checks">
-                  {checks.map((c) => (
-                    <li key={c.key} className={c.tone}>
-                      <CheckIcon tone={c.tone} />
-                      <span className="grow">{c.text}</span>
-                      {c.action}
-                    </li>
-                  ))}
-                  {/* unless the title says it */}
-                  {care.length !== 1 &&
-                    alerts.map((a) => (
-                      <li key={a.kind} className="warn">
-                        <CheckIcon tone="warn" />
-                        <span className="grow">
-                          <FactWords f={a} max={1} />
-                        </span>
-                      </li>
-                    ))}
-                  {s.user_can_merge && <Clashes ctx={ctx} iid={m.iid} />}
-                </ul>
-                {ci.map((x) => (
-                  <MrJobs key={x.iid} ctx={ctx} iid={x.iid} workflow={ci.length > 1 ? x.workflow : undefined} />
-                ))}
-                {other.length > 0 && (
-                  <ul className="blockers">
-                    {other.map((b) => (
-                      <li key={b}>
-                        <Ticked text={b[0].toUpperCase() + b.slice(1)} />
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {rule && (
-                  <p className="merge-rule">
-                    <Ticked text={rule[0].toUpperCase() + rule.slice(1)} />.
-                  </p>
-                )}
-              </section>
-              {card}
-              {m.auto_merge_user ? (
-                <div className="auto-merge-on">
-                  <Clock3 size={15} />
-                  <span className="grow">
-                    <Trans
-                      t={t}
-                      i18nKey={m.auto_merge_method && m.auto_merge_method !== "merge" ? "auto.on_method" : "auto.on"}
-                      // the methods' own names: squash, rebase, fast-forward
-                      values={{ name: m.auto_merge_user.name || m.auto_merge_user.username, target: m.target_branch, method: m.auto_merge_method?.replace("_", "-") }}
-                      components={{ who: <strong />, code: <code /> }}
-                    />
-                  </span>
-                  {(s.user_can_merge || m.can_edit) && (
-                    <button className="btn small" disabled={busy} onClick={() => run(() => api.del(`${path}/auto_merge`), t("auto.canceled"))}>
-                      {t("common:actions.cancel")}
-                    </button>
-                  )}
-                </div>
-              ) : s.train_position != null ? (
-                <div className="auto-merge-on">
-                  <Clock3 size={15} />
-                  <span className="grow">
-                    {s.train_position === 1 ? (
-                      <Trans t={t} i18nKey="train.first" values={{ target: m.target_branch }} components={{ code: <code /> }} />
-                    ) : (
-                      <Trans t={t} i18nKey="train.nth" count={s.train_position - 1} values={{ n: s.train_position, target: m.target_branch }} components={{ code: <code /> }} />
-                    )}
-                  </span>
-                  {s.can_leave_train && (
-                    <button className="btn small" disabled={busy} onClick={() => run(() => api.del(`${path}/merge_train`), t("train.removed"))}>
-                      {t("train.remove")}
-                    </button>
-                  )}
-                </div>
-              ) : s.user_can_merge && s.merge_trains_enabled ? (
-                <div className="merge-box">
-                  {/* the train tests the very commit that lands: a merge commit, one squashed commit,
-                      or the MR's commits rebased onto what is ahead (rebase and fast-forward alike) */}
-                  <span className="fact-label">{t("method.title")}</span>
-                  <Segmented
-                    label={t("method.label")}
-                    value={method === "fast_forward" ? "rebase" : method}
-                    onChange={setMethod}
-                    options={methods.filter((o) => o.value !== "fast_forward")}
-                  />
-                  <Switch checked={removeSource} onChange={setRemoveSource}>
-                    <Trans t={t} i18nKey="method.delete_after" values={{ branch: m.source_branch }} components={{ code: <code /> }} />
-                  </Switch>
-                  {(() => {
-                    const broken = pstatus === "failed" || pstatus === "canceled";
-                    // what else holds it back is said above, a line each
-                    const why = broken ? t(pstatus === "failed" ? "train.failed" : "train.canceled") : trainBlockers(s).length > 0 ? t("train.checks_first") : null;
-                    return (
-                      <>
-                        <button
-                          className="btn primary block"
-                          aria-busy={busy}
-                          disabled={busy || why != null}
-                          onClick={() => run(
-                              () =>
-                                api.post(`${path}/merge_train`, {
-                                  squash: method === "squash",
-                                  rebase: method === "rebase" || method === "fast_forward",
-                                  remove_source_branch: removeSource,
-                                }),
-                              t("train.added"),
-                            )}
-                          title={t("train.hint")}
-                        >
-                          <Clock3 size={15} /> {busy ? t("working") : t("train.add")}
-                        </button>
-                        {why && <p className="small muted train-why">{why}</p>}
-                      </>
-                    );
-                  })()}
-                </div>
-              ) : s.user_can_merge && (
-                <div className="merge-box">
-                  <span className="fact-label">{t("method.title")}</span>
-                  <Segmented
-                    label={t("method.label")}
-                    value={method}
-                    onChange={setMethod}
-                    options={methods.map((o) => (o.value === "fast_forward" && !s.fast_forward ? { ...o, disabled: true, hint: t("method.rebase_first", { target: m.target_branch }) } : o))}
-                  />
-                  <Switch checked={removeSource} onChange={setRemoveSource}>
-                    <Trans t={t} i18nKey="method.delete_after" values={{ branch: m.source_branch }} components={{ code: <code /> }} />
-                  </Switch>
-                  {(() => {
-                    const ffBlocked = method === "fast_forward" && !s.fast_forward;
-                    const waiting = pstatus != null && isActive(pstatus);
-                    // the head of the version shown, not the live branch: the server refuses if they differ
-                    const reviewed = m.versions[0]?.head_sha ?? s.head_sha;
-                    const merge = () => run(() => api.post(`${path}/merge`, { method, sha: reviewed, remove_source_branch: removeSource }), t("ready.merged", { target: m.target_branch }));
-                    // waiting for a pipeline, approvals or threads: merge once they pass
-                    const auto = () =>
-                      run(async () => {
-                        const r = await api.post<S["AutoMergeResult"]>(`${path}/auto_merge`, { method, sha: reviewed, remove_source_branch: removeSource });
-                        if (r.outcome === "merged") toast.ok(t("ready.merged", { target: m.target_branch }));
-                      }, t("auto.set_done"));
-                    if (s.can_merge && !waiting) {
-                      return (
-                        <button className="btn primary block" aria-busy={busy} disabled={busy || ffBlocked} onClick={merge}>
-                          {busy ? t("working") : t("ready.merge", { target: m.target_branch })}
-                        </button>
-                      );
-                    }
-                    return (
-                      <>
-                        <button className="btn primary block" aria-busy={busy} disabled={busy || ffBlocked || s.conflicts.length > 0 || m.draft} onClick={auto} title={t("auto.hint")}>
-                          <Clock3 size={15} /> {busy ? t("working") : t("auto.set")}
-                        </button>
-                        {s.can_merge && (
-                          <button className="link-btn small" disabled={busy || ffBlocked} onClick={merge}>
-                            {t("ready.merge_now")}
-                          </button>
-                        )}
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
-            </>
-          );
-        }}
-      </Q>
-    </div>
-  );
-}
-
-/** What merging it does to others: said here, as the Commits page does under both, for whoever decides
- *  which one goes first. Nothing is wrong with this one: its ring and its title stay as they are. */
-function Clashes({ ctx, iid }: { ctx: Ctx; iid: number }) {
-  const { t } = useTranslation("mergeRequests");
-  const clashes = useQuery(clashesQuery(ctx, iid)).data ?? [];
-  if (clashes.length === 0) return null;
-  const others = clashes.flatMap((c) => c.iids.filter((n) => n !== iid));
-  const files = [...new Set(clashes.flatMap((c) => c.files))];
-  const link = (n: number) => (
-    <Link key={n} to={`${ctx.web}/-/merge_requests/${n}`}>
-      !{n}
-    </Link>
-  );
-  return (
-    <li className="warn">
-      <CheckIcon tone="warn" />
-      <span className="grow" title={files.join("\n")}>
-        <Trans t={t} i18nKey="ready.clash" count={clashes.length} components={{ mrs: <>{andSome(others.map(link), 3)}</>, files: <FileNames of={files} /> }} />
-      </span>
-    </li>
-  );
-}
-
-/** A pipeline's jobs at a glance (name, status, duration), like GitHub's
- *  checks: open when something failed or still runs. `workflow`: its name,
- *  where several have a pipeline. */
-function MrJobs({ ctx, iid, workflow }: { ctx: Ctx; iid: number; workflow?: string }) {
-  const { t } = useTranslation("mergeRequests");
-  const q = usePipeline(ctx, iid);
-  const [open, setOpen] = useState<boolean | null>(null);
-  const jobs = (q.data?.jobs ?? []).filter((j) => !j.retried).sort((a, b) => a.depth - b.depth || a.id - b.id);
-  if (jobs.length === 0) {
-    // a workflow that doesn't read has no job: its pipeline says why
-    if (!workflow || !q.data) return null;
-    return (
-      <div className="mr-jobs">
-        <Link className="mr-jobs-toggle" to={`${ctx.web}/-/pipelines/${iid}`}>
-          <ChevronRight size={14} visibility="hidden" />
-          <StatusIcon status={q.data.status} size={14} />
-          <span className="grow">
-            <strong>{workflow}</strong> <span className="muted">{statusWord(q.data.status)}</span>
-          </span>
-        </Link>
-      </div>
-    );
-  }
-  const count = (f: (s: string) => boolean) => jobs.filter((j) => f(j.status)).length;
-  const failed = count((s) => s === "failed");
-  const running = count((s) => isActive(s));
-  const parts = [
-    ["passed", count((s) => s === "success")],
-    ["failed", failed],
-    ["running", running],
-    ["manual", count((s) => s === "manual")],
-    ["skipped", count((s) => s === "skipped" || s === "canceled")],
-  ] as const;
-  const shown = open ?? (failed > 0 || running > 0);
-  return (
-    <div className="mr-jobs">
-      <button type="button" className="mr-jobs-toggle" aria-expanded={shown} onClick={() => setOpen(!shown)}>
-        {shown ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        {workflow && q.data && <StatusIcon status={q.data.status} size={14} />}
-        <span className="grow">
-          {workflow && <strong>{workflow} </strong>}
-          {t("jobs.all", { count: jobs.length })}
-          <span className="muted"> · {parts.flatMap(([how, n]) => (n ? [t(`jobs.${how}`, { count: n })] : [])).join(", ")}</span>
-        </span>
-      </button>
-      {shown && (
-        <ul className="mr-jobs-list">
-          {jobs.map((j) => (
-            <li key={j.id}>
-              <StatusIcon status={j.status} size={14} />
-              <Link className="grow ellipsis" to={`${ctx.web}/-/jobs/${j.id}`} title={`${j.name}: ${statusWord(j.status)}`}>
-                {j.name}
-              </Link>
-              <span className="mono small muted nowrap">{j.duration != null ? <Lasted of={j} /> : isActive(j.status) ? "…" : ""}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function CheckIcon({ tone }: { tone: Check["tone"] }) {
-  const { t } = useTranslation(["mergeRequests", "common"]);
-  if (tone === "ok") return <CheckCircle2 size={16} className="check-icon ok" aria-label={t("ready.passes")} />;
-  if (tone === "bad") return <XCircle size={16} className="check-icon bad" aria-label={t("ready.blocks")} />;
-  if (tone === "warn") return <CircleAlert size={16} className="check-icon warn" aria-label={t("common:ring.care")} />;
-  return <Circle size={16} className="check-icon none" aria-hidden="true" />;
-}
-
 /**
  * A comment with its replies. Code threads (`boxed`) are framed, with their
- * file and line, open/resolved state and a resolve control.
+ * file and line, open/resolved state and a resolve control; one that was resolved takes a line, which a click opens.
+ * `isNew` marks the replies that came since the reader's last visit.
  */
-function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; root: S["NoteDto"]; replies: S["NoteDto"][]; boxed?: boolean }) {
+function Thread({ ctx, m, root, replies, boxed, isNew }: { ctx: Ctx; m: S["MrDetail"]; root: S["NoteDto"]; replies: S["NoteDto"][]; boxed?: boolean; isNew?: (n: S["NoteDto"]) => boolean }) {
   const { t } = useTranslation(["mergeRequests", "common"]);
+  const { hash } = useLocation();
+  const came = !!isNew && !isNew(root) ? replies.filter(isNew) : [];
+  // one resolved while it is read stays as it is; so does one a link leads to, or with something new in it
+  const [folded, setFolded] = useState(!!boxed && !!root.resolved_at && hash !== `#note_${root.id}` && !came.length);
   const toast = useToast();
   const confirm = useConfirm();
   const { user } = useSession();
@@ -1378,6 +679,7 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
   const end = root.start_new_line != null ? root.new_line : root.old_line;
   const span = start != null && end != null && start !== end ? `${start}–${end}` : null;
   const last = replies.at(-1) ?? root;
+  if (folded && root.resolved_at) return <FoldedThread root={root} count={replies.length + 1} at={file && `${file}:${span ?? line}`} open={() => setFolded(false)} />;
   return (
     <div id={`note_${root.id}`} className={`thread ${boxed ? "boxed" : "plain"} ${root.resolved_at ? "resolved" : ""} ${root.review ? "review" : ""} ${root.internal ? "internal" : ""}`}>
       {root.review === "requested_changes" && (
@@ -1408,6 +710,11 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
               {root.resolved_at ? t("thread.unresolve") : t("thread.resolve")}
             </button>
           )}
+          {root.resolved_at && (
+            <button type="button" className="icon-btn thread-fold" aria-expanded title={t("thread.fold")} aria-label={t("thread.fold")} onClick={() => setFolded(true)}>
+              <ChevronDown size={14} />
+            </button>
+          )}
         </div>
       )}
       <div className="thread-notes">
@@ -1420,6 +727,7 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
                   <AuthorLink x={n} name />
                 </strong>{" "}
                 {n.author_bot && <Badge>{t("thread.bot")}</Badge>} <span className="faint">{ago(n.created_at)}</span>
+                {came.includes(n) && <span className="note-new">{t("common:activity.new")}</span>}
                 {/* a code thread shows its own in its head; replies to an internal thread are internal too */}
                 {n.internal && (n.id === root.id ? !boxed : !root.internal) && <InternalMark />}
                 <ImportedMark x={n} />
@@ -1534,6 +842,29 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
   );
 }
 
+/** A thread that was resolved: who began it and its first words, where, and how many comments it holds. */
+function FoldedThread({ root, count, at, open }: { root: S["NoteDto"]; count: number; at?: string | null; open: () => void }) {
+  const { t } = useTranslation(["mergeRequests", "turns"]);
+  const says = useMemo(() => opening(root.body) || new DOMParser().parseFromString(root.body_html, "text/html").body.textContent?.trim(), [root.body, root.body_html]);
+  return (
+    <button type="button" id={`note_${root.id}`} className="thread-line" aria-expanded={false} onClick={open}>
+      <Check size={14} className="ic-ok" aria-hidden />
+      <span className="visually-hidden">{t("thread.resolved")} </span>
+      <Avatar name={noteAuthor(root)} username={root.author_username} title={noteAuthor(root)} />
+      <span className="ellipsis grow">{says}</span>
+      {at && (
+        <span className="mono faint thread-at" title={at}>
+          {at.slice(at.lastIndexOf("/") + 1)}
+        </span>
+      )}
+      <span className="thread-count" title={t("turns:row.comments", { count })}>
+        <MessageSquare size={13} aria-hidden /> {count}
+      </span>
+      <ChevronDown size={14} aria-hidden />
+    </button>
+  );
+}
+
 /** A comment carrying a ```suggestion block (what the server can apply). */
 function hasSuggestion(body: string) {
   return /^\s*```suggestion(:-\d+\+\d+)?\s*$/m.test(body);
@@ -1551,6 +882,7 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
   const labels = useLabels(ctx.p.id);
   const milestones = useMilestones(ctx.p.id, "all");
   const { roots, replies } = threadsOf(notes);
+  const isNew = useNews(ctx.p.id, `!${m.iid}`, [...notes, ...(pipelines.data ?? [])]);
   // `close`: closes it (true) or reopens it (false) after the comment, if any, as an issue's box does
   const send = (close?: boolean) =>
     sendBox(
@@ -1592,7 +924,7 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
           </Link>
         </>
       );
-      entries.push({ at: n.created_at, key: `n${n.id}`, icon: ev.icon, tone: ev.tone, body: <span>{alone ? text : <>{who} {text}</>}{changed}</span> });
+      entries.push({ at: n.created_at, key: `n${n.id}`, icon: ev.icon, tone: ev.tone, isNew: isNew(n), body: <span>{alone ? text : <>{who} {text}</>}{changed}</span> });
       continue;
     }
     if (filter === "history") continue;
@@ -1603,7 +935,8 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
       icon: code ? <MessageSquare size={12} /> : n.review ? <FileWarning size={12} /> : <Avatar name={noteAuthor(n)} username={n.author_username} />,
       tone: code ? (n.resolved_at ? "" : "warn") : n.review ? "bad" : "avatar",
       boxed: code,
-      body: <Thread ctx={ctx} m={m} root={n} replies={replies.get(n.id) ?? []} boxed={code} />,
+      isNew: isNew(n),
+      body: <Thread ctx={ctx} m={m} root={n} replies={replies.get(n.id) ?? []} boxed={code} isNew={isNew} />,
     });
   }
   if (filter !== "comments")
@@ -1613,6 +946,7 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
         key: `p${p.id}`,
         icon: <StatusIcon status={p.status} size={14} />,
         tone: "plain",
+        isNew: isNew(p),
         body: (
           <span>
             <Link to={`${ctx.web}/-/pipelines/${p.iid}`} className="strong-link">
@@ -1665,52 +999,16 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
   );
 }
 
-/** Who owns the changed files (CODEOWNERS), whether they approved, and a
- *  way to ask the ones who are not reviewers yet. */
+/** Who owns the changed files (CODEOWNERS), and whether they approved. Open and their approval asked for, its card says it. */
 function CodeOwnersFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const { t } = useTranslation("mergeRequests");
   const co = useMrCodeOwners(ctx, m.iid).data;
-  const askToReview = useAskToReview(ctx, m, t("owners.asked"));
-  if (!co?.file || co.sections.length === 0) return null;
+  if (!co?.file || !co.sections.some((s) => s.owners.length || s.approved_by.length) || (m.state === "opened" && co.approval_required)) return null;
   return (
     <div className="fact">
       <span className="fact-label">{t("owners.title")}</span>
       <div className="fact-value column">
-        {co.sections.map((s) => (
-          <div key={s.name} className="small" title={s.files.join("\n")}>
-            <Trans
-              t={t}
-              i18nKey="owners.line"
-              components={{
-                section: (
-                  <>
-                    <strong>{s.name || t("owners.default")}</strong>
-                    {s.optional ? (
-                      <span className="faint"> {t("owners.optional")}</span>
-                    ) : (
-                      co.approval_required && <span className="faint"> {t("owners.approved", { done: s.approved_by.length, total: Math.min(s.approvals_required, Math.max(s.owners.length, 1)) })}</span>
-                    )}
-                  </>
-                ),
-                people: (
-                  <>
-                    {s.owners.length === 0 ? <span className="faint">{t("owners.none")}</span> : s.owners.map((o) => (
-                      <span key={o} className={s.approved_by.includes(o) ? "ic-ok" : undefined}>
-                        @{o}{" "}
-                      </span>
-                    ))}
-                  </>
-                ),
-              }}
-            />
-            <span className="faint">· {t("owners.files", { count: s.files.length })}</span>
-          </div>
-        ))}
-        {m.can_edit && m.state === "opened" && co.suggested_reviewers.length > 0 && (
-          <button className="btn small wrap" onClick={() => askToReview(co.suggested_reviewers)}>
-            {askWords(co.suggested_reviewers)}
-          </button>
-        )}
+        <OwnerLines of={co} />
       </div>
     </div>
   );
@@ -1770,15 +1068,21 @@ function MrCommits({ ctx, iid }: { ctx: Ctx; iid: number }) {
   );
 }
 
-/** When the viewer last reviewed it (a comment on a line, an approval, changes requested), and the
- *  version they had before them. */
-function lastReview(notes: S["NoteDto"][], versions: S["MrDiff"][], me: string) {
-  const mine = notes.filter((n) => n.author_username === me && (n.system ? n.body === "approved" || n.body === "requested changes" : n.review != null || n.new_line != null || n.old_line != null));
-  const last = mine.at(-1);
-  if (!last) return undefined;
-  const at = Date.parse(last.created_at);
-  const version = last.version ?? versions.find((v) => Date.parse(v.created_at) <= at)?.version;
-  return version == null ? undefined : { at, version };
+/** Under the last file: whoever reviews it answers where they have read. */
+function EndOfChanges({ ctx, m, since }: { ctx: Ctx; m: S["MrDetail"]; since: boolean }) {
+  const { t } = useTranslation("mergeRequests");
+  const { user } = useSession();
+  if (!user) return null;
+  return (
+    <section className="end-of-changes" aria-label={t("end.title")}>
+      <Avatar name={user.name || user.username} username={user.username} />
+      <div className="grow">
+        <strong>{t("end.title")}</strong>
+        <span className="muted small">{m.approved_by_me ? t("end.approved") : since ? t("end.since") : t("end.last", { count: m.versions[0]?.files_count ?? 1 })}</span>
+      </div>
+      <Answers ctx={ctx} m={m} last />
+    </section>
+  );
 }
 
 /**
@@ -1794,7 +1098,7 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   // what is read stays as it was opened: what is pushed meanwhile waits for its button
   const [seen, setSeen] = useState(latest);
   // newest first; a new target makes a version too, with nothing pushed
-  const pushes = m.versions.filter((v, i) => i + 1 < m.versions.length && m.versions[i + 1].head_sha !== v.head_sha);
+  const pushes = pushesOf(m.versions);
   const push = pushes.find((v) => String(v.version) === params.get("push"));
   const version = push?.version ?? seen;
   const [opened] = useState(version);
@@ -1916,6 +1220,8 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
       // it opens with its comments, which stand between its lines and above them
       hold={waiting || (version === opened && awaiting(notes))}
       empty={push ? t("versions.nothing_pushed") : partial ? t("versions.nothing_reviewed") : undefined}
+      // of the latest version alone, read to its end
+      foot={!push && version === latest && m.state === "opened" && m.can_approve && <EndOfChanges ctx={ctx} m={m} since={partial} />}
       tools={
         (which || legend) && (
           <>

@@ -21,9 +21,8 @@
     "threads_many": "{{count}} de hilos abiertos",
     "threads_other": "{{count}} hilos abiertos",
     "threads_ok": "Todos los hilos resueltos",
-    "conflicts": "Conflictos en <files/>",
     "no_conflicts": "Sin conflictos con {{target}}",
-    "behind": "Commits nuevos en {{target}}",
+    "behind": "{{target}} tiene commits más recientes",
     "rebase_hint": "Coloca los commits de esta merge request encima de {{target}}",
     "rebased": "Rebase hecho sobre {{target}}",
     "rebase": "Hacer rebase",
@@ -39,8 +38,6 @@
     "left_one": "Falta {{count}} comprobación para fusionar",
     "left_many": "Faltan {{count}} de comprobaciones para fusionar",
     "left_other": "Faltan {{count}} comprobaciones para fusionar",
-    "passes": "correcta",
-    "blocks": "bloquea la fusión",
     "merge": "Fusionar en {{target}}",
     "merged": "Fusionada en {{target}}",
     "merge_now": "Fusionar ahora, sin esperar al pipeline"
@@ -151,13 +148,20 @@
     "create": "Crear versión",
     "in": "En {{name}}"
   },
+  "end": {
+    "title": "Tu revisión",
+    "last_one": "Ese era su único archivo",
+    "last_many": "Ese era el último de sus {{count}} de archivos",
+    "last_other": "Ese era el último de sus {{count}} archivos",
+    "since": "Eso era todo lo que cambió desde la última",
+    "approved": "La aprobaste"
+  },
   "assignee": "Persona asignada",
   "assignees": "Personas asignadas",
   "reviewer": "Revisor",
   "reviewers": "Revisores",
   "draft": "Borrador",
   "name": "Título",
-  "working": "En curso…",
   "commits_one": "{{count}} commit",
   "commits_many": "{{count}} de commits",
   "commits_other": "{{count}} commits",
@@ -165,6 +169,8 @@
   "files_many": "{{count, number}} de archivos",
   "files_other": "{{count, number}} archivos",
   "approved_by": "Aprobada por {{who}}",
+  "approved_by_you": "Aprobada por ti",
+  "approved_by_you_and": "Aprobada por ti y {{who}}",
   "ask": "Pedir una revisión a {{who}}",
   "asked": "Revisión solicitada",
   "tabs": {
@@ -182,11 +188,7 @@
     "search": "Filtrar por título o rama"
   },
   "auto": {
-    "hint": "Se fusiona en tu nombre cuando todas las comprobaciones sean correctas; la cancelan los commits nuevos o el fallo de un pipeline que debe ser correcto",
-    "on": "Fusión automática activada por <who>{{name}}</who>: se fusiona en <code>{{target}}</code> cuando todas las comprobaciones sean correctas.",
-    "on_method": "Fusión automática activada por <who>{{name}}</who>: se fusiona en <code>{{target}}</code> cuando todas las comprobaciones sean correctas ({{method}}).",
     "canceled": "Fusión automática cancelada",
-    "set": "Fusionar automáticamente",
     "set_done": "Fusión automática activada"
   },
   "composer": {
@@ -260,25 +262,16 @@
     "details": "Detalles de la merge request",
     "merged": "en <code>{{target}}</code>",
     "merged_as": "en <code>{{target}}</code>, commit <a>{{sha}}</a>",
-    "approvals": "Aprobaciones",
-    "none_yet": "Ninguna aún",
-    "no_approval": "Sin aprobaciones",
-    "approved_when": "{{name}} aprobó {{when}}",
     "revoke": "Revocar",
     "revoked": "Aprobación revocada",
     "approve": "Aprobar",
     "approved": "Merge request aprobada",
     "changes_requested": "Cambios solicitados",
-    "assignees_updated": "Personas asignadas actualizadas",
-    "reviewers_updated": "Revisores actualizados",
     "asked_again": "Nueva revisión solicitada a {{name}}",
     "labels": "Etiquetas",
     "no_labels": "Ninguna",
-    "labels_updated": "Etiquetas actualizadas",
-    "milestone_updated": "Hito actualizado",
     "closes": "Cierra",
-    "closes_hint": "Se cierra cuando se fusiona esta merge request",
-    "author": "Autor"
+    "closes_hint": "Se cierra cuando se fusiona esta merge request"
   },
   "describe": {
     "applied": "Descripción aplicada",
@@ -294,7 +287,6 @@
     "label": "Qué hay que cambiar"
   },
   "method": {
-    "title": "Método",
     "label": "Método de fusión",
     "merge": "Fusión",
     "squash": "Squash",
@@ -317,26 +309,6 @@
     "add": "Añadir al merge train",
     "checks_first": "Podrá unirse al merge train cuando pasen las comprobaciones de arriba."
   },
-  "jobs": {
-    "all_one": "{{count}} job",
-    "all_many": "{{count}} de jobs",
-    "all_other": "{{count}} jobs",
-    "passed_one": "{{count}} correcto",
-    "passed_many": "{{count}} correctos",
-    "passed_other": "{{count}} correctos",
-    "failed_one": "{{count}} fallido",
-    "failed_many": "{{count}} fallidos",
-    "failed_other": "{{count}} fallidos",
-    "running_one": "{{count}} en ejecución",
-    "running_many": "{{count}} en ejecución",
-    "running_other": "{{count}} en ejecución",
-    "manual_one": "{{count}} manual",
-    "manual_many": "{{count}} manuales",
-    "manual_other": "{{count}} manuales",
-    "skipped_one": "{{count}} omitido",
-    "skipped_many": "{{count}} omitidos",
-    "skipped_other": "{{count}} omitidos"
-  },
   "thread": {
     "requested": "Solicitó cambios",
     "on_lines": "En las líneas {{span}}",
@@ -358,7 +330,8 @@
     "reply": "Responder",
     "reply_label": "Respuesta",
     "reply_placeholder": "Responder…",
-    "reply_internal": "Responder internamente…"
+    "reply_internal": "Responder internamente…",
+    "fold": "Plegar en una línea"
   },
   "activity": {
     "title": "Actividad",

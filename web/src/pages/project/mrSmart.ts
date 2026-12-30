@@ -5,7 +5,7 @@ import { blank, chapterTitle } from "./mapHistory";
 
 // What a merge request does to the blocks of the Smart View, read from its `blocks` answer: what may
 // break, what it says first, and the drawing its page makes of it (what it changes on one side, who
-// it reaches on the other). No markup here: MrSmartCard.tsx draws it, the merge box names its alerts.
+// it reaches on the other). No markup here: MrSmartCard.tsx draws it, the merge step names its alerts.
 
 type Block = S["MapBlock"];
 

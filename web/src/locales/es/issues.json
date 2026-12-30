@@ -64,6 +64,7 @@
   "no_labels": "Ninguna",
   "mrs": {
     "title": "Merge requests",
+    "others": "Otras merge requests",
     "closes_hint": "Cierra esta incidencia al fusionarse",
     "mentions_hint": "Menciona esta incidencia",
     "closes": "cierra"

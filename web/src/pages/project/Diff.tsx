@@ -237,6 +237,7 @@ export function DiffView({
   at,
   tools,
   lead,
+  foot,
   waits,
 }: {
   diff: S["Diff"];
@@ -255,6 +256,8 @@ export function DiffView({
   tools?: ReactNode;
   /** What comes between its tools and its files. */
   lead?: ReactNode;
+  /** What comes after its last file, once they are all there. */
+  foot?: ReactNode;
   /** Another one is on its way, this one still on screen. */
   waits?: boolean;
 }) {
@@ -725,6 +728,7 @@ export function DiffView({
               {t("diff.next", { count: diff.total_files - shown })}
             </button>
           )}
+          {shown >= diff.total_files && !waits && foot}
         </div>
       </div>
     </div>
@@ -747,6 +751,7 @@ export function PagedDiff({
   web,
   tools,
   lead,
+  foot,
 }: {
   url: (offset: number) => string;
   /** The project's address, to draw the images it changes. */
@@ -757,9 +762,10 @@ export function PagedDiff({
   says?: Says;
   hold?: boolean;
   empty?: ReactNode;
-  /** What chooses the diff, in its line of tools, and what comes under that line (`DiffView`). */
+  /** What chooses the diff, in its line of tools, what comes under that line, and what ends it (`DiffView`). */
   tools?: ReactNode;
   lead?: ReactNode;
+  foot?: ReactNode;
 }) {
   const { t } = useTranslation("mergeRequests");
   const at = url(0);
@@ -829,6 +835,7 @@ export function PagedDiff({
       at={shown}
       tools={tools}
       lead={lead}
+      foot={foot}
       waits={q.isPlaceholderData}
     />
   );

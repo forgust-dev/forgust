@@ -32,8 +32,8 @@ import { menu } from "../../locales/en/nav.json";
 import type { AnalyticsTab } from "./Analytics";
 
 // each section loads with its first visit (the repository's home needs none of these)
-const mrs = chunk(withWords(["ci", "code", "mergeRequests", "security", "smartView"], () => import("./MergeRequests")));
-const issues = chunk(withWords(["issues"], () => import("./Issues")));
+const mrs = chunk(withWords(["ci", "code", "issues", "mergeRequests", "milestones", "security", "smartView", "turns"], () => import("./MergeRequests")));
+const issues = chunk(withWords(["code", "issues", "mergeRequests", "milestones", "smartView", "turns"], () => import("./Issues")));
 const pipelines = chunk(withWords(["ci", "code", "mergeRequests", "smartView"], () => import("./ci/Pipelines")));
 const releases = chunk(withWords(["code", "mergeRequests", "smartView"], () => import("./Releases")));
 const MergeRequestList = mrs.page((m) => m.MergeRequestList);

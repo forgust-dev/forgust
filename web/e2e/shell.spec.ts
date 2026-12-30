@@ -219,7 +219,7 @@ test("a page opens at its top, even one already loaded; Back finds the list wher
   const { project, web, api, remove } = await freshProject(page, "place", { "README.md": "# Place\n" });
   try {
     for (let i = 1; i <= 20; i++) await api("post", `/projects/${project.id}/issues`, { title: `Issue number ${i}`, description: "Some words.\n\n".repeat(30) });
-    await page.goto(`${web}/-/issues`);
+    await page.goto(`${web}/-/issues?state=all`);
     const y = () => page.evaluate(() => Math.round(window.scrollY));
     // the first one made is the last of the list
     const issue = page.locator(".issue-row").getByRole("link", { name: "Issue number 1", exact: true });

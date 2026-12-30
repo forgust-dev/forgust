@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.merge_request_id, r.state, r.review_note_id, r.changes_pending, u.id, u.username, u.name\n         FROM merge_request_reviewers r JOIN users u ON u.id = r.user_id\n         WHERE r.merge_request_id = ANY($1) ORDER BY r.created_at, u.username",
+  "query": "SELECT r.merge_request_id, r.state, r.review_note_id, r.changes_pending, r.updated_at, u.id, u.username, u.name\n         FROM merge_request_reviewers r JOIN users u ON u.id = r.user_id\n         WHERE r.merge_request_id = ANY($1) ORDER BY r.created_at, u.username",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "merge_request_reviewers",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "id",
         "type_info": "Int8",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "username",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -93,8 +104,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "20e6816594ee8df3ce3979fa65ac102abf7ece32bbf860a07c8ea40c3407c9f5"
+  "hash": "b08fb54a59a2c50cac078d0f443d67a1c07fe397a694ca8926845d125277abc7"
 }

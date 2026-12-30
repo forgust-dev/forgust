@@ -1,14 +1,12 @@
-import { forwardRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
+import { forwardRef, useState, type ComponentPropsWithoutRef, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "../api/query";
-import { Check, CircleCheck, CircleDot, Clock, MessageSquare, RotateCcw, UserPlus } from "lucide-react";
+import { Check, UserPlus } from "lucide-react";
 import { api, qs, type S } from "../api/client";
-import { glideTo } from "../shell/scroll";
 import { Popover } from "./controls";
 import { Avatar, UserLink } from "./ui";
 
 type Person = S["UserBrief"];
-type Reviewer = S["Reviewer"];
 
 /** People who can be assigned in a project (Reporter+), filtered by `search`. */
 export function useProjectUsers(projectId: number, search: string, enabled = true) {
@@ -57,63 +55,11 @@ export function PeopleAvatars({ people, label }: { people: Person[]; label: stri
   );
 }
 
-const REVIEW: Record<string, { icon: ReactNode; did: "review_requested" | "commented" | "approved" | "requested_changes"; cls: string }> = {
-  unreviewed: { icon: <Clock size={13} />, did: "review_requested", cls: "faint" },
-  reviewed: { icon: <MessageSquare size={13} />, did: "commented", cls: "muted" },
-  approved: { icon: <CircleCheck size={13} />, did: "approved", cls: "ok-text" },
-  requested_changes: { icon: <CircleDot size={13} />, did: "requested_changes", cls: "danger-text" },
-};
-
-/** Reviewers with what each did; `onRerequest` shows a re-request button. */
-export function ReviewerList({ reviewers, onRerequest }: { reviewers: Reviewer[]; onRerequest?: (r: Reviewer) => void }) {
-  const { t } = useTranslation();
-  if (reviewers.length === 0) return <span className="muted">{t("people.none")}</span>;
-  return (
-    <span className="people-list">
-      {reviewers.map((r) => {
-        const s = REVIEW[r.state] ?? REVIEW.unreviewed;
-        const did = t(`people.${s.did}`);
-        return (
-          <span key={r.id} className="person" title={`@${r.username}: ${did}`}>
-            <Avatar name={display(r)} username={r.username} ok={r.state === "approved"} />
-            <UserLink username={r.username} className="ellipsis grow">
-              {display(r)}
-            </UserLink>
-            {r.review_note_id != null ? (
-              <a
-                href={`#note_${r.review_note_id}`}
-                className={`review-state ${s.cls}`}
-                title={t("people.changes_hint", { name: r.username })}
-                aria-label={t("people.see_comment", { state: did })}
-                onClick={(e) => {
-                  e.preventDefault();
-                  glideTo(document.getElementById(`note_${r.review_note_id}`), "center");
-                }}
-              >
-                {s.icon}
-              </a>
-            ) : (
-              <span className={`review-state ${s.cls}`} aria-label={did}>
-                {s.icon}
-              </span>
-            )}
-            {onRerequest && r.state !== "unreviewed" && (
-              <button type="button" className="icon-btn" title={t("people.ask_again", { name: display(r) })} aria-label={t("people.rerequest", { name: r.username })} onClick={() => onRerequest(r)}>
-                <RotateCcw size={13} />
-              </button>
-            )}
-          </span>
-        );
-      })}
-    </span>
-  );
-}
-
 /**
  * Pick people of a project; changes apply as they are clicked, like the label
  * picker. `selected` are shown first so they can be removed without searching.
  * `onChange` gets their ids, and who they are. `leaveOut` are never offered (the
- * author of a merge request, as its reviewer: they never approve it).
+ * author of a merge request, as its reviewer: they never approve it). `onOpen` hears it open and close.
  */
 export function PeoplePicker({
   projectId,
@@ -122,6 +68,7 @@ export function PeoplePicker({
   onChange,
   trigger,
   leaveOut = [],
+  onOpen,
 }: {
   projectId: number;
   label: string;
@@ -129,6 +76,7 @@ export function PeoplePicker({
   onChange: (ids: number[], people: Person[]) => void;
   trigger: ReactElement;
   leaveOut?: number[];
+  onOpen?: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -147,7 +95,7 @@ export function PeoplePicker({
   };
   return (
     <span onFocusCapture={() => setOpen(true)} onPointerDownCapture={() => setOpen(true)}>
-      <Popover trigger={trigger} label={label} align="end">
+      <Popover trigger={trigger} label={label} align="end" onOpenChange={onOpen}>
         <div className="label-picker">
           <input autoFocus placeholder={t("people.search")} aria-label={t("people.search_label", { list: label.toLowerCase() })} value={search} onChange={(e) => setSearch(e.target.value)} />
           <div className="label-picker-list" role="listbox" aria-multiselectable>

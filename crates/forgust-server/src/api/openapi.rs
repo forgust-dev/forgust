@@ -6,7 +6,7 @@ use utoipa::OpenApi;
 use super::{
     actions, admin, ai_review, analytics, attention, auth, avatars, awards, bot, broken, ci, code_nav, coverage, dto, environments,
     folder_block, graph, groups, imports, install, issues, milestones, mirrors, mr, mr_lines, notifications, packages, projects, registry,
-    releases, renovate, repo, review, search, secret_storage, security, smart_view, tests, user,
+    releases, renovate, repo, review, search, secret_storage, security, smart_view, tests, turns, user,
 };
 
 #[derive(OpenApi)]
@@ -18,7 +18,7 @@ use super::{
         groups::list_top, groups::create, groups::show, groups::subgroups, groups::projects, groups::project_states, groups::members, groups::inherited, groups::storage,
         projects::explore, projects::protected_tags, projects::storage, projects::pages, projects::protect_tag, projects::unprotect_tag, projects::create, projects::show, projects::project_state, projects::star, projects::unstar, attention::attention, projects::members, projects::inherited_members, projects::users, projects::protected_branches,
         repo::tree, repo::last_commits, repo::stats, repo::lines, repo::blob, code_nav::definitions, code_nav::references, repo::commits, repo::commit, repo::commit_diff, repo::branches, repo::branch_groups, repo::delete_merged_branches, repo::blame, repo::templates, repo::create_branch, repo::create_commit, repo::revert_commit, repo::cherry_pick_commit, repo::create_tag, repo::delete_tag,
-        mr::list, mr::count, mr::create, mr::show, mr::stack_on, mr::auto_merge, mr::merge_status, mr::merge, mr::diff, mr::notes, mr::set_labels,
+        turns::merge_requests, turns::issues, turns::board, mr::list, mr::count, mr::create, mr::show, mr::stack_on, mr::auto_merge, mr::merge_status, mr::merge, mr::diff, mr::notes, mr::set_labels,
         awards::mr_reactions, awards::mr_react, awards::issue_reactions, awards::issue_react,
         notifications::mine, notifications::channels, notifications::set_channel, notifications::inbox, notifications::unsubscribe_info, notifications::unsubscribe, notifications::set_mine, notifications::project, notifications::set_project,
         search::search, search::code, search::code_languages, security::findings, security::finding, security::dismiss, security::reopen, security::merge_request, security::scanning, security::set_scanning, security::run_scan,
@@ -118,6 +118,9 @@ use super::{
         mirrors::MirrorDto, mirrors::NewMirrorBody, mirrors::MirrorChangeBody, forgust_db::project_mirrors::Mirror, imports::SourceInfo, imports::ConnectBody, imports::ProjectsBody, imports::LookupBody, imports::SuggestedProject, imports::Suggestions, imports::Connected, imports::ImportProjectBody, imports::CreateImportBody, imports::ImportDetail,
         imports::StartBody, imports::RetryBody, forgust_db::imports::Import, forgust_db::imports::ImportProject, forgust_db::imports::ImportUser, forgust_db::imports::ImportPeople,
         crate::import::model::SourceProject, crate::import::model::SourceNamespace, crate::import::model::Kind, crate::import::model::Report, crate::import::Options,
+        mr::MrStatus, crate::services::mr::Blocker, crate::services::mr::MayMerge, crate::services::turns::Turn, crate::services::turns::Step, crate::services::turns::Group,
+        crate::services::turns::TurnPipeline, crate::services::turns::TurnJob, crate::services::issue_turns::Until, crate::services::issue_turns::IssueBranch, turns::MrTurns, turns::MrsOfTurn, turns::MrOfTurn,
+        turns::IssueTurns, turns::IssuesOfTurn, turns::IssueOfTurn, turns::ClosingMr, turns::IssueBoard, turns::MergedIssues, turns::MergedIssue,
         crate::services::mr::MergeStatus, crate::services::mr::RuleStatus, crate::services::mr::MappedPosition,
         crate::services::mr::MergeMethod, crate::services::mr::NewPosition,
         forgust_db::push_rules::PushRules, forgust_db::gpg_keys::GpgKey, forgust_db::lfs_locks::LfsLock, review::AddGpgKey, review::SignaturesQuery,

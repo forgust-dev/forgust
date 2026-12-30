@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { keepPreviousData, queryOptions, useQuery, useQueryClient, type Query } from "../../api/query";
 import { api, qs, type S } from "../../api/client";
 import { useWaiting } from "../../components/ui";
+import { fetchers, keys } from "../../prefetch";
 import { useProjectEvents } from "../../shell/live";
 import { useAct } from "../../shell/toast";
 import { preloadLogos, withLogos } from "./blockMark";
@@ -28,17 +29,26 @@ export function useLiveUpdates(projectId: number) {
   });
 }
 
-/** An action on a merge request, said in a toast, then what it changes read again: the merge
- *  request, the lists, and what waits for whom (Home, the menu's "N to review"). */
+/** An action on a merge request, said in a toast, then what it changes read again, refused too (what it is asked on may
+ *  have changed meanwhile): the merge request, the lists, and what waits for whom (Home, the menu's "N to review"). */
 export function useMrAct(ctx: Ctx, iid: number) {
   const qc = useQueryClient();
   return useAct(() => {
     qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, iid] });
     qc.invalidateQueries({ queryKey: ["mrs", ctx.p.id] });
+    // those it closes, and whose turn it is on them
+    qc.invalidateQueries({ queryKey: ["issues", ctx.p.id] });
+    qc.invalidateQueries({ queryKey: ["issue", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["work"] });
     recount(qc, ctx.p.id);
-  });
+  }, { always: true });
 }
+
+export const mrQuery = (ctx: Ctx, iid: number) => queryOptions({ queryKey: keys.mr(ctx.p.id, iid), queryFn: () => fetchers.mr(ctx.p.id, iid) });
+
+/** What stands between it and its merge, and whose turn it is. */
+export const mrStatusQuery = (ctx: Ctx, iid: number) =>
+  queryOptions({ queryKey: ["mr", ctx.p.id, iid, "status"], queryFn: () => api.get<S["MrStatus"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/merge_status`) });
 
 /** Its commits: its tab lists them, and the commits page those of one that was squashed. */
 export const mrCommitsQuery = (ctx: Ctx, iid: number) =>
@@ -62,7 +72,7 @@ export const mrMap = (ctx: Ctx, iid: number) =>
   queryOptions({ queryKey: ["mr-map", ctx.p.id, iid], queryFn: () => api.get<S["SmartView"]>(`${ctx.base}/map${qs({ merge_request: iid })}`), staleTime: 60_000, retry: false });
 
 /** A merge request's blocks of the Smart View, at its latest version: one query for its Blocks fact,
- *  the Smart View's card, its merge box and the Smart View itself, answered once they can be drawn
+ *  the Smart View's card, its steps and the Smart View itself, answered once they can be drawn
  *  whole (with the logos). After a push or the merge, the last answer stays while the next one
  *  comes, and what it said of the changes while a job maps the new commit: nothing on the page moves
  *  twice. */

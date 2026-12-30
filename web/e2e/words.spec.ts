@@ -42,7 +42,7 @@ async function plain(page: Page, within: string, said: () => Promise<string[]>, 
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
       for (let n: Node | null = root; n; n = walk.nextNode()) {
         if (n instanceof Text) {
-          if (!n.parentElement?.closest("style, script, code, pre, kbd, .markdown, .cm-editor, .hs-x, .code-hit-chunk, .log, .diff-tree")) out.push(n.data);
+          if (!n.parentElement?.closest("style, script, code, pre, kbd, .markdown, .thread-line > .ellipsis, .cm-editor, .hs-x, .code-hit-chunk, .log, .diff-tree")) out.push(n.data);
         } else if (n instanceof Element && !n.closest(".markdown")) for (const a of ["title", "aria-label", "placeholder", "alt", "aria-valuetext", "aria-description"]) if (n.hasAttribute(a)) out.push(n.getAttribute(a)!);
       }
     }
@@ -191,7 +191,7 @@ test("issues, labels and milestones say nothing outside the catalogs", async ({ 
     await check("an issue being edited");
     await page.locator(".md-tabs [role=tab]").nth(1).click();
     await check("a preview");
-    for (const b of await page.locator(".mr-facts .link-btn, .mr-facts .date-field .icon-btn").all()) {
+    for (const b of await page.locator(".path-card .link-btn, .mr-facts .link-btn, .mr-facts .date-field .icon-btn").all()) {
       await b.click();
       await page.waitForTimeout(250);
       await check("a picker");
@@ -218,6 +218,111 @@ test("issues, labels and milestones say nothing outside the catalogs", async ({ 
     await call("delete", `${at}/milestones/${empty.id}`);
     await call("delete", `${at}/labels/${label.id}`);
   }
+});
+
+/** Every step a merge request may wait for (`Step`, services/turns.rs): the viewer's to do or not, with nobody, one,
+ *  two or three people whose turn it is, and as many of what it counts. */
+const PEOPLE = ["ann", "bob", "cyd"].map((username, i) => ({ id: 900 + i, username, name: username }));
+const STEPS = ["review", "draft", "train", "branch_gone", "conflicts", "failed", "changes", "after", "hold", "running", "threads", "reviewer", "approvals", "no_pipeline", "findings", "blocked", "ready"];
+const TURNS = STEPS.flatMap((step) =>
+  [0, 1, 2, 3].flatMap((n) =>
+    [true, false].map((yours) => ({
+      step,
+      yours,
+      whose: yours ? [] : PEOPLE.slice(0, n),
+      people: ["changes", "ready"].includes(step) ? PEOPLE.slice(0, n) : [],
+      count: n,
+      after: step === "after" ? 5 : null,
+      pipeline: n > 0 && ["failed", "running", "no_pipeline"].includes(step) ? { iid: 7, status: step === "failed" ? (n === 3 ? "canceled" : "failed") : step === "running" ? "running" : "manual", job: n < 3 ? { id: 70, name: "ann" } : null, failed: n } : null,
+      auto: n === 2,
+    })),
+  ),
+);
+
+test("whose turn it is says nothing outside the catalogs, whatever a merge request or an issue waits for", async ({ page }) => {
+  test.slow();
+  const said = answers(page);
+  // what the answers below name, the seed's, and an example of a branch
+  const names = [...PEOPLE.map((p) => p.username), "root", "e2e", "shop", "main", "feature/my-change"];
+  const check = async (what: string, within = "main, [role=dialog], [role=alertdialog]") => expect.soft((await plain(page, within, said, names)).filter((t) => !/^(MR|SSH)$/.test(t)), what).toEqual([]);
+  const at = (i: number) => ({ created_at: ago(i % 9), updated_at: ago(i % 9) });
+  const base = { author_id: 900, author_username: "ann", author_name: "ann", labels: [], milestone_id: null, milestone_title: null };
+  const listed = TURNS.map((turn, i) => ({ id: 5000 + i, iid: 500 + i, title: `N${i}`, state: "opened", draft: turn.step === "draft", source_branch: "n", target_branch: i % 5 ? "main" : "n1", assignees: i % 3 ? [] : PEOPLE.slice(0, 1 + (i % 2)), reviewers: [], stack: null, notes_count: i % 4, merged_at: null, closed_at: null, ...base, ...at(i), turn }));
+  const of = <T,>(key: string, rows: T[], total = rows.length) => ({ total, [key]: rows });
+  await page.route(/\/merge_requests_by_turn(\?|$)/, (r) => {
+    const by = (yours: boolean) => listed.filter((m) => m.turn.yours === yours && !m.draft);
+    void r.fulfill({ json: { yours: of("merge_requests", by(true), 999), others: of("merge_requests", by(false)), nobody: of("merge_requests", []), drafts: of("merge_requests", listed.filter((m) => m.draft)) } });
+  });
+  // an issue: its merge request at each step, its branch, or nobody on it
+  const issue = (i: number, more: object) => ({ id: 6000 + i, iid: 600 + i, title: `I${i}`, state: "opened", confidential: i % 7 === 0, due_date: i % 4 ? null : ago(i % 8 ? 3 : -3).slice(0, 10), closed_at: null, assignees: [], notes_count: i % 3, merge_request: null, branch: null, ...base, ...at(i), ...more });
+  const closed = TURNS.map((turn, i) => issue(i, { merge_request: { iid: 500 + i, title: `N${i}`, draft: turn.step === "draft", author: PEOPLE[0], turn } }));
+  const root = { id: (await (await apiCall(page))("get", "/session")).user.id, username: "root", name: "root" };
+  const alone = [{ assignees: [root] }, { assignees: [root], branch: { name: "n", ahead: false } }, { assignees: [root], branch: { name: "n", ahead: true } }, { assignees: [PEOPLE[0]] }, { assignees: [root, ...PEOPLE] }, { author_id: root.id }, {}].map((more, i) => issue(200 + i, more));
+  await page.route(/\/issues_by_turn(\?|$)/, (r) => r.fulfill({ json: { opened: 9, closed: 9, can_take: true, yours: of("issues", closed.filter((_, i) => TURNS[i].yours)), others: of("issues", closed.filter((_, i) => !TURNS[i].yours), 999), nobody: of("issues", alone) } }));
+  const merged = (i: number, environment: string | null) => ({ ...issue(300 + i, { assignees: [PEOPLE[0]] }), merged_by: 700 + i, merged_by_title: `N${i}`, merged_by_author: PEOPLE[0], environment });
+  let until = "production";
+  await page.route(/\/issues_board(\?|$)/, (r) =>
+    r.fulfill({ json: { opened: 9, closed: 9, nobody: of("issues", alone.slice(-2), 40), in_progress: of("issues", alone.slice(0, 5), 400), in_review: of("issues", closed), merged: { until, ...of("issues", [merged(1, "n"), merged(2, null)]) } } }),
+  );
+
+  await page.goto(`${P}/-/merge_requests`);
+  await expect(page.locator(".mr-row")).toHaveCount(TURNS.length);
+  await check("the merge requests");
+  await page.goto(`${P}/-/issues?view=list`);
+  await expect(page.locator(".issue-row")).toHaveCount(TURNS.length + alone.length);
+  await check("the issues");
+  // the window that makes a branch
+  await page.locator(".issue-row .btn:has(.lucide-git-branch-plus)").first().click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await check("a branch for an issue");
+  await page.keyboard.press("Escape");
+  for (until of ["production", "release"]) {
+    await page.goto(`${P}/-/issues?view=board`);
+    await expect(page.locator(".turn-card")).toHaveCount(TURNS.length + 9);
+    await check(`the board, until ${until}`);
+  }
+
+  // the card of a merge request's page, at each step
+  const status = await (await apiCall(page))("get", `/projects/${encodeURIComponent(P.slice(1))}`).then(async ({ id }) => (await apiCall(page))("get", `/projects/${id}/merge_requests/1/merge_status`));
+  let turn = TURNS[0];
+  const holds = (step: string) => {
+    if (step === "draft" || step === "conflicts" || step === "archived") return [{ kind: step }];
+    if (step === "after") return [{ kind: "after", iid: 5 }];
+    if (step === "hold") return [{ kind: "on_hold", by: turn.yours ? "ann" : null }];
+    if (step === "branch_gone") return [{ kind: turn.yours ? "source_gone" : "target_gone", branch: "n" }];
+    if (step === "findings") return [{ kind: "findings", count: 2 }];
+    if (step === "blocked") return turn.yours ? [{ kind: "archived" }, { kind: "quota_reached", used: 9e9, quota: 8e9 }] : [{ kind: "pull_mirror", url: "https://e2e.test/n" }, { kind: "merge_rule", branch: "main", may: "maintainers" }];
+    return [];
+  };
+  await page.route(/\/merge_requests\/1\/merge_status$/, (r) =>
+    r.fulfill({
+      json: {
+        ...status,
+        can_merge: turn.step === "ready",
+        user_can_merge: turn.yours,
+        reasons: holds(turn.step),
+        conflicts: turn.step === "conflicts" ? ["n.md", "m.md"] : [],
+        unresolved_threads: turn.step === "threads" ? 2 : 0,
+        approval_rules: turn.step === "approvals" ? [{ name: "ann", required: 2, min_access_level: "developer", given: 1, satisfied: false }, { name: "bob", required: 1, min_access_level: "developer", given: 1, satisfied: true }] : [],
+        reviews_awaited: turn.step === "review" ? 1 : 0,
+        fast_forward: turn.yours,
+        pipeline_required: turn.step === "no_pipeline",
+        pipeline_status: turn.pipeline?.status ?? null,
+        train_position: turn.step === "train" ? 2 : null,
+        merge_trains_enabled: turn.step === "train",
+        turn,
+      },
+    }),
+  );
+  // one of each, the viewer's and somebody else's
+  for (turn of TURNS.filter((t) => t.count === (t.yours ? 1 : 2) || (t.count === 1 && !t.yours && ["ready", "failed", "review"].includes(t.step)))) {
+    await page.goto(`${P}/-/merge_requests/1`);
+    await expect(page.locator(".path-card .path-step").first()).toBeVisible();
+    await check(`${turn.step}, ${turn.yours ? "theirs" : `waited for from ${turn.whose.length}`}`, ".path-card");
+  }
+  // what the steps hold behind a button, and how it merges
+  for (const b of await page.locator(".path-card :is(.flow-fold, .path-says .link-btn)").all()) await b.click();
+  await check("the steps, unfolded", ".path-card");
 });
 
 /** What a machine reads, shown as it is: a command (the tip of the button that copies it), addresses, paths,

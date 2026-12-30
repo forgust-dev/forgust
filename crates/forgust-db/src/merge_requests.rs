@@ -7,6 +7,7 @@ use serde::Serialize;
 use sqlx::{PgConnection, PgExecutor};
 
 use crate::Result;
+use crate::people::UserBrief;
 
 /// Next per-project number for `usage` (`merge_requests`, later `issues`).
 pub async fn next_iid(e: impl PgExecutor<'_>, project_id: i64, usage: &str) -> Result<i64> {
@@ -200,6 +201,77 @@ pub struct PeopleFilter<'a> {
     pub milestone_id: Option<i64>,
     /// With this label (its name).
     pub label: Option<&'a str>,
+}
+
+/// An open merge request and who is around it: as little as it takes to say whose turn it is, for all of a project's at once.
+#[derive(Debug, Clone)]
+pub struct OpenOne {
+    pub id: i64,
+    pub iid: i64,
+    pub draft: bool,
+    pub author_id: Option<i64>,
+    pub target_branch: String,
+    pub assignees: Vec<i64>,
+    /// Those asked for a review, and those who approved it without being asked.
+    pub reviewers: Vec<i64>,
+}
+
+/// A project's open merge requests, the last updated first, with `list`'s filters; `among`: those alone, by their ids.
+pub async fn open_ones(
+    e: impl PgExecutor<'_>,
+    project_id: i64,
+    search: &str,
+    people: PeopleFilter<'_>,
+    among: Option<&[i64]>,
+    limit: i64,
+) -> Result<Vec<OpenOne>> {
+    sqlx::query_as!(
+        OpenOne,
+        r#"SELECT m.id, m.iid, m.draft, m.author_id, m.target_branch,
+                  ARRAY(SELECT a.user_id FROM merge_request_assignees a WHERE a.merge_request_id = m.id) AS "assignees!",
+                  ARRAY(SELECT r.user_id FROM merge_request_reviewers r WHERE r.merge_request_id = m.id
+                        UNION SELECT v.user_id FROM approvals v WHERE v.merge_request_id = m.id) AS "reviewers!"
+           FROM merge_requests m
+           WHERE m.project_id = $1 AND m.state = 'opened'
+             AND ($2 = '' OR strpos(lower(m.title), lower($2)) > 0 OR strpos(lower(m.source_branch), lower($2)) > 0
+                  OR m.iid::text = $2 OR ('!' || m.iid::text) = $2)
+             AND ($4::bigint IS NULL OR m.author_id = $4)
+             AND ($5::bigint IS NULL OR EXISTS (SELECT 1 FROM merge_request_assignees a WHERE a.merge_request_id = m.id AND a.user_id = $5))
+             AND ($6::bigint IS NULL OR EXISTS (SELECT 1 FROM merge_request_reviewers r WHERE r.merge_request_id = m.id AND r.user_id = $6))
+             AND ($7::bigint IS NULL OR ($7 = 0 AND m.milestone_id IS NULL) OR m.milestone_id = $7)
+             AND ($8::text IS NULL OR EXISTS (SELECT 1 FROM merge_request_labels ml JOIN labels l ON l.id = ml.label_id
+                                              WHERE ml.merge_request_id = m.id AND l.name = $8))
+             AND ($9::bigint[] IS NULL OR m.id = ANY($9))
+           ORDER BY m.updated_at DESC, m.id DESC LIMIT $3"#,
+        project_id,
+        search,
+        limit,
+        people.author_id,
+        people.assignee_id,
+        people.reviewer_id,
+        people.milestone_id,
+        people.label,
+        among
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// The open ones among these, in no order.
+pub async fn opened_by_ids(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<Vec<MergeRequest>> {
+    sqlx::query_as!(
+        MergeRequest,
+        r#"SELECT m.id, m.project_id, m.iid, m.title, m.description, m.author_id, u.username AS "author_username?",
+                  m.source_branch, m.target_branch, m.state, m.draft, m.squash, m.merge_commit_sha, m.merged_by,
+                  m.merged_at, m.closed_at, m.created_at, m.updated_at, m.imported_author, m.stack_id, m.stack_base_sha,
+                  m.auto_merge_by, m.auto_merge_method, m.auto_merge_sha, m.auto_merge_remove_source, m.auto_merge_target, m.remove_source_branch,
+                  m.milestone_id, ms.title AS "milestone_title?"
+           FROM merge_requests m LEFT JOIN users u ON u.id = m.author_id LEFT JOIN milestones ms ON ms.id = m.milestone_id
+           WHERE m.id = ANY($1) AND m.state = 'opened'"#,
+        ids
+    )
+    .fetch_all(e)
+    .await
 }
 
 /// Open MRs whose source branch is `branch` (to add a version after a push).
@@ -1003,29 +1075,61 @@ pub async fn titles(e: impl PgExecutor<'_>, project_id: i64, iids: &[i64]) -> Re
     Ok(rows.into_iter().map(|r| (r.iid, r.title, r.state)).collect())
 }
 
-/// A merge request that may name an issue.
+/// A merge request that may name an issue, or close it: its description says.
 pub struct Referencing {
+    pub id: i64,
     pub iid: i64,
     pub title: String,
     pub state: String,
+    pub draft: bool,
     pub description: String,
     /// The branch it ends up on: its target, or its stack's trunk.
     pub lands_on: String,
+    pub author_id: Option<i64>,
+    pub author_username: Option<String>,
+    pub author_name: Option<String>,
 }
 
-/// Merge requests whose title or description may reference issue `#iid`
-/// (the caller checks the Markdown), and those listed by iid (`also`).
+impl Referencing {
+    /// Who wrote it, but for one written elsewhere (imported).
+    pub fn author(&self) -> Option<UserBrief> {
+        Some(UserBrief { id: self.author_id?, username: self.author_username.clone()?, name: self.author_name.clone().unwrap_or_default() })
+    }
+}
+
+/// Merge requests whose title or description may reference issue `#iid` (the caller checks the Markdown), and those
+/// listed by iid (`also`), the last updated or merged first.
 pub async fn referencing_issue(e: impl PgExecutor<'_>, project_id: i64, iid: i64, also: &[i64]) -> Result<Vec<Referencing>> {
     sqlx::query_as!(
         Referencing,
-        r#"SELECT m.iid, m.title, m.state, m.description, COALESCE(s.trunk, m.target_branch) AS "lands_on!"
-           FROM merge_requests m LEFT JOIN merge_request_stacks s ON s.id = m.stack_id
+        r#"SELECT m.id, m.iid, m.title, m.state, m.draft, m.description, COALESCE(s.trunk, m.target_branch) AS "lands_on!",
+                  m.author_id, u.username AS "author_username?", u.name AS "author_name?"
+           FROM merge_requests m LEFT JOIN merge_request_stacks s ON s.id = m.stack_id LEFT JOIN users u ON u.id = m.author_id
            WHERE m.project_id = $1
              AND (m.iid = ANY($3) OR (m.title || ' ' || m.description) ~ ('#' || $2::bigint::text || '([^[:digit:]]|$)'))
-           ORDER BY m.iid"#,
+           ORDER BY coalesce(m.merged_at, m.updated_at) DESC, m.id DESC"#,
         project_id,
         iid,
         also
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// The open merge requests whose description may close an issue (the caller reads it), the last updated first;
+/// with `merged`, those merged among these, the last merged first.
+pub async fn closing_ones(e: impl PgExecutor<'_>, project_id: i64, merged: Option<&[i64]>) -> Result<Vec<Referencing>> {
+    sqlx::query_as!(
+        Referencing,
+        r#"SELECT m.id, m.iid, m.title, m.state, m.draft, m.description, COALESCE(s.trunk, m.target_branch) AS "lands_on!",
+                  m.author_id, u.username AS "author_username?", u.name AS "author_name?"
+           FROM merge_requests m LEFT JOIN merge_request_stacks s ON s.id = m.stack_id LEFT JOIN users u ON u.id = m.author_id
+           WHERE m.project_id = $1
+             AND CASE WHEN $2::bigint[] IS NULL THEN m.state = 'opened' ELSE m.state = 'merged' AND m.iid = ANY($2) END
+             AND m.description ~* '\m(clos|fix|resolv|implement)[a-z]*:?\s+#[0-9]'
+           ORDER BY coalesce(m.merged_at, m.updated_at) DESC, m.id DESC"#,
+        project_id,
+        merged
     )
     .fetch_all(e)
     .await

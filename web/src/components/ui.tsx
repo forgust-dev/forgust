@@ -942,9 +942,12 @@ export function ImportedMark({ x }: { x: Authored }) {
 export function ConfidentialMark() {
   const { t } = useTranslation();
   return (
-    <span className="pill confidential-mark" title={t("marks.confidential_hint")}>
-      <Lock size={11} aria-hidden /> {t("marks.confidential")}
-    </span>
+    <>
+      {/* on a phone it follows the title, as one more word of it */}{" "}
+      <span className="pill confidential-mark" title={t("marks.confidential_hint")}>
+        <Lock size={11} aria-hidden /> {t("marks.confidential")}
+      </span>
+    </>
   );
 }
 

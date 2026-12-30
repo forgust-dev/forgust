@@ -155,7 +155,7 @@ test("a list keeps its rows until the next one is here, and its next page starts
       hold = false;
       held.splice(0).forEach((go) => go());
     };
-    await page.route(/\/api\/v1\/projects\/\d+\/(issues|merge_requests|merge_requests_count)\?/, async (route) => {
+    await page.route(/\/api\/v1\/projects\/\d+\/(issues|merge_requests)(_by_turn|_count)?\?/, async (route) => {
       if (hold) await new Promise<void>((go) => held.push(go));
       await route.continue();
     });
@@ -179,15 +179,18 @@ test("a list keeps its rows until the next one is here, and its next page starts
     letThrough();
     await expect(mrs).toHaveCount(1);
 
-    // the next page: the one read stays, its buttons waiting, then it starts at its top
+    // the next page: the one read stays, its buttons waiting, then it starts at its top. The first ten of a group
+    // lead to all of it
     await page.goto(`${web}/-/issues`);
     const issues = page.locator(".issue-row");
+    await expect(issues).toHaveCount(10);
+    await page.getByRole("link", { name: "See all 52" }).click();
     await expect(issues).toHaveCount(50);
-    const older = page.getByRole("button", { name: "Older" });
-    await older.scrollIntoViewIfNeeded();
+    const next = page.getByRole("button", { name: "Next" });
+    await next.scrollIntoViewIfNeeded();
     hold = true;
-    await older.click();
-    await expect(older).toBeDisabled();
+    await next.click();
+    await expect(next).toBeDisabled();
     await expect(issues).toHaveCount(50);
     await expect(page.getByText("Page 1")).toBeVisible();
     letThrough();

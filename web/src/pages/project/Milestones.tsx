@@ -79,19 +79,21 @@ export function MilestonesPage({ ctx }: { ctx: Ctx }) {
           ]}
         />
         <div className="toolbar-end">
-          <Segmented
-            label={t("view.label")}
-            value={view}
-            onChange={(v) => {
-              keep(v);
-              set("view", v);
-            }}
-            options={[
-              { value: "list", label: t("view.list") },
-              { value: "calendar", label: t("view.calendar") },
-            ]}
-          />
-          {named && newMilestone}
+          <div className="toolbar-acts">
+            <Segmented
+              label={t("view.label")}
+              value={view}
+              onChange={(v) => {
+                keep(v);
+                set("view", v);
+              }}
+              options={[
+                { value: "list", label: t("view.list") },
+                { value: "calendar", label: t("view.calendar") },
+              ]}
+            />
+            {named && newMilestone}
+          </div>
         </div>
       </div>
       <Q q={q}>

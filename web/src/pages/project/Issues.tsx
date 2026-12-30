@@ -1,171 +1,36 @@
 import { Fragment, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useAhead, useQuery, useQueryClient, keepPreviousData } from "../../api/query";
-import { CheckCircle2, GitMerge, GitPullRequestClosed, GitPullRequestArrow, MessageSquare, Plus, RotateCcw } from "lucide-react";
-import { api, qs, type S } from "../../api/client";
-import { ago, day, moment } from "../../words";
-import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useNamed, useSend, useListed } from "../../components/ui";
-import { Select, Switch } from "../../components/controls";
-import { useListAddress } from "../../components/listAddress";
-import { TemplatePicker, templatesOf } from "../../components/templates";
+import { useAhead, useQuery, useQueryClient } from "../../api/query";
+import { CheckCircle2, RotateCcw } from "lucide-react";
+import { api, type S } from "../../api/client";
+import { ago, moment } from "../../words";
+import { AuthorLink, Avatar, Badge, ConfidentialMark, ErrorBox, Field, ImportedMark, InternalMark, InternalToggle, Q, authorOf, useSend } from "../../components/ui";
+import { Switch } from "../../components/controls";
+import { TemplatePicker } from "../../components/templates";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
-import { EditLabelsButton, LabelLine, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
-import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker } from "../../components/people";
+import { EditLabelsButton, LabelList, LabelPicker, SystemText, useLabels } from "../../components/labels";
 import { useSession } from "../../session";
 import { useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
-import { ActivityHead, Timeline, mergeRuns, systemEvent, threadsOf, type ActivityShows, type LogEntry } from "../../components/timeline";
+import { ActivityHead, Timeline, mergeRuns, systemEvent, threadsOf, useNews, type ActivityShows, type LogEntry } from "../../components/timeline";
 import { usePref } from "../../shell/theme";
 import { useOneColumn } from "../../shell/media";
 import type { Ctx } from "./Project";
-import { DueDateFact, MilestoneFact, overdue, useMilestones } from "./Milestones";
+import { DueDateFact, MilestoneFact, useMilestones } from "./Milestones";
 import { recount } from "./milestones/stands";
 import { ReachOf } from "./reach";
 import { reactionsOf, ReactionBar } from "../../components/Reactions";
 import { Markdown } from "../../components/Markdown";
-import { StateMark, StateOf, issueLook } from "../../components/states";
+import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
 import { DetailHead } from "../../components/DetailHead";
 import { Choice, CreatePage, MarkdownField, PeopleChoice } from "../../components/Create";
 import { usePageTitle } from "../../shell/title";
 
-type State = "opened" | "closed" | "all";
+import { IssuePath, useClosing } from "./IssuePath";
+import { issueQuery } from "./issueNext";
 
-function IssueIcon({ state }: { state: string }) {
-  return <StateMark look={issueLook(state)} className="row-icon" />;
-}
-
-const PER_PAGE = 50;
-
-export function IssueList({ ctx }: { ctx: Ctx }) {
-  const { t } = useTranslation(["issues", "common"]);
-  const qc = useQueryClient();
-  const { user } = useSession();
-  const { params, set, search: term, typed, setTyped, page, setPage } = useListAddress();
-  const state = (params.get("state") as State) || "opened";
-  const label = params.get("label") ?? "";
-  const milestone = params.get("milestone") ?? "";
-  const milestones = useMilestones(ctx.p.id, "all");
-  const labels = useLabels(ctx.p.id);
-  const q = useQuery({
-    queryKey: ["issues", ctx.p.id, state, label, milestone, term, page],
-    queryFn: () => api.get<S["IssueList"]>(`/projects/${ctx.p.id}/issues${qs({ state, label, milestone, search: term, page, per_page: PER_PAGE })}`),
-    placeholderData: keepPreviousData,
-  });
-  const listed = useListed(q, { state, filtered: !!(term || label || milestone) });
-  const labelTo = (l: S["Label"]) => `${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`;
-  // the menu names the page: the button ends the filter row (useNamed)
-  const named = useNamed(t("title"));
-  // asked for as the pointer comes to the button: its page arrives with them
-  const askTemplates = () => void qc.prefetchQuery(templatesOf(ctx.p.id, "issue"));
-  const newIssue = user && (
-    <Link className="btn primary" to={`${ctx.web}/-/issues/new`} onMouseEnter={askTemplates} onFocus={askTemplates}>
-      <Plus size={14} /> {t("new")}
-    </Link>
-  );
-  return (
-    <div className="stack list-page">
-      <ListHead title={t("title")}>{!named && newIssue}</ListHead>
-      <div className="list-toolbar">
-        <FilterTabs
-          label={t("state")}
-          value={state}
-          onChange={(v) => set("state", v === "opened" ? "" : v)}
-          options={[
-            { value: "opened", label: t("tabs.open"), count: q.data?.opened },
-            { value: "closed", label: t("tabs.closed"), count: q.data?.closed },
-            { value: "all", label: t("tabs.all"), count: q.data && q.data.opened + q.data.closed },
-          ]}
-        />
-        <div className="toolbar-end">
-          {(labels.data?.length ?? 0) > 0 && (
-            <Select
-              label={t("filter.label")}
-              value={label}
-              onChange={(v) => set("label", v)}
-              options={[{ value: "", label: t("filter.any_label") }, ...(labels.data ?? []).map((l) => ({ value: l.name, label: l.name }))]}
-              style={{ width: 170 }}
-            />
-          )}
-          {(milestones.data?.length ?? 0) > 0 && (
-            <Select
-              label={t("filter.milestone")}
-              value={milestone}
-              onChange={(v) => set("milestone", v)}
-              // not words: the server's name for issues on none
-              options={[{ value: "", label: t("filter.any_milestone") }, { value: "None", label: t("filter.no_milestone") }, ...(milestones.data ?? []).map((m) => ({ value: m.title, label: m.title }))]}
-              style={{ width: 170 }}
-            />
-          )}
-          <SearchField value={typed} onChange={setTyped} placeholder={t("filter.search")} />
-          {named && newIssue}
-        </div>
-      </div>
-      <Q q={q}>
-        {(d) =>
-          d.issues.length === 0 ? (
-            <Empty>
-              {listed.filtered ? (
-                t("none.match")
-              ) : listed.state === "opened" ? (
-                user ? (
-                  <Trans t={t} i18nKey="none.open_link" components={{ new: <Link to={`${ctx.web}/-/issues/new`} className="strong-link" /> }} />
-                ) : (
-                  t("none.open")
-                )
-              ) : (
-                t(listed.state === "all" ? "none.all" : "none.closed")
-              )}
-            </Empty>
-          ) : (
-            <div className="list rows">
-              {d.issues.map((i) => (
-                <div className="item issue-row" key={i.id}>
-                  <IssueIcon state={i.state} />
-                  <div className="grow" style={{ minWidth: 0 }}>
-                    <div className="row-title wrap">
-                      <Link to={`${ctx.web}/-/issues/${i.iid}`} className="ellipsis">
-                        {i.title}
-                      </Link>
-                      {i.confidential && <ConfidentialMark />}
-                      <LabelLine labels={i.labels} to={labelTo} />
-                    </div>
-                    <div className="row-meta">
-                      <span>#{i.iid}</span>
-                      <span>
-                        {i.state === "closed" && i.closed_at ? (
-                          <Trans t={t} i18nKey="row.closed" values={{ when: ago(i.closed_at) }} components={{ who: <AuthorLink x={i} /> }} />
-                        ) : (
-                          <Trans t={t} i18nKey="row.opened" values={{ when: ago(i.created_at) }} components={{ who: <AuthorLink x={i} /> }} />
-                        )}
-                      </span>
-                      {i.milestone_title && <MilestoneChip web={ctx.web} id={i.milestone_id} title={i.milestone_title} />}
-                      {i.due_date && (
-                        <span className={i.state === "opened" && overdue(i.due_date) ? "error-text nowrap" : "nowrap"} title={t("row.due_title")}>
-                          {t("row.due", { date: day(i.due_date) })}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <PeopleAvatars people={i.assignees} label={t("assignee")} />
-                  {i.notes_count > 0 && (
-                    <span className="row-comments" title={t("row.comments", { count: i.notes_count })}>
-                      <MessageSquare size={14} /> {i.notes_count}
-                    </span>
-                  )}
-                  <span className="row-time" title={moment(i.updated_at)}>
-                    {ago(i.updated_at)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )
-        }
-      </Q>
-      <Pager q={q} page={page} count={q.data?.issues.length} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
-    </div>
-  );
-}
+export { IssueList } from "./IssueList";
 
 export function NewIssue({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation(["issues", "common"]);
@@ -248,7 +113,7 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const qc = useQueryClient();
   const toast = useToast();
   const path = `/projects/${ctx.p.id}/issues/${iid}`;
-  const q = useQuery({ queryKey: ["issue", ctx.p.id, iid], queryFn: () => api.get<S["IssueDetail"]>(path) });
+  const q = useQuery(issueQuery(ctx, iid));
   usePageTitle(q.data && t("page_title", { title: q.data.title, iid }));
   const notes = useQuery({ queryKey: ["issue", ctx.p.id, iid, "notes"], queryFn: () => api.get<S["IssueNoteDto"][]>(`${path}/notes`) });
   useAhead(reactionsOf(path));
@@ -272,85 +137,7 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
     }
   };
   // beside what the issue says; in one column, right under it
-  const facts = (i: S["IssueDetail"]) => (
-    <aside className="mr-aside" aria-label={t("details")}>
-      <section className="mr-facts">
-        <div className="fact">
-          <span className="fact-label">{t("assignees")}</span>
-          <div className="fact-value column">
-            <PeopleList people={i.assignees} />
-            {i.can_assign && (
-              <PeoplePicker projectId={ctx.p.id} label={t("assignees")} selected={i.assignees} onChange={(ids) => update({ assignee_ids: ids })} trigger={<EditPeopleButton />} />
-            )}
-          </div>
-        </div>
-        <div className="fact">
-          <span className="fact-label">{t("labels_title")}</span>
-          <div className="fact-value column">
-            {i.labels.length === 0 ? <span className="muted">{t("no_labels")}</span> : <LabelList labels={i.labels} to={(l) => `${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`} />}
-            {i.can_label && (
-              <LabelPicker
-                projectId={ctx.p.id}
-                manage={`${ctx.web}/-/labels`}
-                value={i.labels.map((l) => l.name)}
-                onChange={(names) => update({ labels: names })}
-                trigger={<EditLabelsButton />}
-              />
-            )}
-          </div>
-        </div>
-        <MilestoneFact ctx={ctx} current={i.milestone_id} title={i.milestone_title} canEdit={i.can_label} onChange={(id) => update({ milestone_id: id })} />
-        {i.merge_requests.length > 0 && (
-          <div className="fact stacked">
-            <span className="fact-label">{t("mrs.title")}</span>
-            <div className="fact-value column related-mrs">
-              {i.merge_requests.map((m) => (
-                <Fragment key={m.iid}>
-                  <Link to={`${ctx.web}/-/merge_requests/${m.iid}`} className="related-mr" title={t(m.closes ? "mrs.closes_hint" : "mrs.mentions_hint")}>
-                    <MrStateMark state={m.state} />
-                    <span className="ellipsis">{m.title}</span>
-                    <span className="faint nowrap">!{m.iid}</span>
-                    {m.closes && <Badge>{t("mrs.closes")}</Badge>}
-                  </Link>
-                  {m.closes && m.state === "merged" && <ReachOf ctx={ctx} of={{ merge_request: m.iid }} />}
-                </Fragment>
-              ))}
-            </div>
-          </div>
-        )}
-        {(i.can_set_confidential || i.confidential) && (
-          <div className="fact">
-            <span className="fact-label">{t("visibility")}</span>
-            <div className="fact-value column">
-              {i.can_set_confidential ? (
-                <Switch checked={i.confidential} onChange={(v) => update({ confidential: v }, t(v ? "made_confidential" : "made_visible"))}>
-                  {t("confidential")}
-                </Switch>
-              ) : (
-                <span>{t("confidential")}</span>
-              )}
-              <span className="muted small">{t(whoSees(i.confidential))}</span>
-            </div>
-          </div>
-        )}
-        <DueDateFact value={i.due_date} open={i.state === "opened"} canEdit={i.can_edit} onChange={(d) => update({ due_date: d })} />
-        <div className="fact">
-          <span className="fact-label">{t("author")}</span>
-          <div className="fact-value">
-            <Avatar name={authorOf(i)} username={i.author_username} />
-            <AuthorLink x={i} name />
-            <ImportedMark x={i} />
-          </div>
-        </div>
-        <div className="fact">
-          <span className="fact-label">{t("created")}</span>
-          <div className="fact-value" title={moment(i.created_at)}>
-            {day(i.created_at)}
-          </div>
-        </div>
-      </section>
-    </aside>
-  );
+  const aside = (i: S["IssueDetail"]) => <IssueAside ctx={ctx} i={i} update={update} />;
   return (
     <Q q={q}>
       {(i) => (
@@ -361,9 +148,10 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                 <StateOf look={issueLook(i.state)} />
                 {i.confidential && <ConfidentialMark />}
                 <span>#{i.iid}</span>
-                <span>
+                <span title={moment(i.created_at)}>
                   <Trans t={t} i18nKey="head.opened" values={{ when: ago(i.created_at) }} components={{ who: <AuthorLink x={i} /> }} />
                 </span>
+                <ImportedMark x={i} />
                 {i.updated_at !== i.created_at && <span>{t("head.updated", { when: ago(i.updated_at) })}</span>}
               </>
             }
@@ -393,15 +181,79 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                   </section>
                 )}
                 <ReactionBar base={path} />
-                {narrow && facts(i)}
+                {narrow && aside(i)}
                 <Q q={notes}>{(list) => <IssueActivity ctx={ctx} i={i} notes={list} labels={labels.data} refresh={refresh} />}</Q>
               </div>
             </div>
-            {!narrow && facts(i)}
+            {!narrow && aside(i)}
           </div>
         </div>
       )}
     </Q>
+  );
+}
+
+/** How far it got, then its details: what the card above them does not say. */
+function IssueAside({ ctx, i, update }: { ctx: Ctx; i: S["IssueDetail"]; update: (body: object, done?: string) => Promise<void> }) {
+  const { t } = useTranslation(["issues", "common"]);
+  const goes = useClosing(ctx, i);
+  const others = i.merge_requests.filter((m) => m.iid !== goes.mr?.iid);
+  return (
+    <aside className="mr-aside" aria-label={t("details")}>
+      <IssuePath ctx={ctx} i={i} goes={goes} onAssign={(ids) => void update({ assignee_ids: ids })} />
+      <section className="mr-facts">
+        <DueDateFact value={i.due_date} open={i.state === "opened"} canEdit={i.can_edit} onChange={(d) => update({ due_date: d })} />
+        <MilestoneFact ctx={ctx} current={i.milestone_id} title={i.milestone_title} canEdit={i.can_label} onChange={(id) => update({ milestone_id: id })} />
+        <div className="fact">
+          <span className="fact-label">{t("labels_title")}</span>
+          <div className="fact-value with-edit">
+            {i.labels.length === 0 ? <span className="muted">{t("no_labels")}</span> : <LabelList labels={i.labels} to={(l) => `${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`} />}
+            {i.can_label && (
+              <LabelPicker
+                projectId={ctx.p.id}
+                manage={`${ctx.web}/-/labels`}
+                value={i.labels.map((l) => l.name)}
+                onChange={(names) => update({ labels: names })}
+                trigger={<EditLabelsButton />}
+              />
+            )}
+          </div>
+        </div>
+        {others.length > 0 && (
+          <div className="fact stacked">
+            <span className="fact-label">{t(goes.mr ? "mrs.others" : "mrs.title")}</span>
+            <div className="fact-value column related-mrs">
+              {others.map((m) => (
+                <Fragment key={m.iid}>
+                  <Link to={`${ctx.web}/-/merge_requests/${m.iid}`} className="related-mr" title={t(m.closes ? "mrs.closes_hint" : "mrs.mentions_hint")}>
+                    <StateMark look={mrLook(m.state, m.draft)} size={14} />
+                    <span className="ellipsis">{m.title}</span>
+                    <span className="faint nowrap">!{m.iid}</span>
+                    {m.closes && <Badge>{t("mrs.closes")}</Badge>}
+                  </Link>
+                  {m.closes && m.state === "merged" && <ReachOf ctx={ctx} of={{ merge_request: m.iid }} />}
+                </Fragment>
+              ))}
+            </div>
+          </div>
+        )}
+        {(i.can_set_confidential || i.confidential) && (
+          <div className="fact">
+            <span className="fact-label">{t("visibility")}</span>
+            <div className="fact-value column">
+              {i.can_set_confidential ? (
+                <Switch checked={i.confidential} onChange={(v) => update({ confidential: v }, t(v ? "made_confidential" : "made_visible"))}>
+                  {t("confidential")}
+                </Switch>
+              ) : (
+                <span>{t("confidential")}</span>
+              )}
+              <span className="muted small">{t(whoSees(i.confidential))}</span>
+            </div>
+          </div>
+        )}
+      </section>
+    </aside>
   );
 }
 
@@ -462,6 +314,7 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
       },
     );
   const { roots, replies } = threadsOf(notes);
+  const isNew = useNews(ctx.p.id, `#${i.iid}`, notes);
   const entries: LogEntry[] = [];
   // one person's changes within a minute: a line for each list they changed (mergeRuns)
   for (const n of mergeRuns(roots)) {
@@ -473,6 +326,7 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
         key: `n${n.id}`,
         icon: ev.icon,
         tone: ev.tone,
+        isNew: isNew(n),
         body: (
           <span>
             <strong>
@@ -490,7 +344,8 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
       key: `n${n.id}`,
       icon: <Avatar name={authorOf(n)} username={n.author_username} />,
       tone: "avatar",
-      body: <IssueThread ctx={ctx} i={i} root={n} replies={replies.get(n.id) ?? []} refresh={refresh} toast={toast} />,
+      isNew: isNew(n),
+      body: <IssueThread ctx={ctx} i={i} root={n} replies={replies.get(n.id) ?? []} isNew={isNew} refresh={refresh} toast={toast} />,
     });
   }
   return (
@@ -534,7 +389,7 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
  * A comment with the replies under it, as a merge request's: Reply opens a box under the last;
  * a reply is as internal as its thread.
  */
-function IssueThread({ ctx, i, root, replies, refresh, toast }: { ctx: Ctx; i: S["IssueDetail"]; root: S["IssueNoteDto"]; replies: S["IssueNoteDto"][]; refresh: () => Promise<unknown>; toast: ReturnType<typeof useToast> }) {
+function IssueThread({ ctx, i, root, replies, isNew, refresh, toast }: { ctx: Ctx; i: S["IssueDetail"]; root: S["IssueNoteDto"]; replies: S["IssueNoteDto"][]; isNew: (n: S["IssueNoteDto"]) => boolean; refresh: () => Promise<unknown>; toast: ReturnType<typeof useToast> }) {
   const { t } = useTranslation(["issues", "common"]);
   const { user } = useSession();
   const [reply, setReply] = useState("");
@@ -555,7 +410,7 @@ function IssueThread({ ctx, i, root, replies, refresh, toast }: { ctx: Ctx; i: S
     <div id={`note_${root.id}`} className={`thread plain ${root.internal ? "internal" : ""}`}>
       <div className="thread-notes">
         {[root, ...replies].map((n) => (
-          <IssueComment key={n.id} ctx={ctx} i={i} n={n} root={root} replies={n.id === root.id ? replies.length : 0} refresh={refresh} toast={toast}>
+          <IssueComment key={n.id} ctx={ctx} i={i} n={n} root={root} replies={n.id === root.id ? replies.length : 0} isNew={n.id !== root.id && !isNew(root) && isNew(n)} refresh={refresh} toast={toast}>
             {user && !open && n === last && (
               <button className="link-btn small" onClick={() => setOpen(true)}>
                 {t("comment.reply")}
@@ -584,7 +439,7 @@ function IssueThread({ ctx, i, root, replies, refresh, toast }: { ctx: Ctx; i: S
 
 /** One comment of a thread: its author edits it; they, or a Maintainer, delete it (the first one with
  *  its replies). `children`: what ends its reactions' line (Reply, under the last). */
-function IssueComment({ ctx, i, n, root, replies, refresh, toast, children }: { ctx: Ctx; i: S["IssueDetail"]; n: S["IssueNoteDto"]; root: S["IssueNoteDto"]; replies: number; refresh: () => Promise<unknown>; toast: ReturnType<typeof useToast>; children?: ReactNode }) {
+function IssueComment({ ctx, i, n, root, replies, isNew, refresh, toast, children }: { ctx: Ctx; i: S["IssueDetail"]; n: S["IssueNoteDto"]; root: S["IssueNoteDto"]; replies: number; isNew?: boolean; refresh: () => Promise<unknown>; toast: ReturnType<typeof useToast>; children?: ReactNode }) {
   const { t } = useTranslation(["issues", "common"]);
   const { user } = useSession();
   const confirm = useConfirm();
@@ -603,6 +458,7 @@ function IssueComment({ ctx, i, n, root, replies, refresh, toast, children }: { 
             <AuthorLink x={n} name />
           </strong>{" "}
           <span className="faint">{ago(n.created_at)}</span>
+          {isNew && <span className="note-new">{t("common:activity.new")}</span>}
           {/* replies to an internal thread are internal too: its tint says so */}
           {n.internal && (n.id === root.id || !root.internal) && <InternalMark />}
           <ImportedMark x={n} />
@@ -660,12 +516,4 @@ function IssueComment({ ctx, i, n, root, replies, refresh, toast, children }: { 
       </div>
     </div>
   );
-}
-
-/** A merge request's state as a small colored icon. */
-function MrStateMark({ state }: { state: string }) {
-  const { t } = useTranslation();
-  if (state === "merged") return <GitMerge size={14} className="mr-mark merged" aria-label={t("state.merged")} />;
-  if (state === "closed") return <GitPullRequestClosed size={14} className="mr-mark closed" aria-label={t("state.closed")} />;
-  return <GitPullRequestArrow size={14} className="mr-mark opened" aria-label={t("state.opened")} />;
 }

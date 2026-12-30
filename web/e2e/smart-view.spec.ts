@@ -613,7 +613,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await expect(drawn.locator(".map-fact")).toHaveText(["May break Dockerimage", "Deletes data"]);
       await expect(box.getByRole("heading")).toHaveText("2 things to check");
       await expect(box).toContainText("Nothing blocks the merge");
-      await expect(box.locator(".checks li.warn")).toHaveText(["May break Dockerimage", "Deletes data"]);
+      await expect(box.locator(".path-notes li")).toHaveText(["May break Dockerimage", "Deletes data"]);
 
       // a row for each thing it reaches. A file that loses something, and the block that uses it
       const rows = drawn.locator(".map-row");
@@ -742,7 +742,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       // asked from the drawing, Pat is a reviewer: it waits for them
       await image.getByRole("button", { name: `Ask @${pat} to review` }).click();
       await expect(page.getByText("Asked to review")).toBeVisible();
-      await expect(fact(/^Reviewers$/)).toContainText(pat);
+      await expect(box.getByRole("heading")).toHaveText(`Waits for ${pat}'s review`);
       await expect(image).toContainText(`Waiting for @${pat}`);
       await expect(image.getByRole("button")).toHaveCount(0);
 
@@ -763,8 +763,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await mapped(await push(2, [{ action: "delete", file_path: migrations[0].file_path }, { action: "update", file_path: migrations[1].file_path, content: init }]), mr.iid);
       await expect(page.locator(".mr-route")).toContainText("3 commits");
       await expect(drawn.locator(".map-fact")).toHaveText(["May break Dockerimage"]);
-      await expect(box.getByRole("heading")).toHaveText("May break Dockerimage");
-      await expect(box).toContainText("Does not block the merge");
+      await expect(box.locator(".path-notes li")).toHaveText(["May break Dockerimage"]);
       await expect(comment).toHaveValue("What of the old image?");
       expect(await page.evaluate(() => (window as any).notReloaded)).toBe(true);
 
