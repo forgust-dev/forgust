@@ -559,6 +559,10 @@ input:autofill {
   color: var(--text-faint);
   opacity: 1;
 }
+/* the example of a field too narrow for it ends in "…" */
+:placeholder-shown {
+  text-overflow: ellipsis;
+}
 input:focus,
 select:focus,
 textarea:focus,
