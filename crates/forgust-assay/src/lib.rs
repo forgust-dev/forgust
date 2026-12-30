@@ -16,6 +16,8 @@
 //! of those [`reads`] picks out, the history) and call [`map_snapshot`]. Forgust's server
 //! makes the [`report`] of a working copy ([`report::report_asked`]) in a process of its own.
 
+#![forbid(unsafe_code)]
+
 mod codeowners;
 mod config;
 mod contracts;

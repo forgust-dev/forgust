@@ -262,6 +262,7 @@ async fn backup_and_restore(pool: sqlx::PgPool) {
     // restore into a brand-new database and repos dir
     let fresh = format!("forgust_restore_{}", std::process::id());
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{fresh}\""))).execute(&pool).await.unwrap();
+    // SAFETY: as above
     unsafe { std::env::set_var("FORGUST_BACKUP_DATABASE_URL", format!("{url_base}/{fresh}")) };
     cfg.storage.repos_dir = Some(srv.tmp.path().join("restored-repos"));
     let storage = forgust_server::app::storage_for(&cfg);

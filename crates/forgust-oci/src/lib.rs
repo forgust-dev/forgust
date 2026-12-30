@@ -4,6 +4,8 @@
 //! auth), manifests and indexes (read within a limit, checked against their
 //! digest), and blobs.
 
+#![forbid(unsafe_code)]
+
 use anyhow::{Context, bail};
 use futures::StreamExt;
 use serde_json::Value;

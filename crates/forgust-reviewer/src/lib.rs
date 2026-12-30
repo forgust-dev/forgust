@@ -6,6 +6,8 @@
 //! server: see the README. Without the `job` feature, only [`report`] (what
 //! the server reads).
 
+#![forbid(unsafe_code)]
+
 pub mod report;
 
 #[cfg(feature = "job")]

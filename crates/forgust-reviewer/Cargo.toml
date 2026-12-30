@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 # the job itself; without it, only the report (what the server reads)
 default = ["job"]

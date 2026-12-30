@@ -9,6 +9,13 @@ license = "MIT"
 repository = "https://github.com/forgust-dev/forgust"
 publish = false
 
+# ANSSI's secure Rust guide (ANSSI-PA-074): nothing leaked without a word, and the reason of each `unsafe`
+# beside it. The crates that need none forbid it (`#![forbid(unsafe_code)]`): all but the server, the
+# runner and its agent, which make system calls.
+[workspace.lints.clippy]
+mem_forget = "warn"
+undocumented_unsafe_blocks = "warn"
+
 [workspace.dependencies]
 forgust-db = { path = "crates/forgust-db" }
 forgust-storage = { path = "crates/forgust-storage" }

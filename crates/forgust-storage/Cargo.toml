@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 forgust-diff = { workspace = true, features = ["schema"] }
 thiserror.workspace = true

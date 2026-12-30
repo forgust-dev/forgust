@@ -9,6 +9,10 @@ publish.workspace = true
 
 # Built static (musl, or glibc with crt-static) and copied into every job:
 # std only, no async runtime, as few dependencies as possible.
+
+[lints]
+workspace = true
+
 [[bin]]
 name = "forgust-runner-agent"
 path = "src/main.rs"

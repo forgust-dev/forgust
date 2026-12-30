@@ -14,6 +14,8 @@
 //! step kind is only sent to a peer that listed its feature in `Hello` or
 //! `Welcome`.
 
+#![forbid(unsafe_code)]
+
 pub mod agent;
 pub mod auth;
 pub mod frame;
