@@ -136,7 +136,7 @@ impl Agent {
         deadline: Deadline,
     ) -> (Ran, files::Written) {
         let Some(dir) = self.job.github_dir.clone().map(PathBuf::from) else {
-            let why = "this runner can't run Docker actions: they need its Docker executor";
+            let why = "this runner can't run Docker actions: they need its Docker or micro-VM executor";
             return (Ran::Invalid(why.into()), files::Written::default());
         };
         let moves = self.github_moves(&dir);

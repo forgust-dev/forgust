@@ -436,28 +436,10 @@ fn chown_tree(path: &Path, uid: u32, gid: u32) -> std::io::Result<()> {
     std::os::unix::fs::lchown(path, Some(uid), Some(gid))
 }
 
-/// SIGKILL every process of session `sid` (the agent's, its steps', and
-/// what they left running: anything but what called `setsid` again),
-/// again while some are left (one may fork as the others die). Blocking.
+/// SIGKILL every process of session `sid`: the agent's, its steps', and
+/// what they left running, anything but what called `setsid` again. Blocking.
 fn kill_session(sid: i32) {
-    for _ in 0..10 {
-        let Ok(procs) = std::fs::read_dir("/proc") else { return };
-        let mut found = false;
-        for p in procs.flatten() {
-            let Some(pid) = p.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
-            if session_of(pid) == Some(sid) {
-                found = true;
-                // SAFETY: kill(2) only sends a signal
-                unsafe {
-                    libc::kill(pid, libc::SIGKILL);
-                }
-            }
-        }
-        if !found {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    crate::kill_where(|pid| session_of(pid) == Some(sid));
 }
 
 /// The session of process `pid`, from `/proc/<pid>/stat`.

@@ -502,6 +502,7 @@ mod tests {
             cache: config::Cache { dir: Some(dir.path().join("cache")), ..config::Cache::default() },
             git: config::Git::default(),
             node_dir: None,
+            microvm: Default::default(),
         };
         let mirrors = Mirrors::new(&cfg).unwrap().unwrap();
         let (tx, _rx) = mpsc::unbounded_channel();

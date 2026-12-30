@@ -23,6 +23,7 @@ mod phases;
 mod step;
 mod transfer;
 mod user;
+mod vm;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -52,6 +53,9 @@ const DRAIN: Duration = Duration::from_secs(2);
 const SETTLE: Duration = Duration::from_secs(60);
 
 fn main() {
+    if vm::is_init() {
+        vm::init();
+    }
     let out = Out(Arc::new(Mutex::new(std::io::stdout())));
     let (tx, rx) = mpsc::channel();
     let tx = Arc::new(tx);
@@ -159,7 +163,7 @@ impl Write for DataOut {
 }
 
 /// An outgoing tar as `transfer.tar` of the job's out directory
-/// ([`agent::OUT_DIR`] unless the executor names another), for the runner
+/// ([`agent::AgentJob::out_dir`]), for the runner
 /// to read out of the environment: root's in a container, so the steps'
 /// user can't read or swap it. Removed when dropped, once the runner
 /// answered.
@@ -909,8 +913,8 @@ impl Agent {
                 let sel = transfer::Selection::union(&groups);
                 // a file the runner reads out of the environment, else data
                 // frames on stdout: nothing went to the runner yet either way
-                let out_dir = PathBuf::from(self.job.out_dir.as_deref().unwrap_or(agent::OUT_DIR));
-                let (file, packed) = match OutFile::pack(&ws, &sel, &out_dir) {
+                let in_file = self.job.out_dir.as_deref().and_then(|d| OutFile::pack(&ws, &sel, Path::new(d)));
+                let (file, packed) = match in_file {
                     Some((f, p)) => (Some(f), Ok(p)),
                     None => (None, transfer::pack(&ws, &sel, &mut DataOut { out: self.out.clone(), buf: Vec::new() })),
                 };
@@ -1177,7 +1181,7 @@ impl Agent {
         }
         if c.lfs {
             script.push(
-                "git lfs version >/dev/null 2>&1 || { echo '`git lfs` isn'\"'\"'t in the runner'\"'\"'s git image: set [docker] git_image to one with git-lfs'; exit 1; }"
+                "git lfs version >/dev/null 2>&1 || { echo '`git lfs` isn'\"'\"'t in the runner'\"'\"'s git image: set git_image to one with git-lfs'; exit 1; }"
                     .into(),
             );
             script.push("git lfs install --local --skip-smudge".into());
@@ -1240,15 +1244,10 @@ impl Agent {
         };
         cmd.stdin(Stdio::null()).stdout(writer).stderr(err_writer).process_group(0);
         if let Some(u) = &self.user {
-            let (uid, gid, groups) = (u.uid, u.gid, u.groups.clone());
+            let user = u.clone();
             // SAFETY: between fork and exec only async-signal-safe calls, on data prepared before
             unsafe {
-                cmd.pre_exec(move || {
-                    if libc::setgroups(groups.len(), groups.as_ptr()) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    Ok(())
-                });
+                cmd.pre_exec(move || user.assume());
             }
         }
         let mut child = match cmd.spawn() {

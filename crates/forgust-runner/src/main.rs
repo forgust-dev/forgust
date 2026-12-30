@@ -103,6 +103,10 @@ async fn main() -> Result<()> {
             let no_engine = cfg.docker.host.is_none()
                 && std::env::var_os("DOCKER_HOST").is_none()
                 && !std::path::Path::new("/var/run/docker.sock").exists();
+            anyhow::ensure!(
+                cfg.microvm.slots == 0 || cfg.docker.slots == 0,
+                "[microvm] and [docker] both run the jobs with an image: set the slots of one of them to 0"
+            );
             if cfg.docker.slots > 0 && no_engine && cfg.shell.slots > 0 {
                 tracing::warn!(
                     "no Docker on this host: only the shell executor runs, jobs with an image go to other runners (`[docker] slots = 0` says so)"
@@ -110,11 +114,14 @@ async fn main() -> Result<()> {
             } else if cfg.docker.slots > 0 {
                 executors.push(Arc::new(docker::DockerExecutor::connect_with(&cfg, shared.clone()).await?));
             }
+            if cfg.microvm.slots > 0 {
+                executors.push(Arc::new(forgust_runner::microvm::MicrovmExecutor::new(&cfg, shared.clone())?));
+            }
             if cfg.shell.slots > 0 {
                 executors.push(Arc::new(forgust_runner::shell::ShellExecutor::new(&cfg, shared)?));
             }
             if executors.is_empty() {
-                tracing::warn!("no executor (docker.slots = 0, shell.slots = 0): every job will be rejected");
+                tracing::warn!("no executor (docker.slots, microvm.slots and shell.slots are 0): every job will be rejected");
             }
             // the first SIGTERM or SIGINT drains, a second one stops the jobs
             let signals = signals();

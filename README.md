@@ -147,6 +147,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Jobs start in containers the runner started ahead for their image, and check out from its mirror of the repository
 - A runner's page shows its machine's processors, memory and disks, what its caches are and whose, the step of each job it runs, and what to look at (a disk nearly full, an old release)
 - Jobs without an image run on the machine itself, where there is no Docker: one command makes it a runner
+- Or each job in a virtual machine of its own, with its services, Docker actions and a Docker of its own (experimental, Linux x86_64 with KVM)
 - Live logs, artifacts, caches, test and coverage reports
 - Where the time went: a job's, step by step, and a pipeline's jobs on one clock
 - Schedules, with what each did in the last week and will do in the next, and environments: what runs in each, how far behind the default branch it is, and what the next deployment brings, breaking changes first

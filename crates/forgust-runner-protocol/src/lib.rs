@@ -23,6 +23,7 @@ pub mod message;
 pub mod paths;
 pub mod register;
 pub mod transfer;
+pub mod vm;
 
 pub use frame::{FrameError, LogFrame, LogFrameRef};
 pub use job::{Job, JobId};

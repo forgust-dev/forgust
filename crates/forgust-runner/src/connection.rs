@@ -759,7 +759,7 @@ fn hello(cfg: &Config, jobs: &Jobs) -> Hello {
         runner_id: cfg.runner_id,
         runner_version: crate::VERSION.to_owned(),
         name: cfg.name.clone(),
-        platform: Platform::current(),
+        platform: Platform { kvm: executors.iter().any(|e| e.kind == ExecutorKind::MicroVm), ..Platform::current() },
         executors,
         host: jobs.host_usage(),
         features: vec![forgust_runner_protocol::message::FEATURE_IMAGE_OPTIONS.to_owned()],

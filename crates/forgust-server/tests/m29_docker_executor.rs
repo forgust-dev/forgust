@@ -1108,6 +1108,16 @@ async fn start_runner(
     let cfg = RunnerConfig::load(&cfg_path).unwrap();
     let executor: Arc<dyn forgust_runner::executor::Executor> =
         Arc::new(forgust_runner::docker::DockerExecutor::connect(&cfg).await.unwrap());
+    run_runner(srv, runner_id, cfg, executor).await
+}
+
+/// The runner of `cfg` with `executor`, connected: stop it with the sender, then await the task.
+async fn run_runner(
+    srv: &TestServer,
+    runner_id: i64,
+    cfg: RunnerConfig,
+    executor: Arc<dyn forgust_runner::executor::Executor>,
+) -> (tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<anyhow::Result<()>>) {
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let runner = tokio::spawn(forgust_runner::connection::run_with(cfg, Some(executor), async {
         let _ = stopped.await;
@@ -1392,19 +1402,37 @@ async fn docker_actions_are_built_from_their_dockerfile(pool: sqlx::PgPool) {
     let dir = tempfile::tempdir().unwrap();
     let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, true).await;
     let (alpine, pinned, digest) = pinned_alpine().await;
-    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
     let kept = format!("label=dev.forgust.action.runner={runner_id}");
     for old in engine(&["images", "-q", "--filter", &kept]).await.1.lines() {
         engine(&["rmi", "-f", old]).await;
     }
 
+    dockerfile_actions(&srv, &owner, project, runner_id, (&alpine, &pinned, &digest)).await;
+
+    // the repository's image stays for later jobs, the local one went with its job
+    let label = format!("{LABEL_RUNNER}={runner_id}");
+    eventually("the local image to go", Duration::from_secs(30), || async {
+        engine(&["images", "-q", "--filter", &format!("label={label}")]).await.1.is_empty().then_some(())
+    })
+    .await;
+    let images = engine(&["images", "-q", "--filter", &kept]).await.1;
+    assert_eq!(images.lines().count(), 1, "{images}");
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+    engine(&["rmi", "-f", images.trim()]).await;
+}
+
+/// The jobs of [`docker_actions_are_built_from_their_dockerfile`], on
+/// whichever executor `runner_id` has.
+async fn dockerfile_actions(srv: &TestServer, owner: &Client, project: i64, runner_id: i64, (alpine, pinned, digest): (&str, &str, &str)) {
+    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
     let dockerfile = format!("FROM {alpine}\nCOPY greet.sh /greet.sh\nENTRYPOINT [\"sh\", \"/greet.sh\"]\n");
     let greet = "echo \"hello $1 in $PWD on $(cat /etc/alpine-release)\"\necho \"said=hello $1\" >> \"$GITHUB_OUTPUT\"\n";
     let action = "inputs: { who: { default: world } }\nruns: { using: docker, image: Dockerfile, args: [\"${{ inputs.who }}\"] }\n";
-    action_repo(&srv, &owner, "acme-greet", &[("action.yml", action), ("Dockerfile", &dockerfile), ("greet.sh", greet)], &[]).await;
+    action_repo(srv, owner, "acme-greet", &[("action.yml", action), ("Dockerfile", &dockerfile), ("greet.sh", greet)], &[]).await;
     let escape = "runs: { using: docker, image: ctx/passwd }\n";
     // the server drops absolute links, not relative ones that climb out
-    action_repo(&srv, &owner, "acme-escape", &[("action.yml", escape)], &[("ctx", &format!("{}etc", "../".repeat(16)))]).await;
+    action_repo(srv, owner, "acme-escape", &[("action.yml", escape)], &[("ctx", &format!("{}etc", "../".repeat(16)))]).await;
 
     let local = "runs: { using: docker, image: Dockerfile }\n";
     // the build's output is the step's: masked
@@ -1456,20 +1484,19 @@ jobs:
     commit_file(&work, ".github/wrap/action.yml", &wrap, "wrap").await;
     commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
     must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
-    let builds = pipeline_ended(&srv, project, 1, 3).await;
+    let builds = pipeline_ended(srv, project, 1, 3).await;
     let log_of = |name: &str| {
         let b = builds.iter().find(|b| b.name == name).unwrap();
         (b.id, b.status.clone())
     };
     let (a, a_status) = log_of("a");
     let (b, b_status) = log_of("b");
-    let trace = |id: i64| {
-        let owner = &owner;
-        async move { plain_log(owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await["content"].as_str().unwrap()) }
+    let trace = |id: i64| async move {
+        plain_log(owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await["content"].as_str().unwrap())
     };
     let (a_log, b_log) = (trace(a).await, trace(b).await);
     assert_eq!((a_status.as_str(), b_status.as_str()), ("success", "success"), "{a_log}\n{b_log}");
-    let release = engine(&["run", "--rm", &alpine, "cat", "/etc/alpine-release"]).await.1;
+    let release = alpine.rsplit(':').next().unwrap();
     assert!(a_log.contains(&format!("hello a in /github/workspace on {release}")), "{a_log}");
     assert!(a_log.contains("a got hello a"), "{a_log}");
     // `.dockerignore` kept `secret.txt` out of the image; the token in the build's output is masked
@@ -1499,18 +1526,6 @@ jobs:
         nested,
         Some(json!({ "reference": format!("docker://{pinned}"), "digest": digest, "kind": "action", "url": null, "nested": true }))
     );
-
-    // the repository's image stays for later jobs, the local one went with its job
-    let label = format!("{LABEL_RUNNER}={runner_id}");
-    eventually("the local image to go", Duration::from_secs(30), || async {
-        engine(&["images", "-q", "--filter", &format!("label={label}")]).await.1.is_empty().then_some(())
-    })
-    .await;
-    let images = engine(&["images", "-q", "--filter", &kept]).await.1;
-    assert_eq!(images.lines().count(), 1, "{images}");
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
-    engine(&["rmi", "-f", images.trim()]).await;
 }
 
 /// A job's log, as the log view shows it.
@@ -1818,6 +1833,158 @@ impl Drop for Container {
     fn drop(&mut self) {
         let _ = std::process::Command::new(cli()).args(["rm", "-f", &self.0]).output();
     }
+}
+
+/// The server of a micro-VM test, and the folder of `guest/Dockerfile`'s output;
+/// None without `FORGUST_TEST_MICROVM`. VMs don't reach the host's loopback:
+/// it listens on `FORGUST_TEST_HOST_ADDRESS` (Docker's bridge by default).
+async fn vm_server(pool: sqlx::PgPool) -> Option<(TestServer, std::ffi::OsString)> {
+    let Some(parts) = std::env::var_os("FORGUST_TEST_MICROVM") else {
+        eprintln!("skipped: set FORGUST_TEST_MICROVM to run jobs in micro-VMs");
+        return None;
+    };
+    let srv = TestServer::start_with(pool, |c| {
+        let host = env("FORGUST_TEST_HOST_ADDRESS", "172.17.0.1");
+        // off the loopback, a runner takes nothing but TLS
+        c.server.runner_tls_url = format!("https://{host}:{{port}}");
+        c.server.listen = format!("{host}:{{port}}");
+        c.ci.actions_default = "self:alice".into();
+    })
+    .await;
+    Some((srv, parts))
+}
+
+/// The real runner with its micro-VM executor, as [`start_runner`].
+async fn start_vm_runner(
+    srv: &TestServer,
+    runner_id: i64,
+    token: &str,
+    parts: &std::ffi::OsStr,
+    dir: &std::path::Path,
+) -> (tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<anyhow::Result<()>>) {
+    let node = test_node_dir(dir).expect("Node: FORGUST_TEST_NODE_DIR, or `node` on PATH");
+    let cfg_path = dir.join("config.toml");
+    let mut cfg = forgust_runner::register::register(&cfg_path, &srv.state.cfg.runner_url().0, token, None).await.unwrap();
+    cfg.docker.slots = 0;
+    cfg.microvm.slots = 2;
+    cfg.microvm.bin_dir = Some(parts.into());
+    cfg.microvm.dir = Some(dir.join("vm"));
+    cfg.microvm.agent = Some(tokio::task::spawn_blocking(step_agent).await.unwrap());
+    cfg.microvm.memory_mb = 1024;
+    cfg.microvm.disk_gb = 4;
+    cfg.microvm.git_image = Some(env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm"));
+    cfg.cache.dir = Some(dir.join("cache"));
+    cfg.node_dir = Some(node);
+    cfg.save(&cfg_path).unwrap();
+    let cfg = RunnerConfig::load(&cfg_path).unwrap();
+    let shared = forgust_runner::agent_session::Shared::new(&cfg).unwrap();
+    let executor: Arc<dyn forgust_runner::executor::Executor> =
+        Arc::new(forgust_runner::microvm::MicrovmExecutor::new(&cfg, shared).unwrap());
+    run_runner(srv, runner_id, cfg, executor).await
+}
+
+/// Docker actions in micro-VMs: what [`docker_actions_are_built_from_their_dockerfile`]
+/// checks, then one with the job's service in reach of it and of its build.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn docker_actions_run_in_micro_vms(pool: sqlx::PgPool) {
+    let Some((srv, parts)) = vm_server(pool).await else { return };
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "vm").await;
+    let dir = tempfile::tempdir_in(&parts).unwrap();
+    let (stop, runner) = start_vm_runner(&srv, runner_id, &token, &parts, dir.path()).await;
+    let (alpine, pinned, digest) = pinned_alpine().await;
+    dockerfile_actions(&srv, &owner, project, runner_id, (&alpine, &pinned, &digest)).await;
+
+    let service_image = env("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
+    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let work = srv.work_dir("app");
+    let dockerfile = format!(
+        "FROM {service_image}\nRUN echo \"build: $(valkey-cli -h db ping)\"\nENTRYPOINT [\"sh\", \"-c\", \"echo run: $(valkey-cli -h db ping); id -u > by.txt\"]\n"
+    );
+    let workflow = format!(
+        "on: push\njobs:\n  s:\n    image: \"{git_image}\"\n    services: {{ db: {{ image: \"{service_image}\", health: {{ cmd: valkey-cli ping }} }} }}\n    steps:\n      - uses: ./.github/local\n      - uses: ./.github/local\n      - run: echo \"by=$(cat by.txt)\"\n"
+    );
+    commit_file(&work, ".github/local/Dockerfile", &dockerfile, "local").await;
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let builds = pipeline_ended(&srv, project, 2, 1).await;
+    let log = job_log(&owner, project, builds[0].id).await;
+    assert_eq!(builds[0].status, "success", "{log}");
+    assert!(log.contains("build: PONG") && log.contains("by=0"), "{log}");
+    // built once in the job, run twice
+    assert_eq!(log.matches("Building the action's image").count(), 1, "{log}");
+    assert_eq!(log.matches("run: PONG").count(), 2, "{log}");
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// The micro-VM executor with this server: a checkout from the runner's
+/// mirror, a service by its name, a JavaScript action, and artifacts and a
+/// cache from one job's VM to the next one's.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn jobs_run_in_micro_vms(pool: sqlx::PgPool) {
+    let Some((srv, parts)) = vm_server(pool).await else { return };
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "vm").await;
+    hello_action(&srv, &owner).await;
+
+    // disks are sparse files: not on a tmpfs
+    let dir = tempfile::tempdir_in(&parts).unwrap();
+    let (stop, runner) = start_vm_runner(&srv, runner_id, &token, &parts, dir.path()).await;
+
+    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let service_image = env("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
+    let workflow = format!(
+        r#"on: push
+jobs:
+  produce:
+    image: "{git_image}"
+    cache: {{ key: deps, paths: [deps] }}
+    steps:
+      - run: cat README && echo "dirty=$(git status --porcelain | wc -l)" && uname -r
+      - id: h
+        uses: actions/hello@v1
+        with: {{ who: vm }}
+      - run: mkdir -p out deps && echo "built ${{{{ steps.h.outputs.loud }}}}" > out/app && echo cached > deps/x
+    artifacts: {{ paths: [out] }}
+  consume:
+    needs: [produce]
+    image: "{service_image}" # without git
+    cache: {{ key: deps, paths: [deps], policy: pull }}
+    services:
+      db:
+        image: "{service_image}"
+        health: {{ cmd: valkey-cli ping, interval: 1s, retries: 20 }}
+    steps:
+      - run: cat README out/app deps/x && valkey-cli -h db ping
+"#
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, "README", "hello from the repo\n", "readme").await;
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let builds = pipeline_ended(&srv, project, 1, 2).await;
+    for (name, wants) in [
+        (
+            "produce",
+            &["came from the runner's mirror", "hello from the repo", "dirty=0", "hello vm on v", "Uploaded artifacts: 1 file"][..],
+        ),
+        (
+            "consume",
+            &["Service db is healthy", "checking out in the runner's git image", "hello from the repo", "built VM!", "cached", "PONG"],
+        ),
+    ] {
+        let b = builds.iter().find(|b| b.name == name).unwrap();
+        let log = job_log(&owner, project, b.id).await;
+        eprintln!("{log}");
+        assert_eq!(b.status, "success", "{name}: {log}");
+        for want in wants {
+            assert!(log.contains(want), "{name}: no `{want}` in {log}");
+        }
+    }
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
 }
 
 /// The shell executor as it runs in production: the real `forgust-runner`,

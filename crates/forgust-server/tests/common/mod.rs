@@ -47,6 +47,8 @@ impl TestServer {
         base.server.static_dir = tmp.path().join("no-web");
         base.server.hooks_exe = Some(PathBuf::from(env!("CARGO_BIN_EXE_forgust")));
         base.telemetry.metrics = false;
+        // a test may change the address
+        base.server.listen = "127.0.0.1:{port}".into();
         // emails are kept in memory (`state.mailer.sent()`)
         base.email.smtp_url = "memory:".into();
         // never ask GitHub for releases: a test that wants it serves its own
@@ -61,10 +63,10 @@ impl TestServer {
         for attempt in 1.. {
             let port = free_port();
             let mut cfg = base.clone();
-            cfg.server.listen = format!("127.0.0.1:{port}");
+            cfg.server.listen = cfg.server.listen.replace("{port}", &port.to_string());
             cfg.server.runner_tls_url = cfg.server.runner_tls_url.replace("{port}", &port.to_string());
             if cfg.server.external_url.is_empty() {
-                cfg.server.external_url = format!("http://127.0.0.1:{port}");
+                cfg.server.external_url = format!("http://{}", cfg.server.listen);
             }
             let state = app::build_state(cfg, pool.clone(), None).await.unwrap();
             match app::start(state.clone()).await {

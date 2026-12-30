@@ -199,6 +199,76 @@ jobs:
           cargo test -p forgust-server --test m1_repos --test m2_browse --test m3_merge_requests
           --test m20_mirrors --test m27_forgust_runner
 
+  forgust-runner-microvm:
+    # Its micro-VM executor: the VMs' own tests, then whole pipelines with a
+    # server (m29). These machines have KVM. The guest's kernel takes minutes
+    # to build: from the cache unless `guest/` changed.
+    name: forgust-runner (micro-VM)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: forgust
+          POSTGRES_PASSWORD: forgust
+          POSTGRES_DB: forgust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U forgust" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://forgust:forgust@127.0.0.1:5432/forgust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: guest
+        with:
+          path: ${{ runner.temp }}/microvm
+          key: microvm-guest-${{ hashFiles('crates/forgust-runner/guest/**') }}
+      - name: The guest's kernel, Cloud Hypervisor and pasta
+        if: steps.guest.outputs.cache-hit != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: crates/forgust-runner/guest
+          outputs: type=local,dest=${{ runner.temp }}/microvm
+      # what was built alone: the next step adds the agent
+      - if: steps.guest.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/microvm
+          key: ${{ steps.guest.outputs.cache-primary-key }}
+      - name: KVM and user namespaces for this user, Node and the static agent
+        run: |
+          sudo chmod 666 /dev/kvm /dev/net/tun
+          # Ubuntu's AppArmor keeps them from programs without a profile
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker buildx build -q -f crates/forgust-runner/Dockerfile --target node-dir --output "type=local,dest=$RUNNER_TEMP/node" .
+          RUSTFLAGS="-C target-feature=+crt-static" cargo build -p forgust-runner-agent --target x86_64-unknown-linux-gnu --target-dir target/static
+          cp target/static/x86_64-unknown-linux-gnu/debug/forgust-runner-agent "$RUNNER_TEMP/microvm/"
+          {
+            echo "FORGUST_TEST_MICROVM=$RUNNER_TEMP/microvm"
+            echo "FORGUST_TEST_AGENT=$RUNNER_TEMP/microvm/forgust-runner-agent"
+            echo "FORGUST_TEST_NODE_DIR=$RUNNER_TEMP/node"
+          } >> "$GITHUB_ENV"
+      - name: The VMs
+        # in a cgroup of their own to share out, as a service has with `Delegate=yes`
+        # (cargo by its path: systemd-run looks it up in sudo's PATH, not in the unit's)
+        run: |
+          sudo systemd-run --pipe --wait --quiet --property=Delegate=yes --uid="$(id -u)" --gid="$(id -g)" \
+            --working-directory="$PWD" --setenv=PATH="$PATH" --setenv=HOME="$HOME" --setenv=CARGO_PROFILE_DEV_DEBUG="$CARGO_PROFILE_DEV_DEBUG" \
+            --setenv=FORGUST_TEST_MICROVM="$FORGUST_TEST_MICROVM" --setenv=FORGUST_TEST_CGROUP=1 \
+            "$(command -v cargo)" test -p forgust-runner --lib microvm -- --ignored --test-threads=2
+      - name: Pipelines in them
+        run: cargo test -p forgust-server --test m29_docker_executor micro_vms -- --nocapture --test-threads=2
+
   forgust-runner:
     # Forgust's own runner, Docker executor, end to end (m29): a real engine, the
     # step agent built static, a service with its health check, checkout, a

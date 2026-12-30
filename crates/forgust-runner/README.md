@@ -96,6 +96,17 @@ pull_policy = "if-not-present"   # or "always", "never"; jobs may choose their o
 # dir = "builds"            # jobs' directories, next to the config
 # agent = "/usr/local/bin/forgust-runner-agent"       # else next to forgust-runner
 
+[microvm]                   # jobs with an image, each in a virtual machine; off by default (experimental)
+# slots = 2                 # jobs at once; 0 (the default) turns it off; needs [docker] slots = 0
+# cpus = 2                  # of each VM
+# memory_mb = 4096          # of each VM
+# disk_gb = 20              # the most a job may write
+# bin_dir = "/usr/local/lib/forgust-runner-microvm"   # cloud-hypervisor, pasta, vmlinux
+# dir = "microvm"           # the images' disks and the jobs', next to the config
+# builder_image = "docker.io/moby/buildkit:v0.35.2@sha256:…"   # builds Docker actions' Dockerfiles
+# git_image = "ghcr.io/forgust-dev/forgust-runner:0.17.0"   # as [docker]'s
+# agent = "/usr/local/bin/forgust-runner-agent"       # static; else next to forgust-runner
+
 [cache]                     # jobs' `cache:`; these are the defaults
 # dir = "cache"             # next to the config
 # max_size_mb = 20480       # with functions and actions; past this, the least recently used go
@@ -314,6 +325,61 @@ URL. An https URL covers them all.
   local actions' images) is removed when it ends. All of it carries the
   `dev.forgust.runner` and `dev.forgust.job` labels, so what a crash left
   behind is removed when the runner starts again.
+
+## Micro-VM executor
+
+**Experimental.** Its files are a release's
+`forgust-runner-microvm-<version>-linux-x86_64.tar.gz`, unpacked in `/usr/local`
+(or [built](guest/README.md)). Each job with an image runs in a virtual
+machine of its own (Cloud Hypervisor on KVM), with its own kernel, instead of
+a container.
+
+- **The host:** x86_64 Linux 6.8 or later, `/dev/kvm` and `/dev/net/tun` open
+  to the runner's user (usually through the `kvm` group), unprivileged user
+  namespaces, `ip` and `mke2fs`. The runner is **not** root. It says at
+  start-up what is missing.
+- **Images** are pulled by the runner, without an engine, and unpacked by a VM
+  into a disk kept per digest; one unused for `[cache] max_age_days` goes when
+  the runner starts or makes another (`max_size_mb` doesn't count them). File
+  capabilities are not kept.
+- **The network** is `pasta`'s: a job reaches what the host reaches, but not
+  what listens on the host's loopback.
+- **Services** run in the job's VM, each in namespaces and at an address of
+  its own: the job reaches them by name, on any port, 20 at most.
+- **Docker actions** run in the job's VM too. A Dockerfile is built by BuildKit
+  (`builder_image`, pulled the first time): a local action's in the job's VM,
+  a repository's in a VM of its own, and its image is kept for later jobs.
+- **Checkout** in an image without git runs in `git_image`, in the job's VM, as
+  the Docker executor does.
+- **Docker in the job** is a service, which needs no privilege of the host's:
+
+  ```yaml
+  image: docker:29-cli
+  services:
+    docker:
+      image: docker:29-dind
+      env: { DOCKER_TLS_CERTDIR: "" }
+      health: { cmd: docker info }
+  env: { DOCKER_HOST: tcp://docker:2375 }
+  ```
+
+- **As a service** of systemd, for a user of its own (`install` makes the shell
+  executor's, which is root's). `Delegate=yes` lets it give each VM a cgroup,
+  which limits the VMM and pasta too; without, the guest's CPUs and memory
+  still are its VM's:
+
+  ```ini
+  [Service]
+  User=forgust-runner
+  SupplementaryGroups=kvm
+  Delegate=yes
+  ExecStart=/usr/local/bin/forgust-runner run
+  Restart=on-failure
+  TimeoutStopSec=3600
+  KillMode=mixed
+  ```
+
+- **Not there yet:** snapshots (every job boots its VM), arm64.
 
 ## Shell executor
 
