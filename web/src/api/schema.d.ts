@@ -2879,7 +2879,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The open issues by whose turn it is: the ones that wait for the viewer, for others, and those nobody is on yet (the first ten of each, or a page of one), each with the merge request that closes it and what that one waits for. */
+        /** The open issues by whose turn it is: the ones that wait for the viewer, for others, and those nobody is on yet (the first ten of each; `group` has all of one, page by page), each with the merge request that closes it and what that one waits for. */
         get: operations["issues"];
         put?: never;
         post?: never;
@@ -3859,7 +3859,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The open merge requests by whose turn it is: the ones that wait for the viewer, for others, for nobody, and the drafts (the first ten of each, or a page of one), each with what is left to do next. */
+        /** The open merge requests by whose turn it is: the ones that wait for the viewer, for others, for nobody, and the drafts (the first ten of each; `group` has all of one, page by page), each with what is left to do next. */
         get: operations["merge_requests"];
         put?: never;
         post?: never;
@@ -19467,7 +19467,7 @@ export interface operations {
                 label?: string;
                 /** @description A milestone's title, `None` (none set) or `Any`. */
                 milestone?: string;
-                /** @description The rows of this group alone, a page at a time, in place of the first ten of each. */
+                /** @description The rows of this group a page at a time, in place of its first ten. */
                 group?: components["schemas"]["Group"];
                 /** @description Page of `group`, from 1. */
                 page?: number;
@@ -20835,7 +20835,7 @@ export interface operations {
                 label?: string;
                 /** @description A milestone's title, `None` (none set) or `Any`. */
                 milestone?: string;
-                /** @description The rows of this group alone, a page at a time, in place of the first ten of each. */
+                /** @description The rows of this group a page at a time, in place of its first ten. */
                 group?: components["schemas"]["Group"];
                 /** @description Page of `group`, from 1. */
                 page?: number;

@@ -20,7 +20,7 @@ import { RecentBranchBanner, StackChip } from "./MrStack";
 import type { MrSmart } from "./mrSmart";
 import { useMrLines } from "./mrQueries";
 import type { Ctx } from "./Project";
-import { GROUP_PAGE, NextStep, RowComments, TurnGroups, assignedTo, groupIn, plainTitle, useHeld, useTurnsLive, whyYours, type Around, type Grouped, type TurnGroup } from "./turns";
+import { GROUP_PAGE, NextStep, RowComments, TurnGroups, assignedTo, groupIn, plainTitle, rowsOf, useHeld, useTurnsLive, whyYours, type Around, type Grouped, type TurnGroup } from "./turns";
 
 type Listed = "opened" | "merged" | "closed" | "all";
 /** One of the list; an open one with whose turn it is, but among those of every state. */
@@ -56,7 +56,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   });
   const listed = useListed(q, { state, term, picked: !!label || !!milestone, group });
   const { shown, around } = useHeld<Mr>({ ...q, data: q.data?.turns }, JSON.stringify(asked));
-  const all = shown ? [shown.yours, shown.others, shown.nobody, shown.drafts].flatMap((g) => g?.rows ?? none) : (q.data?.rows ?? none);
+  const all = shown ? rowsOf(shown, listed.group) : (q.data?.rows ?? none);
   const { lines, waiting } = useMrLines(ctx, all);
   useTurnsLive(pid, "mrs");
   const counts = useQuery({

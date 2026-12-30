@@ -143,6 +143,38 @@ test("an issue: taken from the list, its branch, its merge request, then the boa
   }
 });
 
+test("an issue taken stays where it is listed; one that somebody else took meanwhile stays theirs", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "taken", { "README.md": "# Taken\n" });
+  const ann = await colleague(page, project, "ann");
+  try {
+    const issue = async (title: string): Promise<number> => (await api("post", `/projects/${project.id}/issues`, { title })).iid;
+    const total = await issue("The total is off");
+    await issue("The cart forgets");
+    // a group alone, page by page, as a long one is read
+    await page.goto(`${web}/-/issues?search=the&show=nobody`);
+    const rows = page.locator(".issue-row");
+    const row = (title: string) => rows.filter({ hasText: title });
+    await expect(rows).toHaveText([/The cart forgets/, /The total is off/]);
+    await ann.api("put", `/projects/${project.id}/issues/${total}`, { assignee_ids: [ann.id] });
+    await row("The total is off").getByRole("button", { name: "Take it" }).click();
+    await expect(page.locator(".toast.error")).toContainText(`#${total} is already assigned to ${ann.username}`);
+    await expect(row("The total is off").locator(".turn-next")).toHaveText("No merge request yet");
+    expect((await api("get", `/projects/${project.id}/issues/${total}`)).assignees.map((a: { id: number }) => a.id)).toEqual([ann.id]);
+    // mine, with what comes next: neither left its place
+    await row("The cart forgets").getByRole("button", { name: "Take it" }).click();
+    await expect(row("The cart forgets").getByRole("button", { name: "Create a branch" })).toBeVisible();
+    await expect(rows).toHaveText([/The cart forgets/, /The total is off/]);
+    // back to all of them, what is searched is still
+    await page.getByRole("link", { name: "All open issues" }).click();
+    await expect(page).toHaveURL(/\/issues\?search=the$/);
+    await expect(group(page, "Waiting for you").locator(".issue-row")).toHaveText([/The cart forgets/]);
+    await expect(group(page, "Waiting for others").locator(".issue-row")).toHaveText([/The total is off/]);
+  } finally {
+    await remove();
+    await ann.remove();
+  }
+});
+
 test("a merge request says what is new since the last visit, folds what is settled, and is answered at the end of its changes", async ({ page }) => {
   const { project, web, remove } = await freshProject(page, "news", { "README.md": "# News\n" });
   const ann = await colleague(page, project, "ann");

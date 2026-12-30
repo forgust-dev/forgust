@@ -18,7 +18,7 @@ import { IssueBoard } from "./IssueBoard";
 import { DueFact, IssueNext, OnIt, onIt, type Issue } from "./issueNext";
 import { useMilestones } from "./Milestones";
 import type { Ctx } from "./Project";
-import { GROUP_PAGE, RowComments, TurnGroups, assignedTo, groupIn, useHeld, useTurnsLive, type Around, type Grouped } from "./turns";
+import { GROUP_PAGE, RowComments, TurnGroups, assignedTo, groupIn, rowsOf, useHeld, useTurnsLive, type Around, type Grouped } from "./turns";
 
 type State = "opened" | "closed" | "all";
 type View = "list" | "board";
@@ -143,8 +143,8 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
       <Q q={q}>
         {(d) => {
           if (d.board) return <IssueBoard ctx={ctx} d={d.board} filters={filters} />;
-          const rows = d.rows ?? [];
-          if (shown ? !Object.values(shown).some((g) => g.rows.length) : !rows.length)
+          const rows = shown ? rowsOf(shown, listed.group) : (d.rows ?? []);
+          if (!rows.length)
             return (
               <Empty>
                 {listed.filtered ? (

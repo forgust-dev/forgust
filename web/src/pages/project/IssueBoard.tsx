@@ -10,7 +10,7 @@ import { LabelLine } from "../../components/labels";
 import { ConfidentialMark } from "../../components/ui";
 import { BranchChip, DueFact, MrNumber, OnIt, onIt, type Issue } from "./issueNext";
 import type { Ctx } from "./Project";
-import { Said, Waits } from "./turns";
+import { Said, Waits, listWith } from "./turns";
 
 /** The cards of a column at first (the server's own count), then once more are asked for. */
 const MORE = 100;
@@ -43,7 +43,7 @@ export function IssueBoard({ ctx, d: first, filters }: { ctx: Ctx; d: S["IssueBo
         {left > 0 &&
           (c.issues.length >= MORE ? (
             <p className="turn-col-none">
-              <Trans t={t} i18nKey="board.left" count={left} components={{ list: <Link to="?view=list" /> }} />
+              <Trans t={t} i18nKey="board.left" count={left} components={{ list: <Link to={listWith({ view: "list" })} /> }} />
             </p>
           ) : (
             <button type="button" className="btn small ghost" disabled={whole.includes(key)} aria-busy={whole.includes(key)} onClick={() => setWhole((w) => [...w, key])}>
@@ -69,22 +69,22 @@ export function IssueBoard({ ctx, d: first, filters }: { ctx: Ctx; d: S["IssueBo
   return (
     <div className="turn-board">
       <div className="turn-cols" style={{ "--cols": 2 + (first.in_review ? 1 : 0) + (first.merged ? 1 : 0) } as CSSProperties}>
-      {column("nobody", (d) => d.nobody, t("group.nobody"), open)}
-      {column("in_progress", (d) => d.in_progress, t("board.in_progress"), open)}
-      {column("in_review", (d) => d.in_review, t("board.in_review"), open)}
-      {column(
-        "merged",
-        (d) => d.merged,
-        t("board.merged"),
-        (i: S["MergedIssue"]) => (
-          <IssueCard key={i.id} ctx={ctx} i={i} who={i.assignees[0] ?? i.merged_by_author}>
-            <MrNumber ctx={ctx} iid={i.merged_by} title={i.merged_by_title} icon={<GitMerge size={13} className="ic-merged" aria-hidden />} />
-            {/* not released yet: its column says so */}
-            {(i.environment || until === "production") && <Said>{i.environment ? t("board.in", { name: i.environment }) : t("board.not_deployed")}</Said>}
-          </IssueCard>
-        ),
-        until && t(`board.until_${until}`),
-      )}
+        {column("nobody", (d) => d.nobody, t("group.nobody"), open)}
+        {column("in_progress", (d) => d.in_progress, t("board.in_progress"), open)}
+        {column("in_review", (d) => d.in_review, t("board.in_review"), open)}
+        {column(
+          "merged",
+          (d) => d.merged,
+          t("board.merged"),
+          (i: S["MergedIssue"]) => (
+            <IssueCard key={i.id} ctx={ctx} i={i} who={i.assignees[0] ?? i.merged_by_author}>
+              <MrNumber ctx={ctx} iid={i.merged_by} title={i.merged_by_title} icon={<GitMerge size={13} className="ic-merged" aria-hidden />} />
+              {/* not released yet: its column says so */}
+              {(i.environment || until === "production") && <Said>{i.environment ? t("board.in", { name: i.environment }) : t("board.not_deployed")}</Said>}
+            </IssueCard>
+          ),
+          until && t(`board.until_${until}`),
+        )}
       </div>
     </div>
   );

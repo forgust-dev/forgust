@@ -2078,9 +2078,12 @@ async fn whose_turn_it_is_on_each_merge_request(pool: sqlx::PgPool) {
     assert_eq!(status["reasons"], json!([{ "kind": "merge_rule", "branch": "main", "may": "maintainers" }]));
     assert_eq!(status["blockers"].as_array().unwrap().len(), 1);
 
-    // a page of one group: its rows alone, every total
+    // a page of one group, and the first of the others: what leaves it from there goes to them
     let page = owner.ok_get(&format!("{route}?group=others&per_page=2&page=2")).await;
-    assert_eq!(groups(&page, GROUPS, "merge_requests"), [(2, vec![]), (3, vec![alone]), (1, vec![]), (1, vec![])]);
+    assert_eq!(
+        groups(&page, GROUPS, "merge_requests"),
+        [(2, vec![ready, asked]), (3, vec![alone]), (1, vec![bot]), (1, vec![draft])]
+    );
     let found = owner.ok_get(&format!("{route}?search=Title%20of%20a")).await;
     assert_eq!(groups(&found, GROUPS, "merge_requests"), [(1, vec![asked]), (1, vec![alone]), (0, vec![]), (0, vec![])]);
 

@@ -312,6 +312,11 @@ export const groupIn = (params: URLSearchParams, open: boolean) => {
   return open && isGroup(show) ? show : undefined;
 };
 export const GROUP_PAGE = 50;
+/** To another view of the list on screen ("" takes one away), at its first page: what it is filtered by stays. */
+export const listWith = (view: Record<string, string>) => qs({ ...Object.fromEntries(new URLSearchParams(window.location.search)), page: "", ...view }) || "?";
+
+/** The rows that show: those of one group, when it is alone (`only`). */
+export const rowsOf = <R,>(shown: Grouped<R>, only?: TurnGroup): R[] => ORDER.flatMap((g) => (!only || g === only ? (shown[g]?.rows ?? []) : []));
 
 /** The rows where they were, with what is said of them now; the new ones where the server puts them; and those `acted` on,
  *  as they are, then as they became (merged from the list, the server has it no more). Its counts are those of the rows as they show. */
@@ -414,7 +419,7 @@ export function TurnGroups<R extends { id: number }>({ shown, only, visitor, all
   return (
     <div className="turn-groups">
       {only && (
-        <Link className="branch-back" to="?">
+        <Link className="branch-back" to={listWith({ show: "" })}>
           <ChevronLeft size={14} aria-hidden /> {all}
         </Link>
       )}
@@ -441,14 +446,11 @@ export function TurnGroups<R extends { id: number }>({ shown, only, visitor, all
   );
 }
 
-/** To the whole of a group, with the filters the list has. */
+/** To the whole of a group. */
 function WholeGroup({ group, total }: { group: TurnGroup; total: number }) {
   const { t } = useTranslation("turns");
-  const next = new URLSearchParams(window.location.search);
-  next.delete("page");
-  next.set("show", group);
   return (
-    <Link className="item branch-all" to={`?${next}`}>
+    <Link className="item branch-all" to={listWith({ show: group })}>
       {t("group.see_all", { count: total })} <ChevronRight size={14} aria-hidden />
     </Link>
   );

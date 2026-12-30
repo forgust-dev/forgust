@@ -8,12 +8,12 @@ import { api, filesLink, qs, refLink, type S } from "../../api/client";
 import { queryOptions, useQueryClient } from "../../api/query";
 import { FormDialog } from "../../components/FormDialog";
 import { Avatar, Commands } from "../../components/ui";
-import { useAct } from "../../shell/toast";
+import { useToast } from "../../shell/toast";
 import { day, slug } from "../../words";
 import { NewBranch } from "./Branches";
 import { lateBy, overdue } from "./milestones/stands";
 import type { Ctx } from "./Project";
-import { NextStep, Said, type Around } from "./turns";
+import { NextStep, Said, called, type Around } from "./turns";
 
 /** An open one comes with the merge request that closes it, or its branch; not among those of every state. */
 export type Issue = S["IssueDto"] & Partial<Pick<S["IssueOfTurn"], "merge_request" | "branch">>;
@@ -46,21 +46,21 @@ export function DueFact({ i }: { i: S["IssueDto"] }) {
   );
 }
 
-/** An action on an issue, said in a toast, then the lists and its page read again. */
-export function useIssueAct(ctx: Ctx, iid: number) {
-  const qc = useQueryClient();
-  return useAct(() => {
-    qc.invalidateQueries({ queryKey: ["issues", ctx.p.id] });
-    qc.invalidateQueries({ queryKey: ["issue", ctx.p.id, iid] });
-    qc.invalidateQueries({ queryKey: ["work"] });
-  });
-}
-
-/** The first who takes it is who it is assigned to. */
+/** The first who takes it has it: who has it by now is read first, the page may have been open for an hour. */
 export function TakeIt({ ctx, iid, me, className }: { ctx: Ctx; iid: number; me: number; className?: string }) {
   const { t } = useTranslation("turns");
-  const act = useIssueAct(ctx, iid);
+  const qc = useQueryClient();
+  const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const path = `/projects/${ctx.p.id}/issues/${iid}`;
+  const take = async () => {
+    const { assignees } = await api.get<S["IssueDetail"]>(path);
+    if (!assignees.length) await api.put(path, { assignee_ids: [me] });
+    if (!assignees.length || assignees.some((a) => a.id === me)) toast.ok(t("taken", { iid }));
+    else toast.error(t("taken_by", { iid, who: called(assignees) }));
+    // its page, and the lists it is in
+    for (const queryKey of [["issue", ctx.p.id, iid], ["issues", ctx.p.id], ["work"]]) void qc.invalidateQueries({ queryKey });
+  };
   return (
     <button
       type="button"
@@ -69,7 +69,9 @@ export function TakeIt({ ctx, iid, me, className }: { ctx: Ctx; iid: number; me:
       aria-busy={busy}
       onClick={() => {
         setBusy(true);
-        void act(() => api.put(`/projects/${ctx.p.id}/issues/${iid}`, { assignee_ids: [me] }), t("taken", { iid })).finally(() => setBusy(false));
+        void take()
+          .catch(toast.error)
+          .finally(() => setBusy(false));
       }}
     >
       <Hand size={13} aria-hidden /> {t("act.take")}

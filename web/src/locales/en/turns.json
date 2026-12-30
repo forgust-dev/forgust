@@ -127,6 +127,7 @@
     }
   },
   "taken": "#{{iid}} is yours",
+  "taken_by": "#{{iid}} is already assigned to {{who}}",
   "branch": {
     "created": "The branch is there. To work on it on your computer:",
     "or": "Or change its files here, in the <ide>web IDE</ide>.",

@@ -21,7 +21,7 @@ use crate::services::issue_turns::{self, Closings, Column, IssueBranch, Until};
 use crate::services::turns::{Group, Sorted, Turn};
 use crate::state::AppState;
 
-/// How many rows of each group come with the groups; `group=` has them all.
+/// How many rows of each group come at first; `group=` has all of its own.
 const FIRST_OF_GROUP: usize = 10;
 /// The open merge requests, or issues, that are sorted: past that, the ones updated last.
 const OPEN: i64 = 20_000;
@@ -39,7 +39,7 @@ pub struct TurnsQuery {
     label: Option<String>,
     /// A milestone's title, `None` (none set) or `Any`.
     milestone: Option<String>,
-    /// The rows of this group alone, a page at a time, in place of the first ten of each.
+    /// The rows of this group a page at a time, in place of its first ten.
     group: Option<Group>,
     /// Page of `group`, from 1.
     #[serde(default = "one")]
@@ -61,17 +61,15 @@ impl TurnsQuery {
         self.label.as_deref().map(str::trim).filter(|l| !l.is_empty())
     }
 
-    /// Those of a group that are asked for.
+    /// The rows of a group that come: the page asked for, or its first ten. What left the group on screen from there (an
+    /// issue taken, a review asked for) is so among the first of the one it went to.
     fn rows<'a>(&self, g: Group, all: &'a [i64]) -> &'a [i64] {
-        match self.group {
-            None => &all[..all.len().min(FIRST_OF_GROUP)],
-            Some(asked) if asked == g => {
-                let (limit, offset) = super::page_window(self.page, self.per_page);
-                let from = all.len().min(offset as usize);
-                &all[from..all.len().min(from + limit as usize)]
-            }
-            Some(_) => &[],
+        if self.group != Some(g) {
+            return &all[..all.len().min(FIRST_OF_GROUP)];
         }
+        let (limit, offset) = super::page_window(self.page, self.per_page);
+        let from = all.len().min(offset as usize);
+        &all[from..all.len().min(from + limit as usize)]
     }
 }
 
@@ -104,7 +102,7 @@ pub struct MrTurns {
     pub drafts: MrsOfTurn,
 }
 
-/// The open merge requests by whose turn it is: the ones that wait for the viewer, for others, for nobody, and the drafts (the first ten of each, or a page of one), each with what is left to do next.
+/// The open merge requests by whose turn it is: the ones that wait for the viewer, for others, for nobody, and the drafts (the first ten of each; `group` has all of one, page by page), each with what is left to do next.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/merge_requests_by_turn", params(TurnsQuery), responses((status = 200, body = MrTurns)), tag = "merge_requests")]
 pub async fn merge_requests(
     State(state): State<AppState>,
@@ -256,7 +254,7 @@ impl<'a> Reading<'a> {
     }
 }
 
-/// The open issues by whose turn it is: the ones that wait for the viewer, for others, and those nobody is on yet (the first ten of each, or a page of one), each with the merge request that closes it and what that one waits for.
+/// The open issues by whose turn it is: the ones that wait for the viewer, for others, and those nobody is on yet (the first ten of each; `group` has all of one, page by page), each with the merge request that closes it and what that one waits for.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/issues_by_turn", params(TurnsQuery), responses((status = 200, body = IssueTurns)), tag = "issues")]
 pub async fn issues(
     State(state): State<AppState>,

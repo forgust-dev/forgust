@@ -5161,7 +5161,7 @@
         "tags": [
           "issues"
         ],
-        "summary": "The open issues by whose turn it is: the ones that wait for the viewer, for others, and those nobody is on yet (the first ten of each, or a page of one), each with the merge request that closes it and what that one waits for.",
+        "summary": "The open issues by whose turn it is: the ones that wait for the viewer, for others, and those nobody is on yet (the first ten of each; `group` has all of one, page by page), each with the merge request that closes it and what that one waits for.",
         "operationId": "issues",
         "parameters": [
           {
@@ -5194,7 +5194,7 @@
           {
             "name": "group",
             "in": "query",
-            "description": "The rows of this group alone, a page at a time, in place of the first ten of each.",
+            "description": "The rows of this group a page at a time, in place of its first ten.",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/Group"
@@ -6676,7 +6676,7 @@
         "tags": [
           "merge_requests"
         ],
-        "summary": "The open merge requests by whose turn it is: the ones that wait for the viewer, for others, for nobody, and the drafts (the first ten of each, or a page of one), each with what is left to do next.",
+        "summary": "The open merge requests by whose turn it is: the ones that wait for the viewer, for others, for nobody, and the drafts (the first ten of each; `group` has all of one, page by page), each with what is left to do next.",
         "operationId": "merge_requests",
         "parameters": [
           {
@@ -6709,7 +6709,7 @@
           {
             "name": "group",
             "in": "query",
-            "description": "The rows of this group alone, a page at a time, in place of the first ten of each.",
+            "description": "The rows of this group a page at a time, in place of its first ten.",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/Group"

@@ -127,6 +127,7 @@
     }
   },
   "taken": "#{{iid}} es tuya",
+  "taken_by": "#{{iid}} ya está asignada a {{who}}",
   "branch": {
     "created": "La rama ya está creada. Para trabajar en ella en tu ordenador:",
     "or": "O cambia sus archivos aquí, en el <ide>Web IDE</ide>.",
