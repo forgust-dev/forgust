@@ -683,6 +683,7 @@ mod tests {
         ("DELETE", "/api/v1/projects/{id}/deploy_tokens/{token_id}"),
         ("POST", "/api/v1/projects/{id}/deploy_tokens/{token_id}/rotate"),
         ("DELETE", "/api/v1/projects/{id}/environments/{env_id}"),
+        ("POST", "/api/v1/projects/{id}/environments/{env_id}/deployments/{deployment_iid}/again"),
         ("POST", "/api/v1/projects/{id}/environments/{env_id}/stop"),
         ("PUT", "/api/v1/projects/{id}/install/added"),
         ("PUT", "/api/v1/projects/{id}/install/hidden"),
