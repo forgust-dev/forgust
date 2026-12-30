@@ -9,6 +9,8 @@
 //! server-side span timings the ADR names. Numbers from a non-dedicated machine are
 //! informative only.
 
+#![forbid(unsafe_code)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};

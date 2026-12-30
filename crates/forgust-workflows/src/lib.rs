@@ -2,6 +2,8 @@
 //! runners. Read a file with [`parse`], ask [`Workflow::triggered_by`]
 //! whether an event starts it, then [`plan`] the pipeline's jobs.
 
+#![forbid(unsafe_code)]
+
 pub mod error;
 pub use forgust_expr as expr;
 pub mod hash_files;

@@ -9,6 +9,10 @@ publish.workspace = true
 
 # Built into the static step agent: std only there. `matches()` is decided
 # when the pipeline is created, so only the server's side has regexes.
+
+[lints]
+workspace = true
+
 [dependencies]
 regex = { version = "1", optional = true }
 

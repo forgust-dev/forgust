@@ -8,6 +8,10 @@ repository.workspace = true
 publish.workspace = true
 
 # Built into the static step agent: as few dependencies as possible.
+
+[lints]
+workspace = true
+
 [dependencies]
 serde_json.workspace = true
 # the versions forgust-workflows uses

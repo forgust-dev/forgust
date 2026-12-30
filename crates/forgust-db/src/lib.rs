@@ -1,6 +1,8 @@
 //! Data access, grouped per domain (ADR-0005). Every query is compile-time checked
 //! with `sqlx::query!`; no SQL lives in HTTP handlers.
 
+#![forbid(unsafe_code)]
+
 pub mod admin;
 pub mod ai_review;
 pub mod analytics;

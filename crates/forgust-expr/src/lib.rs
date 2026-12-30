@@ -8,6 +8,8 @@
 //! `secrets`, `runner`, `needs`, and the status functions). Mixing them in
 //! one expression is refused.
 
+#![forbid(unsafe_code)]
+
 use std::fmt;
 
 const MAX_LEN: usize = 4096;

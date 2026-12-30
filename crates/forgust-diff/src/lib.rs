@@ -6,6 +6,8 @@
 //! `git diff --numstat` for the file list, then a unified patch for the
 //! requested page of files, parsed into hunks and lines.
 
+#![forbid(unsafe_code)]
+
 #[derive(Debug, Clone)]
 pub struct DiffOptions {
     /// Index of the first file in the page.

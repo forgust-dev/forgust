@@ -10,6 +10,8 @@
 //! when the function runs, with `inputs`, `vars`, `env`, `steps`,
 //! `func_dir`, `work_dir`, `output_file` and `export_file` in scope.
 
+#![forbid(unsafe_code)]
+
 pub mod action;
 pub mod refs;
 

@@ -5,6 +5,8 @@
 //! long-lived `git cat-file --batch-command` processes, and gitoxide for hot reads on
 //! repos it can open. Callers never see which backend served a request.
 
+#![forbid(unsafe_code)]
+
 mod catfile;
 mod cli;
 mod local;
