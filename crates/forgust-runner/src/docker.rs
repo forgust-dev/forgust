@@ -1046,30 +1046,42 @@ impl Inner {
             ..Default::default()
         };
         let options = image.container(name);
-        if let Err(e) = self.docker.create_container(Some(options.clone()), body.clone()).await {
-            // the shared network was removed meanwhile (`docker network prune`): made again, once
-            if !(network == self.shared_network_name() && e.to_string().contains("not found")) {
-                return Err(system(format!("creating the job's container: {e}")));
+        let shared = self.shared_network_name();
+        let mut retried = false;
+        let (output, input) = loop {
+            let attempt = async {
+                self.docker.create_container(Some(options.clone()), body.clone()).await.map_err(|e| ("creating the job's container", e))?;
+                self.docker
+                    .upload_to_container(
+                        name,
+                        Some(UploadToContainerOptions { path: "/".into(), ..Default::default() }),
+                        bollard::body_full(self.agent_tar.clone()),
+                    )
+                    .await
+                    .map_err(|e| ("copying the step agent into the job's container", e))?;
+                let attach = AttachContainerOptions { stream: true, stdin: true, stdout: true, stderr: true, ..Default::default() };
+                let streams =
+                    self.docker.attach_container(name, Some(attach)).await.map_err(|e| ("attaching to the job's container", e))?;
+                self.docker.start_container(name, None::<StartContainerOptions>).await.map_err(|e| ("starting the job's container", e))?;
+                Ok::<_, (&str, bollard::errors::Error)>((streams.output, streams.input))
+            };
+            let (what, e) = match attempt.await {
+                Ok(streams) => break streams,
+                Err(failed) => failed,
+            };
+            // the shared network was removed meanwhile (`docker network prune`), which the engine
+            // may only say at start: made again, once, and the container with it
+            if retried || network != shared || !e.to_string().contains(&format!("network {shared} not found")) {
+                return Err(system(format!("{what}: {e}")));
             }
+            retried = true;
+            // there is none when creating it is what failed
+            let _ = self.docker.remove_container(name, Some(RemoveContainerOptions { force: true, v: true, ..Default::default() })).await;
             *self.shared_net.lock().await = None;
-            self.shared_network().await?;
-            self.docker.create_container(Some(options), body).await.map_err(|e| system(format!("creating the job's container: {e}")))?;
-        }
-        self.docker
-            .upload_to_container(
-                name,
-                Some(UploadToContainerOptions { path: "/".into(), ..Default::default() }),
-                bollard::body_full(self.agent_tar.clone()),
-            )
-            .await
-            .map_err(|e| system(format!("copying the step agent into the job's container: {e}")))?;
-        let attach = AttachContainerOptions { stream: true, stdin: true, stdout: true, stderr: true, ..Default::default() };
-        let bollard::container::AttachContainerResults { output, input } =
-            self.docker.attach_container(name, Some(attach)).await.map_err(|e| system(format!("attaching to the job's container: {e}")))?;
-        self.docker
-            .start_container(name, None::<StartContainerOptions>)
-            .await
-            .map_err(|e| system(format!("starting the job's container: {e}")))?;
+            if self.shared_network().await?.is_none() {
+                return Err(system(format!("{what}: {e}")));
+            }
+        };
         Ok(Main { user: image_user, node: node_volume, output, input })
     }
 
