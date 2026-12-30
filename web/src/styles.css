@@ -6137,6 +6137,10 @@ details[open] > summary:not(.markdown *)::before {
   --line: var(--emph-line);
   --done: var(--emph-ok);
 }
+/* in one column: a day stays beside its place */
+.mr-card:not(.ready-card) > .path {
+  max-width: 520px;
+}
 .path-step {
   position: relative;
   padding-left: 28px;
@@ -6602,6 +6606,17 @@ details[open] > summary:not(.markdown *)::before {
 }
 .reach-name > :is(.ref-chip, .sha) {
   margin-block: -2px;
+}
+/* with no room for both, what is said of a place goes under its name, which stays whole */
+.path-line:has(.reach-name) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.path-line:has(.reach-name) > .grow {
+  flex: 1 1 auto;
+}
+.path-line > .reach-when {
+  margin-left: auto;
 }
 .reach-when {
   flex: none;
@@ -12248,7 +12263,7 @@ a.flow-block:hover {
 }
 .turn-next {
   display: flex;
-  flex: 0 0 208px;
+  flex: 0 0 232px;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -12256,6 +12271,9 @@ a.flow-block:hover {
 }
 .turn-next > .btn {
   min-width: 0;
+}
+.turn-next svg {
+  flex: none;
 }
 .turn-rows .row-time {
   flex: 0 0 104px;

@@ -18,7 +18,7 @@ use utoipa::ToSchema;
 
 use super::auto_merge::ACTIVE;
 use super::graph::AT_ONCE;
-use super::mr::{self, Blocker, MergeStatus};
+use super::mr::{self, Blocker, Checks, MergeStatus};
 use crate::auth::Principal;
 use crate::error::ApiResult;
 use crate::state::AppState;
@@ -342,14 +342,13 @@ impl<'a> Turns<'a> {
     }
 
     /// Of one merge request; `reviewers` as they stand.
-    async fn turn(&self, m: &MergeRequest, reviewers: &[Reviewer], people: &People) -> ApiResult<Turn> {
+    async fn turn(&self, checks: &Checks<'_>, m: &MergeRequest, reviewers: &[Reviewer], people: &People) -> ApiResult<Turn> {
         let facts = self.facts(m, reviewers, people);
         // nothing its checks say changes that
         if let Some((step, yours)) = facts.before_checks() {
             return Ok(self.told(step, yours, &facts));
         }
-        let status = mr::merge_status(self.state, self.principal, self.p, m).await?;
-        self.told_by(&status, m, &facts).await
+        self.told_by(&checks.status(m).await?, m, &facts).await
     }
 
     fn told(&self, step: Step, yours: bool, facts: &Facts<'_>) -> Turn {
@@ -488,13 +487,14 @@ impl Sorted<'_> {
         let state = self.turns.state;
         let (open, reviewers) = tokio::try_join!(mrdb::opened_by_ids(&state.db, &ids), forgust_db::people::mr_reviewers(&state.db, &ids))?;
         let reviewers: HashMap<i64, Vec<Reviewer>> = forgust_db::group_by_id(reviewers);
+        let checks = Checks::of(state, self.turns.principal, self.turns.p, &open).await?;
         let nobody = People { me: self.turns.me, ..People::default() };
         let asked: Vec<_> = open
             .iter()
             .map(|m| {
-                let (turns, who) = (&self.turns, self.around.get(&m.id).unwrap_or(&nobody));
+                let (turns, checks, who) = (&self.turns, &checks, self.around.get(&m.id).unwrap_or(&nobody));
                 let reviewers = reviewers.get(&m.id).map(Vec::as_slice).unwrap_or_default();
-                async move { turns.turn(m, reviewers, who).await.map(|t| (m.id, t)) }
+                async move { turns.turn(checks, m, reviewers, who).await.map(|t| (m.id, t)) }
             })
             .collect();
         let told: Vec<ApiResult<(i64, Turn)>> = futures::stream::iter(asked).buffered(AT_ONCE).collect().await;

@@ -110,20 +110,20 @@
   },
   "how": {
     "merge": {
-      "kept": "Añade un commit de fusión, conserva la rama",
-      "deleted": "Añade un commit de fusión, elimina la rama"
+      "kept": "Commit de fusión, conserva la rama",
+      "deleted": "Commit de fusión, elimina la rama"
     },
     "squash": {
-      "kept": "Agrupa todo en un solo commit, conserva la rama",
-      "deleted": "Agrupa todo en un solo commit, elimina la rama"
+      "kept": "Un solo commit (squash), conserva la rama",
+      "deleted": "Un solo commit (squash), elimina la rama"
     },
     "rebase": {
-      "kept": "Hace rebase de los commits, conserva la rama",
-      "deleted": "Hace rebase de los commits, elimina la rama"
+      "kept": "Rebase de los commits, conserva la rama",
+      "deleted": "Rebase de los commits, elimina la rama"
     },
     "fast_forward": {
-      "kept": "Hace un fast-forward, conserva la rama",
-      "deleted": "Hace un fast-forward, elimina la rama"
+      "kept": "Fast-forward, conserva la rama",
+      "deleted": "Fast-forward, elimina la rama"
     }
   },
   "taken": "#{{iid}} es tuya",
@@ -206,7 +206,7 @@
     "mark_ready": "Marcar como lista",
     "marked_ready": "Marcada como lista",
     "after": "<a>!{{iid}}</a> se fusiona primero: una pila se fusiona de abajo arriba",
-    "auto": "Fusionar automáticamente cuando esté lista",
+    "auto": "Fusionar en cuanto esté lista",
     "auto_by": "Activado por {{name}}",
     "auto_ends": "Lo cancelan nuevos commits, o el fallo de un pipeline obligatorio",
     "review": "Revisión",

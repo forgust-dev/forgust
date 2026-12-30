@@ -110,20 +110,20 @@
   },
   "how": {
     "merge": {
-      "kept": "Ajoute un commit de fusion, garde la branche",
-      "deleted": "Ajoute un commit de fusion, supprime la branche"
+      "kept": "Commit de fusion, branche gardée",
+      "deleted": "Commit de fusion, branche supprimée"
     },
     "squash": {
-      "kept": "Regroupe tout en un seul commit, garde la branche",
-      "deleted": "Regroupe tout en un seul commit, supprime la branche"
+      "kept": "Un seul commit (squash), branche gardée",
+      "deleted": "Un seul commit (squash), branche supprimée"
     },
     "rebase": {
-      "kept": "Rebase les commits, garde la branche",
-      "deleted": "Rebase les commits, supprime la branche"
+      "kept": "Rebase des commits, branche gardée",
+      "deleted": "Rebase des commits, branche supprimée"
     },
     "fast_forward": {
-      "kept": "Fait un fast-forward, garde la branche",
-      "deleted": "Fait un fast-forward, supprime la branche"
+      "kept": "Fast-forward, branche gardée",
+      "deleted": "Fast-forward, branche supprimée"
     }
   },
   "taken": "#{{iid}} est à vous",
@@ -206,7 +206,7 @@
     "mark_ready": "Marquer comme prête",
     "marked_ready": "Marquée comme prête",
     "after": "<a>!{{iid}}</a> passe d’abord : une pile se fusionne de bas en haut",
-    "auto": "Fusionner automatiquement dès qu’elle est prête",
+    "auto": "Fusionner dès qu’elle est prête",
     "auto_by": "Activé par {{name}}",
     "auto_ends": "De nouveaux commits, ou l’échec d’un pipeline qui doit réussir, l’annulent",
     "review": "Relecture",

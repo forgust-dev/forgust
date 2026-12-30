@@ -443,7 +443,9 @@ async fn references_mentions_todos_and_closing(pool: sqlx::PgPool) {
     assert!(notes.contains("mentioned in merge request !1"), "{notes}");
     // and list it: #1 is closed by it, #2 only mentioned
     let one = rep.ok_get(&format!("{issues}/1")).await;
-    assert_eq!(one["merge_requests"], json!([{ "iid": 1, "title": "Fix the crash", "state": "opened", "closes": true }]));
+    let dave = json!({ "id": user_id(&owner, proj, "dave").await, "username": "dave", "name": "dave" });
+    let closing = json!({ "iid": 1, "title": "Fix the crash", "state": "opened", "closes": true, "draft": false, "author": dave });
+    assert_eq!(one["merge_requests"], json!([closing]));
     assert_eq!(rep.ok_get(&format!("{issues}/2")).await["merge_requests"][0]["closes"], false);
 
     // rita: a review request and a mention, one to-do each; the email for the mention

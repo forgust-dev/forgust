@@ -22,7 +22,7 @@ use crate::auth::{ClientIp, Principal, Viewer, heavy_read_allowed};
 use crate::error::{ApiError, ApiResult};
 use crate::services::bot::labels::{is_breaking, title_type};
 use crate::services::graph::{AT_ONCE, Ahead, Branch, Change, LINE, Line, MANY, Named, is_update, kept, squashed_beside};
-use crate::services::mr::{MergeStatus, conflicts_between, merge_status};
+use crate::services::mr::{Checks, MergeStatus, conflicts_between};
 use crate::services::reach::{self, ReachNext, Standing};
 use crate::services::versions::{Tagged, Versions};
 use crate::state::{AppState, ResponseCache};
@@ -861,25 +861,21 @@ async fn coming(branch: &Branch<'_>, v: &Principal, p: &Project, mrs: Vec<MergeR
         let oldest = own.last().map(|c| c.id.clone()).or_else(|| tip.clone());
         out.push((m, on.map(|j| mrs[j].iid), own, oldest, tip.clone()));
     }
+    let untold = |e: &ApiError| tracing::warn!(project_id = p.id, error = ?e, "what a merge waits for not read");
+    let checks = Checks::of(state, v, p, &mrs).await.inspect_err(untold).ok();
     let reads: Vec<_> = out
         .into_iter()
         .map(|(m, on, mut own, oldest, tip)| {
             let approvals = approvals.get(&m.id).copied().unwrap_or(0);
             let author_name = names.get(&m.id).cloned();
+            let status = async { checks.as_ref()?.status(m).await.inspect_err(untold).ok() };
             async move {
                 let beside = async |c: Option<String>| match c {
                     Some(c) => branch.beside(&c).await.unwrap_or((0, None)),
                     None => (0, None),
                 };
-                let (status, (behind, _), (_, base), ()) = tokio::join!(
-                    merge_status(state, v, p, m),
-                    beside(tip),
-                    beside(oldest),
-                    crate::services::people::link_commits(state, &mut own)
-                );
-                let status = status
-                    .inspect_err(|e| tracing::warn!(project_id = p.id, mr = m.iid, error = ?e, "what its merge waits for not read"))
-                    .ok();
+                let (status, (behind, _), (_, base), ()) =
+                    tokio::join!(status, beside(tip), beside(oldest), crate::services::people::link_commits(state, &mut own));
                 ComingMergeRequest {
                     iid: m.iid,
                     title: m.title.clone(),
