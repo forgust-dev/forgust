@@ -161,7 +161,8 @@ test("a merge request shows each workflow, one that doesn't read too", async ({ 
     await page.goto(`${P}/-/merge_requests/${iid}`);
     const card = page.locator(".ready-card");
     await expect(card.getByText("2 workflows: failed")).toBeVisible();
-    await expect(card.getByRole("button", { name: /\bci \d+ jobs/ })).toBeVisible();
+    // the one still going shows its jobs, each leading to its log
+    await expect(card.locator(".path-workflow", { has: page.getByRole("link", { name: "ci", exact: true }) }).locator(".path-jobs a").first()).toHaveAttribute("href", /\/-\/jobs\/\d+$/);
     await card.getByRole("link", { name: /Broken/ }).click();
     await expect(page).toHaveURL(/\/-\/pipelines\/\d+$/);
     await expect(page.getByText("unknown key `stepz`").first()).toBeVisible();

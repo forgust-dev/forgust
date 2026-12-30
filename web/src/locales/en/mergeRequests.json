@@ -10,7 +10,6 @@
   "reviewers": "Reviewers",
   "draft": "Draft",
   "name": "Title",
-  "working": "Working…",
   "commits_one": "{{count}} commit",
   "commits_many": "{{count}} commits",
   "commits_other": "{{count}} commits",
@@ -18,6 +17,8 @@
   "files_many": "{{count, number}} files",
   "files_other": "{{count, number}} files",
   "approved_by": "Approved by {{who}}",
+  "approved_by_you": "Approved by you",
+  "approved_by_you_and": "Approved by you and {{who}}",
   "ask": "Ask {{who}} to review",
   "asked": "Asked to review",
   "tabs": {
@@ -98,25 +99,16 @@
     "details": "Merge request details",
     "merged": "into <code>{{target}}</code>",
     "merged_as": "into <code>{{target}}</code> as <a>{{sha}}</a>",
-    "approvals": "Approvals",
-    "none_yet": "None yet",
-    "no_approval": "No approval",
-    "approved_when": "{{name}} approved {{when}}",
     "revoke": "Revoke",
     "revoked": "Approval revoked",
     "approve": "Approve",
     "approved": "Approved",
     "changes_requested": "Changes requested",
-    "assignees_updated": "Assignees updated",
-    "reviewers_updated": "Reviewers updated",
     "asked_again": "Asked {{name}} to review again",
     "labels": "Labels",
     "no_labels": "None",
-    "labels_updated": "Labels updated",
-    "milestone_updated": "Milestone updated",
     "closes": "Closes",
-    "closes_hint": "Closed when this merge request merges",
-    "author": "Author"
+    "closes_hint": "Closed when this merge request merges"
   },
   "describe": {
     "applied": "Description applied",
@@ -132,7 +124,6 @@
     "label": "What should change"
   },
   "method": {
-    "title": "Method",
     "label": "Merge method",
     "merge": "Merge",
     "squash": "Squash",
@@ -160,9 +151,8 @@
     "threads_many": "{{count}} open threads",
     "threads_other": "{{count}} open threads",
     "threads_ok": "All threads resolved",
-    "conflicts": "Conflicts in <files/>",
     "no_conflicts": "No conflicts with {{target}}",
-    "behind": "New commits on {{target}}",
+    "behind": "{{target}} has newer commits",
     "rebase_hint": "Puts this merge request's commits on top of {{target}}",
     "rebased": "Rebased onto {{target}}",
     "clash_one": "Merging it puts <mrs/> in conflict: both change <files/>",
@@ -181,19 +171,13 @@
     "left_one": "{{count}} check left before merging",
     "left_many": "{{count}} checks left before merging",
     "left_other": "{{count}} checks left before merging",
-    "passes": "passes",
-    "blocks": "blocks the merge",
     "merge": "Merge into {{target}}",
     "merged": "Merged into {{target}}",
     "merge_now": "Merge now, without waiting for the pipeline"
   },
   "auto": {
-    "on": "Set to auto-merge by <who>{{name}}</who>: merges into <code>{{target}}</code> when every check passes.",
-    "on_method": "Set to auto-merge by <who>{{name}}</who>: merges into <code>{{target}}</code> when every check passes ({{method}}).",
     "canceled": "Auto-merge canceled",
-    "set": "Set to auto-merge",
-    "set_done": "Set to auto-merge",
-    "hint": "Merges as you once every check passes; new commits, or the failure of a pipeline that must succeed, cancel it"
+    "set_done": "Set to auto-merge"
   },
   "train": {
     "first": "Merges next: first on the <code>{{target}}</code> merge train.",
@@ -208,26 +192,6 @@
     "hint": "Tests this merge request on top of the ones queued ahead of it, then merges it in turn",
     "add": "Add to merge train",
     "checks_first": "It can join the merge train once the checks above pass."
-  },
-  "jobs": {
-    "all_one": "{{count}} job",
-    "all_many": "{{count}} jobs",
-    "all_other": "{{count}} jobs",
-    "passed_one": "{{count}} passed",
-    "passed_many": "{{count}} passed",
-    "passed_other": "{{count}} passed",
-    "failed_one": "{{count}} failed",
-    "failed_many": "{{count}} failed",
-    "failed_other": "{{count}} failed",
-    "running_one": "{{count}} running",
-    "running_many": "{{count}} running",
-    "running_other": "{{count}} running",
-    "manual_one": "{{count}} manual",
-    "manual_many": "{{count}} manual",
-    "manual_other": "{{count}} manual",
-    "skipped_one": "{{count}} skipped",
-    "skipped_many": "{{count}} skipped",
-    "skipped_other": "{{count}} skipped"
   },
   "thread": {
     "requested": "Requested changes",
@@ -250,7 +214,8 @@
     "reply": "Reply",
     "reply_label": "Reply",
     "reply_placeholder": "Reply…",
-    "reply_internal": "Reply internally…"
+    "reply_internal": "Reply internally…",
+    "fold": "Fold it on one line"
   },
   "activity": {
     "title": "Activity",
@@ -691,5 +656,13 @@
     "dismissed": "Reminder dismissed",
     "dismissed_back": "Only for you. The Releases page can bring it back.",
     "contents": "What’s in it"
+  },
+  "end": {
+    "title": "Your review",
+    "last_one": "That was its only file",
+    "last_many": "That was the last of its {{count}} files",
+    "last_other": "That was the last of its {{count}} files",
+    "since": "That was all that changed since your last one",
+    "approved": "You approved it"
   }
 }

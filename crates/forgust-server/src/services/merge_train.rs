@@ -11,7 +11,7 @@ use forgust_db::projects::Project;
 use forgust_storage::StorageError;
 use serde_json::json;
 
-use super::mr::{self, MergeMethod, MergeOptions};
+use super::mr::{self, Blocker, MergeMethod, MergeOptions};
 use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -20,9 +20,9 @@ pub fn train_ref(iid: i64) -> String {
     format!("refs/merge-requests/{iid}/train")
 }
 
-/// Merge-status blockers that a train takes care of (its own pipeline).
-fn train_handles(blocker: &str) -> bool {
-    blocker.starts_with("the pipeline must succeed")
+/// What holds a merge back that a train takes care of (its own pipeline).
+fn train_handles(reason: &Blocker) -> bool {
+    matches!(reason, Blocker::Pipeline { .. })
 }
 
 /// How a car merges, chosen when it is added.
@@ -58,9 +58,9 @@ pub async fn add(state: &AppState, principal: &Principal, p: &Project, m: &Merge
             m.source_branch
         )));
     }
-    let blockers: Vec<&String> = status.blockers.iter().filter(|b| !train_handles(b)).collect();
-    if !blockers.is_empty() {
-        return Err(ApiError::conflict(blockers.iter().map(|b| b.as_str()).collect::<Vec<_>>().join("; ")));
+    let left: Vec<String> = status.reasons.iter().filter(|b| !train_handles(b)).map(ToString::to_string).collect();
+    if !left.is_empty() {
+        return Err(ApiError::conflict(left.join("; ")));
     }
     // the train runs its own pipeline, but not for something already broken
     if let Some(s @ ("failed" | "canceled")) = status.pipeline_status.as_deref() {
@@ -392,7 +392,7 @@ async fn merge_ready(state: &AppState, p: &Project, target: &str, last: bool) ->
         // request's own pipeline must pass first, as without a train
         if car.pipeline_id.is_none() {
             let status = mr::merge_status(state, &principal, p, &m).await?;
-            if status.blockers.iter().any(|b| train_handles(b)) {
+            if status.reasons.iter().any(train_handles) {
                 // none will ever run for a head whose message says to skip ci
                 if status.pipeline_status.is_none()
                     && state.storage.commit(p.id, &head).await?.is_some_and(|c| crate::ci::workflows::commit_skips_ci(&c))

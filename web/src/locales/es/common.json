@@ -198,7 +198,7 @@
   "reach": {
     "not_yet": "aún no",
     "rolled_back": "revertido {{when}}",
-    "to_start": "espera a que alguien lo inicie",
+    "to_start": "espera su despliegue",
     "queued": "en cola",
     "deploying": "desplegándose",
     "failed": "el despliegue falló",
@@ -214,14 +214,24 @@
     "in_some_other": "en {{count, number}} de ellos",
     "in": "En <names/>",
     "in_since": "En <names/> desde {{when}}",
+    "since": "Desde {{when}}",
     "in_not_yet": "En <names/>, aún no en <left/>",
     "in_not_others": "En <names/>, aún no en los demás",
     "in_no_longer": "En <names/>, ya no en <left/> desde {{when}}",
     "nowhere_yet": "Aún no en <left/>",
+    "not_others": "Aún no en los demás",
     "no_longer": "Ya no en <left/> desde {{when}}",
     "released": "Publicado en <release>{{tag}}</release>",
+    "merged_into": "Fusionado en {{branch}}",
     "not_released": "Aún sin publicar",
     "production": "producción"
+  },
+  "step": {
+    "done": "Hecho:",
+    "now": "Te toca:",
+    "run": "En espera:",
+    "bad": "Problema:",
+    "todo": "Aún sin hacer:"
   },
   "size": {
     "B": "{{n}} B",
@@ -234,6 +244,7 @@
     "cancel": "Cancelar",
     "save": "Guardar",
     "edit": "Editar",
+    "assign": "Asignar",
     "delete": "Eliminar",
     "choose": "Elegir"
   },
@@ -258,6 +269,26 @@
     "see_all_since_one": "Y más: ver el commit desde {{ref}}",
     "see_all_since_many": "Y más: ver los {{count, number}} de commits desde {{ref}}",
     "see_all_since_other": "Y más: ver los {{count, number}} commits desde {{ref}}"
+  },
+  "reason": {
+    "draft": "Es un borrador",
+    "after": "!{{iid}} se fusiona primero: una pila se fusiona de abajo arriba",
+    "held": "Puesta en espera: `/unhold` en un comentario la reanuda",
+    "held_by": "Puesta en espera por @{{name}}: `/unhold` en un comentario la reanuda",
+    "branch_gone": "La rama `{{branch}}` ya no existe",
+    "findings_one": "{{count}} hallazgo de seguridad nuevo, crítico o alto, por corregir o descartar",
+    "findings_many": "{{count}} de hallazgos de seguridad nuevos, críticos o altos, por corregir o descartar",
+    "findings_other": "{{count}} hallazgos de seguridad nuevos, críticos o altos, por corregir o descartar",
+    "archived": "Este proyecto está archivado: aquí no se fusiona nada",
+    "mirror": "Este proyecto es una réplica de {{url}}: aquí no se fusiona nada",
+    "quota": "No queda almacenamiento: {{used}} de {{quota}}",
+    "may": {
+      "nobody": "Nadie puede fusionar en `{{branch}}`",
+      "developers": "Los Developers y Maintainers pueden fusionar en `{{branch}}`",
+      "maintainers": "Los Maintainers pueden fusionar en `{{branch}}`",
+      "owners": "Los Owners pueden fusionar en `{{branch}}`",
+      "not_you": "No tienes permiso para fusionar en `{{branch}}`"
+    }
   },
   "outline": "Índice",
   "bad_diagram": "El diagrama no es válido: {{error}}",
@@ -312,12 +343,7 @@
   },
   "people": {
     "none": "Nadie",
-    "review_requested": "Revisión solicitada",
-    "commented": "Comentó",
-    "approved": "Aprobó",
-    "requested_changes": "Solicitó cambios",
     "changes_hint": "@{{name}} solicitó cambios: ver el comentario",
-    "see_comment": "{{state}}: ver el comentario",
     "ask_again": "Pedir otra revisión a {{name}}",
     "rerequest": "Volver a solicitar la revisión de {{name}}",
     "search": "Buscar personas",
@@ -350,9 +376,14 @@
     "all": "Todo",
     "comments": "Comentarios",
     "history": "Historial",
-    "empty": "Aún no hay nada."
+    "empty": "Aún no hay nada.",
+    "new_since_one": "{{count}} novedad desde tu última visita",
+    "new_since_many": "{{count}} de novedades desde tu última visita",
+    "new_since_other": "{{count}} novedades desde tu última visita",
+    "new": "Nuevo"
   },
   "and": "{{list}} y {{last}}",
+  "or": "{{a}} o {{b}}",
   "diagram": {
     "tools": "Controles del diagrama",
     "view": "Diagrama: arrastra o usa las flechas para mover, + y − para ampliar",

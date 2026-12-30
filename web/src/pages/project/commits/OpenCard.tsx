@@ -4,19 +4,16 @@ import { useTranslation } from "react-i18next";
 import { api, type S } from "../../../api/client";
 import { queryOptions, useQuery, useQueryClient, type QueryClient } from "../../../api/query";
 import { Ticked } from "../../../components/labels";
-import { isReady, mergeRule, readinessChecks, readinessScore, trainBlockers } from "../../../components/readiness";
+import { isReady, mergeRule, readinessChecks, readinessScore, reasonSays, trainBlockers } from "../../../components/readiness";
 import { ErrorBox } from "../../../components/ui";
-import { fetchers, keys } from "../../../prefetch";
 import { isActive } from "../ci/Status";
 import { shortest } from "../mapWords";
-import { useMrAct } from "../mrQueries";
+import { mrQuery, mrStatusQuery, useMrAct } from "../mrQueries";
 import type { Ctx } from "../Project";
 import { Fold } from "./Flow";
 import type { Coming } from "./rows";
 
 const pathOf = (ctx: Ctx, iid: number) => `/projects/${ctx.p.id}/merge_requests/${iid}`;
-const mrQuery = (ctx: Ctx, iid: number) => queryOptions({ queryKey: keys.mr(ctx.p.id, iid), queryFn: () => fetchers.mr(ctx.p.id, iid) });
-const statusQuery = (ctx: Ctx, iid: number) => queryOptions({ queryKey: ["mr", ctx.p.id, iid, "status"], queryFn: () => api.get<S["MergeStatus"]>(`${pathOf(ctx, iid)}/merge_status`) });
 /** Every file it changes, and one of them in full. */
 const changesQuery = (ctx: Ctx, iid: number) => queryOptions({ queryKey: ["mr", ctx.p.id, iid, "changes"], queryFn: () => api.get<S["Diff"]>(`${pathOf(ctx, iid)}/diff?limit=1`) });
 
@@ -34,7 +31,7 @@ const FILES = 3;
 export function OpenCard({ ctx, m, branch, closing }: { ctx: Ctx; m: Coming; branch: string; closing: boolean }) {
   const mr = useQuery(mrQuery(ctx, m.iid));
   const changes = useQuery(changesQuery(ctx, m.iid));
-  const status = useQuery(statusQuery(ctx, m.iid));
+  const status = useQuery(mrStatusQuery(ctx, m.iid));
   const text = useMemo(() => opening(mr.data?.description_html ?? ""), [mr.data?.description_html]);
   const error = [mr, changes].find((q) => q.error && !q.data)?.error;
   if (error)
@@ -142,20 +139,21 @@ function MergeButton({ ctx, m, mr, s, branch }: { ctx: Ctx; m: Coming; mr: S["Mr
   const can = train ? !trainBlockers(s).length && pipeline !== "failed" && pipeline !== "canceled" : s.can_merge && !runs;
   const rule = mergeRule(s);
   const { passed, total } = scoreOn(m, s);
-  const [other] = s.blockers;
+  // what no step that every merge request has says
+  const other = readinessChecks(s).find((c) => c.kind === "other")?.reason;
   const why = s.conflicts.length
     ? t("card.conflicts", { branch })
     : m.draft
       ? t("card.draft")
       : rule && isReady(s)
-        ? rule
+        ? reasonSays(rule)
         : can
           ? mr.squash && m.commits.length > 1 && t("card.squash", { count: m.commits.length })
           : runs
             ? t("card.running")
-            : passed < total
-              ? t("card.left", { count: total - passed })
-              : other;
+            : other
+              ? reasonSays(other)
+              : passed < total && t("card.left", { count: total - passed });
   const send = async () => {
     setBusy(true);
     // the head of the version read here, not the branch's own: the server refuses if they differ

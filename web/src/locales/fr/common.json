@@ -58,6 +58,7 @@
     "cancel": "Annuler",
     "save": "Enregistrer",
     "edit": "Modifier",
+    "assign": "Assigner",
     "delete": "Supprimer",
     "choose": "Choisir"
   },
@@ -155,12 +156,7 @@
   },
   "people": {
     "none": "Personne",
-    "review_requested": "Relecture demandée",
-    "commented": "A commenté",
-    "approved": "A approuvé",
-    "requested_changes": "A demandé des modifications",
     "changes_hint": "@{{name}} a demandé des modifications : voir le commentaire",
-    "see_comment": "{{state}} : voir le commentaire",
     "ask_again": "Demander une nouvelle relecture à {{name}}",
     "rerequest": "Redemander une relecture à {{name}}",
     "search": "Rechercher une personne",
@@ -209,7 +205,11 @@
     "all": "Tout",
     "comments": "Commentaires",
     "history": "Historique",
-    "empty": "Rien pour l’instant."
+    "empty": "Rien pour l’instant.",
+    "new_since_one": "{{count}} nouveauté depuis votre dernière visite",
+    "new_since_many": "{{count}} de nouveautés depuis votre dernière visite",
+    "new_since_other": "{{count}} nouveautés depuis votre dernière visite",
+    "new": "Nouveau"
   },
   "note": {
     "closed": "a fermé",
@@ -302,6 +302,7 @@
     "revert_opened": "a ouvert {{ref}}, qui annule celle-ci"
   },
   "and": "{{list}} et {{last}}",
+  "or": "{{a}} ou {{b}}",
   "source": {
     "push": "push",
     "web": "lancé à la main",
@@ -362,14 +363,24 @@
     "in_some_other": "dans {{count, number}} d’entre eux",
     "in": "En <names/>",
     "in_since": "En <names/> depuis {{when}}",
+    "since": "Depuis {{when}}",
     "in_not_yet": "En <names/>, pas encore en <left/>",
     "in_not_others": "En <names/>, pas encore dans les autres",
     "in_no_longer": "En <names/>, n’est plus en <left/> depuis {{when}}",
     "nowhere_yet": "Pas encore en <left/>",
+    "not_others": "Pas encore dans les autres",
     "no_longer": "N’est plus en <left/> depuis {{when}}",
     "released": "Publié dans <release>{{tag}}</release>",
+    "merged_into": "Fusionné dans {{branch}}",
     "not_released": "Pas encore publié",
     "production": "production"
+  },
+  "step": {
+    "done": "Fait :",
+    "now": "À vous :",
+    "run": "En attente :",
+    "bad": "Problème :",
+    "todo": "Pas encore fait :"
   },
   "charts": {
     "empty": "Rien sur cette période",
@@ -505,5 +516,25 @@
     "see_all_since_one": "Et d’autres : voir le commit depuis {{ref}}",
     "see_all_since_many": "Et d’autres : voir les {{count, number}} de commits depuis {{ref}}",
     "see_all_since_other": "Et d’autres : voir les {{count, number}} commits depuis {{ref}}"
+  },
+  "reason": {
+    "draft": "C’est un brouillon",
+    "after": "!{{iid}} passe d’abord : une pile se fusionne de bas en haut",
+    "held": "Mise en attente : `/unhold` dans un commentaire la relance",
+    "held_by": "Mise en attente par @{{name}} : `/unhold` dans un commentaire la relance",
+    "branch_gone": "La branche `{{branch}}` n’existe plus",
+    "findings_one": "{{count}} nouvelle alerte de sécurité critique ou élevée à corriger ou à rejeter",
+    "findings_many": "{{count}} de nouvelles alertes de sécurité critiques ou élevées à corriger ou à rejeter",
+    "findings_other": "{{count}} nouvelles alertes de sécurité critiques ou élevées à corriger ou à rejeter",
+    "archived": "Ce projet est archivé : rien n’y est fusionné",
+    "mirror": "Ce projet est un miroir de {{url}} : rien n’y est fusionné",
+    "quota": "Plus d’espace de stockage : {{used}} sur {{quota}}",
+    "may": {
+      "nobody": "Personne ne peut fusionner dans `{{branch}}`",
+      "developers": "Les développeurs et les mainteneurs peuvent fusionner dans `{{branch}}`",
+      "maintainers": "Les mainteneurs peuvent fusionner dans `{{branch}}`",
+      "owners": "Les propriétaires peuvent fusionner dans `{{branch}}`",
+      "not_you": "Vous n’avez pas le droit de fusionner dans `{{branch}}`"
+    }
   }
 }

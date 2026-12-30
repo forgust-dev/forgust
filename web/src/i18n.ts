@@ -38,6 +38,7 @@ type PageWords = {
   security: typeof import("./locales/en/security.json");
   settings: typeof import("./locales/en/settings.json");
   smartView: typeof import("./locales/en/smartView.json");
+  turns: typeof import("./locales/en/turns.json");
 };
 type Namespace = keyof typeof en | keyof PageWords;
 

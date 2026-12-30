@@ -2855,6 +2855,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/issues_board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The issues by how far each got, worked out from who is on them and from their merge requests: nobody moves one by hand. */
+        get: operations["board"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/issues_by_turn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The open issues by whose turn it is: the ones that wait for the viewer, for others, and those nobody is on yet (the first ten of each; `group` has all of one, page by page), each with the merge request that closes it and what that one waits for. */
+        get: operations["issues"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/job_token_allowlist": {
         parameters: {
             query?: never;
@@ -3494,7 +3528,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Whether the merge request can be merged now: blockers, conflicts, approvals, pipeline, and the head SHA to merge. */
+        /** Whether the merge request can be merged now: blockers, conflicts, approvals, pipeline, the head SHA to merge, and whose turn it is. */
         get: operations["merge_status"];
         put?: never;
         post?: never;
@@ -3810,6 +3844,23 @@ export interface paths {
          *     the open ones that change some. Empty when it is off, or has no map yet.
          */
         get: operations["show"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/merge_requests_by_turn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The open merge requests by whose turn it is: the ones that wait for the viewer, for others, for nobody, and the drafts (the first ten of each; `group` has all of one, page by page), each with what is left to do next. */
+        get: operations["merge_requests"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7881,6 +7932,80 @@ export interface components {
              */
             total: number;
         };
+        /** @description Why a merge request cannot be merged yet: one of `blockers`, for a program to read. Its text is that one. */
+        Blocker: {
+            /** @enum {string} */
+            kind: "not_open";
+            state: string;
+        } | {
+            /** @enum {string} */
+            kind: "draft";
+        } | {
+            /** Format: int64 */
+            iid: number;
+            /** @enum {string} */
+            kind: "after";
+        } | {
+            by?: string | null;
+            /** @enum {string} */
+            kind: "on_hold";
+        } | {
+            branch: string;
+            /** @enum {string} */
+            kind: "source_gone";
+        } | {
+            branch: string;
+            /** @enum {string} */
+            kind: "target_gone";
+        } | {
+            /** @enum {string} */
+            kind: "conflicts";
+        } | {
+            /** Format: int64 */
+            given: number;
+            /** @enum {string} */
+            kind: "approvals";
+            /** Format: int32 */
+            required: number;
+            rule: string;
+        } | {
+            /** @enum {string} */
+            kind: "code_owners";
+            owners: string[];
+            section: string;
+        } | {
+            by: string;
+            /** @enum {string} */
+            kind: "changes_requested";
+        } | {
+            /** @enum {string} */
+            kind: "pipeline";
+            status?: string | null;
+        } | {
+            count: number;
+            /** @enum {string} */
+            kind: "findings";
+        } | {
+            /** @enum {string} */
+            kind: "archived";
+        } | {
+            /** @enum {string} */
+            kind: "pull_mirror";
+            url: string;
+        } | {
+            /** @enum {string} */
+            kind: "quota_reached";
+            /** Format: int64 */
+            quota: number;
+            scope: string;
+            /** Format: int64 */
+            used: number;
+        } | {
+            branch: string;
+            /** @enum {string} */
+            kind: "merge_rule";
+            may: components["schemas"]["MayMerge"];
+        };
         BotCommand: {
             /** @description Run by the AI (shown with an "ai" tag); listed only where AI review is on. */
             ai: boolean;
@@ -8331,6 +8456,15 @@ export interface components {
             /** @description opened or closed */
             state: string;
             title: string;
+        };
+        /** @description The open merge request that closes an issue, and whose turn it is. */
+        ClosingMr: {
+            author?: components["schemas"]["UserBrief"] | null;
+            draft: boolean;
+            /** Format: int64 */
+            iid: number;
+            title: string;
+            turn: components["schemas"]["Turn"];
         };
         CodeChunk: {
             /** @description One HTML string per line, syntax highlighted, the matches in `<mark>`. */
@@ -9677,6 +9811,11 @@ export interface components {
             /** @description The tags of this page that are versions, in its order; none for one that has nothing the version before has not. */
             versions: components["schemas"]["GraphVersion"][];
         };
+        /**
+         * @description Where a list shows an open merge request: in one of these, whoever reads it.
+         * @enum {string}
+         */
+        Group: "yours" | "others" | "nobody" | "drafts";
         GroupBot: {
             /** @description The bot is on for the group's projects that never chose, and new ones. */
             enabled: boolean;
@@ -10352,7 +10491,31 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description A project's issues by how far each got. */
+        IssueBoard: {
+            can_take: boolean;
+            /** Format: int64 */
+            closed: number;
+            /** @description Assigned, or in a draft. */
+            in_progress: components["schemas"]["IssuesOfTurn"];
+            in_review?: components["schemas"]["IssuesOfTurn"] | null;
+            merged?: components["schemas"]["MergedIssues"] | null;
+            /** @description Neither assigned nor in a merge request. */
+            nobody: components["schemas"]["IssuesOfTurn"];
+            /**
+             * Format: int64
+             * @description How many are open and closed, whatever is searched.
+             */
+            opened: number;
+        };
+        /** @description A branch named after an issue (`12-remember-the-cart`). */
+        IssueBranch: {
+            /** @description It has commits of its own, so something to open a merge request for. */
+            ahead: boolean;
+            name: string;
+        };
         IssueDetail: components["schemas"]["IssueDto"] & {
+            branch?: components["schemas"]["IssueBranch"] | null;
             /** @description Reporter+ or the author: may set assignees. */
             can_assign: boolean;
             /** @description Reporter+: may write (and reads) internal comments. */
@@ -10362,10 +10525,13 @@ export interface components {
             can_label: boolean;
             /** @description The author, an assignee or a Reporter+: may make it confidential or not. */
             can_set_confidential: boolean;
+            /** @description The viewer may assign it to themselves. */
+            can_take: boolean;
             /** @description Sanitized HTML of the description (Markdown). */
             description_html: string;
-            /** @description Merge requests that reference this issue (for readers of the code). */
+            /** @description Merge requests that reference this issue, the last updated or merged first (for readers of the code). */
             merge_requests: components["schemas"]["RelatedMr"][];
+            until?: components["schemas"]["Until"] | null;
         };
         IssueDto: components["schemas"]["Issue"] & {
             assignees: components["schemas"]["UserBrief"][];
@@ -10426,6 +10592,32 @@ export interface components {
         IssueNoteDto: components["schemas"]["IssueNote"] & {
             /** @description Sanitized HTML of the body (Markdown). */
             body_html: string;
+        };
+        IssueOfTurn: components["schemas"]["IssueDto"] & {
+            branch?: components["schemas"]["IssueBranch"] | null;
+            merge_request?: components["schemas"]["ClosingMr"] | null;
+        };
+        /** @description A project's open issues, each in one group, the last updated first. */
+        IssueTurns: {
+            /** @description The viewer may assign one to themselves. */
+            can_take: boolean;
+            /** Format: int64 */
+            closed: number;
+            /** @description Neither assigned nor in a merge request. */
+            nobody: components["schemas"]["IssuesOfTurn"];
+            /**
+             * Format: int64
+             * @description How many are open and closed, whatever is searched.
+             */
+            opened: number;
+            others: components["schemas"]["IssuesOfTurn"];
+            /** @description What waits for the viewer: the merge request that closes it does, or it is assigned to them and has none. */
+            yours: components["schemas"]["IssuesOfTurn"];
+        };
+        /** @description A group of issues: how many there are, and the ones asked for. */
+        IssuesOfTurn: {
+            issues: components["schemas"]["IssueOfTurn"][];
+            total: number;
         };
         ItemHit: {
             author_username?: string | null;
@@ -11244,6 +11436,11 @@ export interface components {
         MarkdownHtml: {
             html: string;
         };
+        /**
+         * @description Who may merge into a branch.
+         * @enum {string}
+         */
+        MayMerge: "nobody" | "developers" | "maintainers" | "owners" | "not_you";
         /** @description A live token of the user an MCP client has used. */
         McpAgent: {
             /** @description What the client said it is when it connected ("Claude Code 2.1.3"). */
@@ -11443,6 +11640,10 @@ export interface components {
             pipeline_status?: string | null;
             /** @description Those pipelines, one per workflow, by its name. */
             pipelines: components["schemas"]["WorkflowPipeline"][];
+            /** @description The same reasons, in the same order, for a program to read. */
+            reasons: components["schemas"]["Blocker"][];
+            /** @description How many of those asked for a review have not answered: they hold nothing back by themselves. */
+            reviews_awaited: number;
             target_sha?: string | null;
             /**
              * Format: int64
@@ -11452,6 +11653,23 @@ export interface components {
             /** Format: int64 */
             unresolved_threads: number;
             user_can_merge: boolean;
+        };
+        /** @description An issue whose merge request is merged, on its way to production. */
+        MergedIssue: components["schemas"]["IssueDto"] & {
+            /** @description The environment closest to production that has it, if any does. */
+            environment?: string | null;
+            /**
+             * Format: int64
+             * @description The merge request that closed it, and who wrote that one.
+             */
+            merged_by: number;
+            merged_by_author?: components["schemas"]["UserBrief"] | null;
+            merged_by_title: string;
+        };
+        MergedIssues: {
+            issues: components["schemas"]["MergedIssue"][];
+            total: number;
+            until: components["schemas"]["Until"];
         };
         MetricsExport: {
             /** @description The instance serves `/metrics` (`[telemetry] metrics`). */
@@ -11681,9 +11899,19 @@ export interface components {
         };
         MrListItem: components["schemas"]["MergeRequest"] & {
             assignees: components["schemas"]["UserBrief"][];
+            author_name?: string | null;
             labels: components["schemas"]["Label"][];
+            /**
+             * Format: int64
+             * @description Comments written by people that everyone who sees it sees (neither system notes nor internal ones).
+             */
+            notes_count: number;
             reviewers: components["schemas"]["Reviewer"][];
             stack?: components["schemas"]["StackBadge"] | null;
+        };
+        /** @description An open merge request, and whose turn it is. */
+        MrOfTurn: components["schemas"]["MrListItem"] & {
+            turn: components["schemas"]["Turn"];
         };
         /** @description A block that reads a contract's file a merge request takes something from. */
         MrReader: {
@@ -11724,6 +11952,10 @@ export interface components {
             /** @description Report types both scanned (only those compare). */
             report_types: string[];
         };
+        /** @description Where a merge request stands: what its merge waits for, and whose turn it is. */
+        MrStatus: components["schemas"]["MergeStatus"] & {
+            turn?: components["schemas"]["Turn"] | null;
+        };
         MrTests: {
             base?: components["schemas"]["Totals"] | null;
             /**
@@ -11743,6 +11975,21 @@ export interface components {
             new_failures: components["schemas"]["ComparedFailure"][];
             /** @description Failing on the target branch, passing here: `classname::name`. */
             resolved: string[];
+        };
+        /** @description A project's open merge requests, each in one group, the last updated first. */
+        MrTurns: {
+            drafts: components["schemas"]["MrsOfTurn"];
+            /** @description What nobody follows: opened by a bot, or by somebody who left, with no one assigned nor reviewing. */
+            nobody: components["schemas"]["MrsOfTurn"];
+            /** @description What waits for somebody else, or for something that ends by itself. */
+            others: components["schemas"]["MrsOfTurn"];
+            /** @description What waits for the viewer: a review they were asked for, one of theirs to correct or to merge. */
+            yours: components["schemas"]["MrsOfTurn"];
+        };
+        /** @description A group of merge requests: how many there are, and the ones asked for. */
+        MrsOfTurn: {
+            merge_requests: components["schemas"]["MrOfTurn"][];
+            total: number;
         };
         MyProject: components["schemas"]["ProjectDto"] & {
             access_level: string;
@@ -12962,8 +13209,10 @@ export interface components {
          */
         RegistryPart: "containers" | "helm";
         RelatedMr: {
+            author?: components["schemas"]["UserBrief"] | null;
             /** @description Its description closes this issue when it merges (`Closes #12`), into the default branch. */
             closes: boolean;
+            draft: boolean;
             /** Format: int64 */
             iid: number;
             /** @description opened, merged, closed or locked */
@@ -13279,6 +13528,11 @@ export interface components {
              * @description The comment changes were requested with (when `state` is requested_changes).
              */
             review_note_id?: number | null;
+            /**
+             * Format: date-time
+             * @description When they were asked, or answered so.
+             */
+            since: string;
             /** @description unreviewed, reviewed (commented), requested_changes or approved */
             state: string;
         };
@@ -14079,6 +14333,11 @@ export interface components {
             /** @description Import rows to skip (by id); the others are imported. */
             skip?: number[];
         };
+        /**
+         * @description What is left to do next on an open merge request.
+         * @enum {string}
+         */
+        Step: "review" | "draft" | "train" | "branch_gone" | "conflicts" | "failed" | "changes" | "after" | "hold" | "running" | "threads" | "reviewer" | "approvals" | "no_pipeline" | "findings" | "blocked" | "ready";
         StorageKinds: {
             /** Format: int64 */
             artifacts: number;
@@ -14457,11 +14716,60 @@ export interface components {
             last_commit?: components["schemas"]["CommitInfo"] | null;
             path: string;
         };
+        /** @description What an open merge request waits for, and from whom. */
+        Turn: {
+            /**
+             * Format: int64
+             * @description The merge request to merge before it.
+             */
+            after?: number | null;
+            /** @description Set to merge by itself, once nothing is left. */
+            auto: boolean;
+            /**
+             * Format: int64
+             * @description How many: files in conflict, threads to resolve, approvals left (of the one rule that lacks some),
+             *     security findings; its place on the merge train.
+             */
+            count: number;
+            /** @description Who led there, but the viewer: those who requested the changes, who approved it. */
+            people: components["schemas"]["UserBrief"][];
+            pipeline?: components["schemas"]["TurnPipeline"] | null;
+            step: components["schemas"]["Step"];
+            /**
+             * @description Whose turn it is, but the viewer's: those asked for that review, or the closest to it who may do that step.
+             *     Nobody when it ends by itself, or when whoever may does it.
+             */
+            whose: components["schemas"]["UserBrief"][];
+            /**
+             * @description It is for the viewer to do: they were asked for that review; they wrote it or are assigned to it;
+             *     or nobody closer to it may, and they do.
+             */
+            yours: boolean;
+        };
+        TurnJob: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+        };
+        /** @description The pipeline that tells, and the first of its jobs that failed. */
+        TurnPipeline: {
+            /** @description How many jobs failed. */
+            failed: number;
+            /** Format: int64 */
+            iid: number;
+            job?: components["schemas"]["TurnJob"] | null;
+            status: string;
+        };
         Unsubscription: {
             /** @description Emails about it still go to the person. */
             emails: boolean;
             project: string;
         };
+        /**
+         * @description Where a merged change is on its way to: the board shows it until then.
+         * @enum {string}
+         */
+        Until: "production" | "release";
         UpdateGroup: {
             description?: string;
             name: string;
@@ -19122,6 +19430,66 @@ export interface operations {
             };
         };
     };
+    board: {
+        parameters: {
+            query?: {
+                /** @description Part of the title, or the number. */
+                search?: string;
+                /** @description A label's name. */
+                label?: string;
+                /** @description A milestone's title, `None` (none set) or `Any`. */
+                milestone?: string;
+                /** @description How many issues of each column come: 20 by default, at most 100. */
+                cards?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueBoard"];
+                };
+            };
+        };
+    };
+    issues: {
+        parameters: {
+            query?: {
+                /** @description Part of the title (or of a merge request's branch), or the number. */
+                search?: string;
+                /** @description A label's name. */
+                label?: string;
+                /** @description A milestone's title, `None` (none set) or `Any`. */
+                milestone?: string;
+                /** @description The rows of this group a page at a time, in place of its first ten. */
+                group?: components["schemas"]["Group"];
+                /** @description Page of `group`, from 1. */
+                page?: number;
+                /** @description At most 100; 20 by default. */
+                per_page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueTurns"];
+                };
+            };
+        };
+    };
     job_token_allowlist: {
         parameters: {
             query?: never;
@@ -20007,7 +20375,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MergeStatus"];
+                    "application/json": components["schemas"]["MrStatus"];
                 };
             };
         };
@@ -20454,6 +20822,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MrLine"][];
+                };
+            };
+        };
+    };
+    merge_requests: {
+        parameters: {
+            query?: {
+                /** @description Part of the title (or of a merge request's branch), or the number. */
+                search?: string;
+                /** @description A label's name. */
+                label?: string;
+                /** @description A milestone's title, `None` (none set) or `Any`. */
+                milestone?: string;
+                /** @description The rows of this group a page at a time, in place of its first ten. */
+                group?: components["schemas"]["Group"];
+                /** @description Page of `group`, from 1. */
+                page?: number;
+                /** @description At most 100; 20 by default. */
+                per_page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MrTurns"];
                 };
             };
         };

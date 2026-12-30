@@ -14,7 +14,7 @@ import type { Ctx } from "./Project";
 
 // The Smart View on a merge request's page: what it changes on one side, who it reaches on the
 // other, drawn as the Smart View draws its blocks, its answer in words on top; and the same words
-// for the merge box. What is said is worked out in mrSmart.ts.
+// for the merge step. What is said is worked out in mrSmart.ts.
 
 /** For what is worked out outside a component: called as one renders, which `useTranslation` renders again. */
 const say = i18next.getFixedT(null, "mergeRequests");
@@ -626,8 +626,8 @@ export function Ask({ who, waited, onAsk }: { who: S["UserBrief"][]; waited: Exp
   );
 }
 
-/** What a merge request does to the blocks of the Smart View, on its page. `said`: the merge box,
- *  right above, says its alerts already; `aside`: the details panel shows, with its own way to ask
+/** What a merge request does to the blocks of the Smart View, on its page. `said`: its steps,
+ *  right above, say its alerts already; `aside`: the details panel shows, with its own way to ask
  *  people. Nothing when its architecture stays as it is. */
 export function SmartCard({ ctx, m, said, aside }: { ctx: Ctx; m: S["MrDetail"]; said: boolean; aside: boolean }) {
   const s = useMrSmart(ctx, m);

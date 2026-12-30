@@ -295,10 +295,10 @@ export function Suggest<T>({
   );
 }
 
-/** An on/off switch with its label. */
-export function Switch({ checked, onChange, children, disabled }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode; disabled?: boolean }) {
+/** An on/off switch with its label; `title`: its tip, why it cannot be flipped. */
+export function Switch({ checked, onChange, children, disabled, title }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode; disabled?: boolean; title?: string }) {
   return (
-    <label className="switch-row">
+    <label className="switch-row" title={title}>
       <BSwitch.Root className="switch" checked={checked} onCheckedChange={(v) => onChange(v)} disabled={disabled}>
         <BSwitch.Thumb className="switch-thumb" />
       </BSwitch.Root>

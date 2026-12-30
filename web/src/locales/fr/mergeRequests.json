@@ -10,7 +10,6 @@
   "reviewers": "Relecteurs",
   "draft": "Brouillon",
   "name": "Titre",
-  "working": "En cours…",
   "commits_one": "{{count}} commit",
   "commits_many": "{{count}} de commits",
   "commits_other": "{{count}} commits",
@@ -18,6 +17,8 @@
   "files_many": "{{count, number}} de fichiers",
   "files_other": "{{count, number}} fichiers",
   "approved_by": "Approuvée par {{who}}",
+  "approved_by_you": "Approuvée par vous",
+  "approved_by_you_and": "Approuvée par vous et {{who}}",
   "ask": "Demander une relecture à {{who}}",
   "asked": "Relecture demandée",
   "tabs": {
@@ -98,25 +99,16 @@
     "details": "Détails de la merge request",
     "merged": "dans <code>{{target}}</code>",
     "merged_as": "dans <code>{{target}}</code>, commit <a>{{sha}}</a>",
-    "approvals": "Approbations",
-    "none_yet": "Aucune pour l’instant",
-    "no_approval": "Aucune approbation",
-    "approved_when": "{{name}} a approuvé {{when}}",
     "revoke": "Révoquer",
     "revoked": "Approbation révoquée",
     "approve": "Approuver",
     "approved": "Merge request approuvée",
     "changes_requested": "Modifications demandées",
-    "assignees_updated": "Personnes assignées mises à jour",
-    "reviewers_updated": "Relecteurs mis à jour",
     "asked_again": "Nouvelle relecture demandée à {{name}}",
     "labels": "Labels",
     "no_labels": "Aucun",
-    "labels_updated": "Labels mis à jour",
-    "milestone_updated": "Jalon mis à jour",
     "closes": "Ferme",
-    "closes_hint": "Sera fermé quand cette merge request sera fusionnée",
-    "author": "Auteur"
+    "closes_hint": "Sera fermé quand cette merge request sera fusionnée"
   },
   "describe": {
     "applied": "Description appliquée",
@@ -132,7 +124,6 @@
     "label": "Ce qu’il faut changer"
   },
   "method": {
-    "title": "Méthode",
     "label": "Méthode de fusion",
     "merge": "Fusion",
     "squash": "Squash",
@@ -160,9 +151,8 @@
     "threads_many": "{{count}} de discussions ouvertes",
     "threads_other": "{{count}} discussions ouvertes",
     "threads_ok": "Toutes les discussions sont résolues",
-    "conflicts": "Conflits dans <files/>",
     "no_conflicts": "Aucun conflit avec {{target}}",
-    "behind": "Nouveaux commits sur {{target}}",
+    "behind": "{{target}} a des commits plus récents",
     "rebase_hint": "Place les commits de cette merge request par-dessus {{target}}",
     "clash_one": "La fusionner met <mrs/> en conflit : les deux modifient <files/>",
     "rebased": "Rebasée sur {{target}}",
@@ -181,19 +171,13 @@
     "left_one": "Encore {{count}} vérification avant la fusion",
     "left_many": "Encore {{count}} de vérifications avant la fusion",
     "left_other": "Encore {{count}} vérifications avant la fusion",
-    "passes": "réussie",
-    "blocks": "bloque la fusion",
     "merge": "Fusionner dans {{target}}",
     "merged": "Fusionnée dans {{target}}",
     "merge_now": "Fusionner maintenant, sans attendre le pipeline"
   },
   "auto": {
-    "on": "Fusion automatique demandée par <who>{{name}}</who> : fusion dans <code>{{target}}</code> dès que toutes les vérifications réussissent.",
-    "on_method": "Fusion automatique demandée par <who>{{name}}</who> : fusion dans <code>{{target}}</code> dès que toutes les vérifications réussissent ({{method}}).",
     "canceled": "Fusion automatique annulée",
-    "set": "Fusionner automatiquement",
-    "set_done": "Fusion automatique activée",
-    "hint": "Fusionne en votre nom dès que toutes les vérifications réussissent ; de nouveaux commits, ou l’échec d’un pipeline qui doit réussir, l’annulent"
+    "set_done": "Fusion automatique activée"
   },
   "train": {
     "first": "Prochaine à être fusionnée : première du train de fusion de <code>{{target}}</code>.",
@@ -208,26 +192,6 @@
     "hint": "Teste cette merge request par-dessus celles qui la précèdent, puis la fusionne à son tour",
     "add": "Ajouter au train de fusion",
     "checks_first": "Elle pourra rejoindre le train de fusion une fois les vérifications ci-dessus passées."
-  },
-  "jobs": {
-    "all_one": "{{count}} job",
-    "all_many": "{{count}} de jobs",
-    "all_other": "{{count}} jobs",
-    "passed_one": "{{count}} réussi",
-    "passed_many": "{{count}} réussis",
-    "passed_other": "{{count}} réussis",
-    "failed_one": "{{count}} échoué",
-    "failed_many": "{{count}} échoués",
-    "failed_other": "{{count}} échoués",
-    "running_one": "{{count}} en cours",
-    "running_many": "{{count}} en cours",
-    "running_other": "{{count}} en cours",
-    "manual_one": "{{count}} manuel",
-    "manual_many": "{{count}} manuels",
-    "manual_other": "{{count}} manuels",
-    "skipped_one": "{{count}} ignoré",
-    "skipped_many": "{{count}} ignorés",
-    "skipped_other": "{{count}} ignorés"
   },
   "thread": {
     "requested": "A demandé des modifications",
@@ -250,7 +214,8 @@
     "reply": "Répondre",
     "reply_label": "Réponse",
     "reply_placeholder": "Répondre…",
-    "reply_internal": "Répondre en interne…"
+    "reply_internal": "Répondre en interne…",
+    "fold": "Replier sur une ligne"
   },
   "activity": {
     "title": "Activité",
@@ -691,5 +656,13 @@
     "dismissed": "Rappel ignoré",
     "dismissed_back": "Pour vous seulement. La page Versions permet de le réafficher.",
     "contents": "Contenu"
+  },
+  "end": {
+    "title": "Votre relecture",
+    "last_one": "C’était son seul fichier",
+    "last_many": "C’était le dernier de ses {{count}} de fichiers",
+    "last_other": "C’était le dernier de ses {{count}} fichiers",
+    "since": "C’était tout ce qui a changé depuis la dernière",
+    "approved": "Vous l’avez approuvée"
   }
 }

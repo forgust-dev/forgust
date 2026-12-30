@@ -9,12 +9,13 @@ import { Empty, ListHead, Q, readError, Spinner, Tabs, useNamed } from "../../..
 import { unlessLeft } from "../../../shell/arrive";
 import { useCiLive, useMapLive } from "../../../shell/live";
 import { usePageTitle } from "../../../shell/title";
+import { useLastVisit } from "../../../shell/visits";
 import { RefField, useBranches, useTags } from "../Code";
 import { PagedDiff } from "../Diff";
 import type { Ctx } from "../Project";
 import { useMinute } from "../ci/Status";
 import { Flow, Older, OtherWay } from "./Flow";
-import { inHundreds, useBlocks, useCompared, useGraphLive, useLastVisit, useLine, useSignaturesOf, useStatuses, useUnfolding } from "./queries";
+import { inHundreds, useBlocks, useCompared, useGraphLive, useLine, useSignaturesOf, useStatuses, useUnfolding, visitsOf } from "./queries";
 import { lineOf } from "./rows";
 
 /** `/-/compare/<from>...<to>`: what `to` has that `from` has not, its commits then its code (`?view=changes`).
@@ -30,7 +31,7 @@ export function Compare({ ctx, spec }: { ctx: Ctx; spec: string }) {
   const [asked, to] = spec.includes("...") ? spec.split("...") : [params.get("from") ?? (params.has("to") ? main : ""), params.get("to") ?? main];
   // nothing yet: the default branch and the last release it has, which the address then says
   const bare = !asked && !!main && to === main;
-  const last = useLine(ctx, main, "", "", useLastVisit(ctx.p.id, main)?.head, bare);
+  const last = useLine(ctx, main, "", "", useLastVisit(visitsOf(ctx.p.id), main)?.head, bare);
   const from = asked || (bare && last.data?.pages[0].ahead?.release?.tag) || "";
   const linkTo = (from: string, to: string, code = changes) => compareLink(ctx.web, from, to) + qs({ view: code ? "changes" : undefined });
   const found = !asked && from ? linkTo(from, to) : "";

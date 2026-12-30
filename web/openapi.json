@@ -5097,6 +5097,143 @@
         }
       }
     },
+    "/api/v1/projects/{id}/issues_board": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "The issues by how far each got, worked out from who is on them and from their merge requests: nobody moves one by hand.",
+        "operationId": "board",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Part of the title, or the number.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "description": "A label's name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "milestone",
+            "in": "query",
+            "description": "A milestone's title, `None` (none set) or `Any`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cards",
+            "in": "query",
+            "description": "How many issues of each column come: 20 by default, at most 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueBoard"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/issues_by_turn": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "The open issues by whose turn it is: the ones that wait for the viewer, for others, and those nobody is on yet (the first ten of each; `group` has all of one, page by page), each with the merge request that closes it and what that one waits for.",
+        "operationId": "issues",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Part of the title (or of a merge request's branch), or the number.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "description": "A label's name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "milestone",
+            "in": "query",
+            "description": "A milestone's title, `None` (none set) or `Any`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "description": "The rows of this group a page at a time, in place of its first ten.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Group"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "Page of `group`, from 1.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "At most 100; 20 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueTurns"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/job_token_allowlist": {
       "get": {
         "tags": [
@@ -6067,14 +6204,14 @@
         "tags": [
           "merge_requests"
         ],
-        "summary": "Whether the merge request can be merged now: blockers, conflicts, approvals, pipeline, and the head SHA to merge.",
+        "summary": "Whether the merge request can be merged now: blockers, conflicts, approvals, pipeline, the head SHA to merge, and whose turn it is.",
         "operationId": "merge_status",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MergeStatus"
+                  "$ref": "#/components/schemas/MrStatus"
                 }
               }
             }
@@ -6527,6 +6664,84 @@
                   "items": {
                     "$ref": "#/components/schemas/MrLine"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/merge_requests_by_turn": {
+      "get": {
+        "tags": [
+          "merge_requests"
+        ],
+        "summary": "The open merge requests by whose turn it is: the ones that wait for the viewer, for others, for nobody, and the drafts (the first ten of each; `group` has all of one, page by page), each with what is left to do next.",
+        "operationId": "merge_requests",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Part of the title (or of a merge request's branch), or the number.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "description": "A label's name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "milestone",
+            "in": "query",
+            "description": "A milestone's title, `None` (none set) or `Any`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "description": "The rows of this group a page at a time, in place of its first ten.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Group"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "Page of `group`, from 1.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "At most 100; 20 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MrTurns"
                 }
               }
             }
@@ -14406,6 +14621,331 @@
           }
         }
       },
+      "Blocker": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "It is merged, or closed.",
+            "required": [
+              "state",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "not_open"
+                ]
+              },
+              "state": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "draft"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Another layer of its stack merges first.",
+            "required": [
+              "iid",
+              "kind"
+            ],
+            "properties": {
+              "iid": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "after"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`/hold`, by whom when they are still here.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "by": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "on_hold"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "branch",
+              "kind"
+            ],
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "source_gone"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "branch",
+              "kind"
+            ],
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "target_gone"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "conflicts"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "rule",
+              "required",
+              "given",
+              "kind"
+            ],
+            "properties": {
+              "given": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "approvals"
+                ]
+              },
+              "required": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "rule": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "section",
+              "owners",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "code_owners"
+                ]
+              },
+              "owners": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "section": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "by",
+              "kind"
+            ],
+            "properties": {
+              "by": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "changes_requested"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The pipelines must pass, and they say something else; none ran without a status.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "pipeline"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "New critical or high security findings nobody dismissed.",
+            "required": [
+              "count",
+              "kind"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "findings"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "archived"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "url",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "pull_mirror"
+                ]
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`scope` in words: `this project`, `the group acme`.",
+            "required": [
+              "scope",
+              "used",
+              "quota",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "quota_reached"
+                ]
+              },
+              "quota": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "scope": {
+                "type": "string"
+              },
+              "used": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The viewer may not merge: who may.",
+            "required": [
+              "branch",
+              "may",
+              "kind"
+            ],
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "merge_rule"
+                ]
+              },
+              "may": {
+                "$ref": "#/components/schemas/MayMerge"
+              }
+            }
+          }
+        ],
+        "description": "Why a merge request cannot be merged yet: one of `blockers`, for a program to read. Its text is that one."
+      },
       "BotCommand": {
         "type": "object",
         "required": [
@@ -15674,6 +16214,42 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "ClosingMr": {
+        "type": "object",
+        "description": "The open merge request that closes an issue, and whose turn it is.",
+        "required": [
+          "iid",
+          "title",
+          "draft",
+          "turn"
+        ],
+        "properties": {
+          "author": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserBrief",
+                "description": "Who wrote it; null for one imported from elsewhere."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "turn": {
+            "$ref": "#/components/schemas/Turn"
           }
         }
       },
@@ -19698,6 +20274,16 @@
           }
         }
       },
+      "Group": {
+        "type": "string",
+        "description": "Where a list shows an open merge request: in one of these, whoever reads it.",
+        "enum": [
+          "yours",
+          "others",
+          "nobody",
+          "drafts"
+        ]
+      },
       "GroupBot": {
         "type": "object",
         "required": [
@@ -21599,6 +22185,78 @@
           }
         }
       },
+      "IssueBoard": {
+        "type": "object",
+        "description": "A project's issues by how far each got.",
+        "required": [
+          "nobody",
+          "in_progress",
+          "can_take",
+          "opened",
+          "closed"
+        ],
+        "properties": {
+          "can_take": {
+            "type": "boolean"
+          },
+          "closed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "in_progress": {
+            "$ref": "#/components/schemas/IssuesOfTurn",
+            "description": "Assigned, or in a draft."
+          },
+          "in_review": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IssuesOfTurn",
+                "description": "In a merge request; none for one who may not read the code."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "merged": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MergedIssues",
+                "description": "Closed by a merge request that production, or without one the last release, does not have yet; none in a project\nwith neither, or for one who may not read the code."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nobody": {
+            "$ref": "#/components/schemas/IssuesOfTurn",
+            "description": "Neither assigned nor in a merge request."
+          },
+          "opened": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are open and closed, whatever is searched."
+          }
+        }
+      },
+      "IssueBranch": {
+        "type": "object",
+        "description": "A branch named after an issue (`12-remember-the-cart`).",
+        "required": [
+          "name",
+          "ahead"
+        ],
+        "properties": {
+          "ahead": {
+            "type": "boolean",
+            "description": "It has commits of its own, so something to open a merge request for."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "IssueDetail": {
         "allOf": [
           {
@@ -21613,9 +22271,21 @@
               "can_assign",
               "can_set_confidential",
               "can_comment_internal",
+              "can_take",
               "merge_requests"
             ],
             "properties": {
+              "branch": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/IssueBranch",
+                    "description": "The branch named after it (`12-remember-the-cart`), while it is open and no open merge request closes it (for readers of the code)."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "can_assign": {
                 "type": "boolean",
                 "description": "Reporter+ or the author: may set assignees."
@@ -21635,6 +22305,10 @@
                 "type": "boolean",
                 "description": "The author, an assignee or a Reporter+: may make it confidential or not."
               },
+              "can_take": {
+                "type": "boolean",
+                "description": "The viewer may assign it to themselves."
+              },
               "description_html": {
                 "type": "string",
                 "description": "Sanitized HTML of the description (Markdown)."
@@ -21644,7 +22318,18 @@
                 "items": {
                   "$ref": "#/components/schemas/RelatedMr"
                 },
-                "description": "Merge requests that reference this issue (for readers of the code)."
+                "description": "Merge requests that reference this issue, the last updated or merged first (for readers of the code)."
+              },
+              "until": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Until",
+                    "description": "Where what is merged is on its way to: production, else a release; none in a project with neither (for readers\nof the code)."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
@@ -21828,6 +22513,98 @@
             }
           }
         ]
+      },
+      "IssueOfTurn": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/IssueDto"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "branch": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/IssueBranch",
+                    "description": "Without one, the branch named after it."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "merge_request": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ClosingMr",
+                    "description": "The open merge request that closes it when it merges (for readers of the code): of several, one that is no draft."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "IssueTurns": {
+        "type": "object",
+        "description": "A project's open issues, each in one group, the last updated first.",
+        "required": [
+          "yours",
+          "others",
+          "nobody",
+          "can_take",
+          "opened",
+          "closed"
+        ],
+        "properties": {
+          "can_take": {
+            "type": "boolean",
+            "description": "The viewer may assign one to themselves."
+          },
+          "closed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "nobody": {
+            "$ref": "#/components/schemas/IssuesOfTurn",
+            "description": "Neither assigned nor in a merge request."
+          },
+          "opened": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are open and closed, whatever is searched."
+          },
+          "others": {
+            "$ref": "#/components/schemas/IssuesOfTurn"
+          },
+          "yours": {
+            "$ref": "#/components/schemas/IssuesOfTurn",
+            "description": "What waits for the viewer: the merge request that closes it does, or it is assigned to them and has none."
+          }
+        }
+      },
+      "IssuesOfTurn": {
+        "type": "object",
+        "description": "A group of issues: how many there are, and the ones asked for.",
+        "required": [
+          "total",
+          "issues"
+        ],
+        "properties": {
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IssueOfTurn"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
       },
       "ItemHit": {
         "type": "object",
@@ -24197,6 +24974,17 @@
           }
         }
       },
+      "MayMerge": {
+        "type": "string",
+        "description": "Who may merge into a branch.",
+        "enum": [
+          "nobody",
+          "developers",
+          "maintainers",
+          "owners",
+          "not_you"
+        ]
+      },
       "McpAgent": {
         "type": "object",
         "description": "A live token of the user an MCP client has used.",
@@ -24655,9 +25443,11 @@
         "required": [
           "can_merge",
           "blockers",
+          "reasons",
           "conflicts",
           "fast_forward",
           "approval_rules",
+          "reviews_awaited",
           "unresolved_threads",
           "user_can_merge",
           "pipelines",
@@ -24733,6 +25523,18 @@
             },
             "description": "Those pipelines, one per workflow, by its name."
           },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Blocker"
+            },
+            "description": "The same reasons, in the same order, for a program to read."
+          },
+          "reviews_awaited": {
+            "type": "integer",
+            "description": "How many of those asked for a review have not answered: they hold nothing back by themselves.",
+            "minimum": 0
+          },
           "target_sha": {
             "type": [
               "string",
@@ -24753,6 +25555,71 @@
           },
           "user_can_merge": {
             "type": "boolean"
+          }
+        }
+      },
+      "MergedIssue": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/IssueDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "merged_by",
+              "merged_by_title"
+            ],
+            "properties": {
+              "environment": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The environment closest to production that has it, if any does."
+              },
+              "merged_by": {
+                "type": "integer",
+                "format": "int64",
+                "description": "The merge request that closed it, and who wrote that one."
+              },
+              "merged_by_author": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/UserBrief"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "merged_by_title": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "An issue whose merge request is merged, on its way to production."
+      },
+      "MergedIssues": {
+        "type": "object",
+        "required": [
+          "until",
+          "total",
+          "issues"
+        ],
+        "properties": {
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MergedIssue"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "until": {
+            "$ref": "#/components/schemas/Until"
           }
         }
       },
@@ -25483,7 +26350,8 @@
             "required": [
               "labels",
               "assignees",
-              "reviewers"
+              "reviewers",
+              "notes_count"
             ],
             "properties": {
               "assignees": {
@@ -25492,11 +26360,22 @@
                   "$ref": "#/components/schemas/UserBrief"
                 }
               },
+              "author_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "labels": {
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/Label"
                 }
+              },
+              "notes_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Comments written by people that everyone who sees it sees (neither system notes nor internal ones)."
               },
               "reviewers": {
                 "type": "array",
@@ -25517,6 +26396,25 @@
             }
           }
         ]
+      },
+      "MrOfTurn": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MrListItem"
+          },
+          {
+            "type": "object",
+            "required": [
+              "turn"
+            ],
+            "properties": {
+              "turn": {
+                "$ref": "#/components/schemas/Turn"
+              }
+            }
+          }
+        ],
+        "description": "An open merge request, and whose turn it is."
       },
       "MrReader": {
         "type": "object",
@@ -25608,6 +26506,30 @@
           }
         }
       },
+      "MrStatus": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MergeStatus"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "turn": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Turn",
+                    "description": "What is left to do next, and by whom; none once it is merged or closed."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Where a merge request stands: what its merge waits for, and whose turn it is."
+      },
       "MrTests": {
         "type": "object",
         "required": [
@@ -25675,6 +26597,53 @@
               "type": "string"
             },
             "description": "Failing on the target branch, passing here: `classname::name`."
+          }
+        }
+      },
+      "MrTurns": {
+        "type": "object",
+        "description": "A project's open merge requests, each in one group, the last updated first.",
+        "required": [
+          "yours",
+          "others",
+          "nobody",
+          "drafts"
+        ],
+        "properties": {
+          "drafts": {
+            "$ref": "#/components/schemas/MrsOfTurn"
+          },
+          "nobody": {
+            "$ref": "#/components/schemas/MrsOfTurn",
+            "description": "What nobody follows: opened by a bot, or by somebody who left, with no one assigned nor reviewing."
+          },
+          "others": {
+            "$ref": "#/components/schemas/MrsOfTurn",
+            "description": "What waits for somebody else, or for something that ends by itself."
+          },
+          "yours": {
+            "$ref": "#/components/schemas/MrsOfTurn",
+            "description": "What waits for the viewer: a review they were asked for, one of theirs to correct or to merge."
+          }
+        }
+      },
+      "MrsOfTurn": {
+        "type": "object",
+        "description": "A group of merge requests: how many there are, and the ones asked for.",
+        "required": [
+          "total",
+          "merge_requests"
+        ],
+        "properties": {
+          "merge_requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MrOfTurn"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -28947,12 +29916,27 @@
           "iid",
           "title",
           "state",
+          "draft",
           "closes"
         ],
         "properties": {
+          "author": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserBrief",
+                "description": "Who opened it, but for one opened elsewhere (imported)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "closes": {
             "type": "boolean",
             "description": "Its description closes this issue when it merges (`Closes #12`), into the default branch."
+          },
+          "draft": {
+            "type": "boolean"
           },
           "iid": {
             "type": "integer",
@@ -29791,7 +30775,8 @@
             "type": "object",
             "required": [
               "state",
-              "changes_pending"
+              "changes_pending",
+              "since"
             ],
             "properties": {
               "changes_pending": {
@@ -29805,6 +30790,11 @@
                 ],
                 "format": "int64",
                 "description": "The comment changes were requested with (when `state` is requested_changes)."
+              },
+              "since": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When they were asked, or answered so."
               },
               "state": {
                 "type": "string",
@@ -32016,6 +33006,29 @@
           }
         }
       },
+      "Step": {
+        "type": "string",
+        "description": "What is left to do next on an open merge request.",
+        "enum": [
+          "review",
+          "draft",
+          "train",
+          "branch_gone",
+          "conflicts",
+          "failed",
+          "changes",
+          "after",
+          "hold",
+          "running",
+          "threads",
+          "reviewer",
+          "approvals",
+          "no_pipeline",
+          "findings",
+          "blocked",
+          "ready"
+        ]
+      },
       "StorageKinds": {
         "type": "object",
         "required": [
@@ -32920,6 +33933,118 @@
           }
         }
       },
+      "Turn": {
+        "type": "object",
+        "description": "What an open merge request waits for, and from whom.",
+        "required": [
+          "step",
+          "yours",
+          "whose",
+          "people",
+          "count",
+          "auto"
+        ],
+        "properties": {
+          "after": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The merge request to merge before it."
+          },
+          "auto": {
+            "type": "boolean",
+            "description": "Set to merge by itself, once nothing is left."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many: files in conflict, threads to resolve, approvals left (of the one rule that lacks some),\nsecurity findings; its place on the merge train."
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserBrief"
+            },
+            "description": "Who led there, but the viewer: those who requested the changes, who approved it."
+          },
+          "pipeline": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TurnPipeline",
+                "description": "With `failed`, `running` and `no_pipeline`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "step": {
+            "$ref": "#/components/schemas/Step"
+          },
+          "whose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserBrief"
+            },
+            "description": "Whose turn it is, but the viewer's: those asked for that review, or the closest to it who may do that step.\nNobody when it ends by itself, or when whoever may does it."
+          },
+          "yours": {
+            "type": "boolean",
+            "description": "It is for the viewer to do: they were asked for that review; they wrote it or are assigned to it;\nor nobody closer to it may, and they do."
+          }
+        }
+      },
+      "TurnJob": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "TurnPipeline": {
+        "type": "object",
+        "description": "The pipeline that tells, and the first of its jobs that failed.",
+        "required": [
+          "iid",
+          "status",
+          "failed"
+        ],
+        "properties": {
+          "failed": {
+            "type": "integer",
+            "description": "How many jobs failed.",
+            "minimum": 0
+          },
+          "iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "job": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TurnJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
       "Unsubscription": {
         "type": "object",
         "required": [
@@ -32935,6 +34060,14 @@
             "type": "string"
           }
         }
+      },
+      "Until": {
+        "type": "string",
+        "description": "Where a merged change is on its way to: the board shows it until then.",
+        "enum": [
+          "production",
+          "release"
+        ]
       },
       "UpdateGroup": {
         "type": "object",

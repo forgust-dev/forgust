@@ -144,14 +144,11 @@ pub async fn badges(state: &AppState, list: &[MergeRequest]) -> ApiResult<HashMa
     Ok(out)
 }
 
-/// The blocker for merging `m` while lower layers are open.
-pub async fn merge_blocker(state: &AppState, m: &MergeRequest) -> ApiResult<Option<String>> {
+/// The layer to merge before `m`: the lowest open one of its stack, unless it is this one.
+pub async fn merges_after(state: &AppState, m: &MergeRequest) -> ApiResult<Option<i64>> {
     let Some(sid) = m.stack_id else { return Ok(None) };
     let (_, list) = members(state, sid).await?;
-    Ok(match list.iter().find(|x| x.state == "opened") {
-        Some(low) if low.id != m.id => Some(format!("merge !{} first: a stack merges from the bottom up", low.iid)),
-        _ => None,
-    })
+    Ok(list.iter().find(|x| x.state == "opened").filter(|low| low.id != m.id).map(|low| low.iid))
 }
 
 async fn note(state: &AppState, m: &MergeRequest, author: Option<i64>, text: &str) -> ApiResult<()> {

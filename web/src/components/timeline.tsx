@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
 import { CalendarClock, Check, CircleCheck, Clock3, Dot, Eye, FileWarning, GitBranch, GitBranchPlus, GitCommitHorizontal, GitMerge, Hand, Layers, Link2, Lock, Milestone, RotateCcw, Tag, Undo2, UserMinus, UserPlus, X } from "lucide-react";
+import { useSession } from "../session";
+import { useLastVisit, useLooked } from "../shell/visits";
 import { clock, inLocale, moment } from "../words";
 import { Segmented } from "./controls";
 
@@ -39,7 +41,7 @@ export function systemEvent(body: string, of: "issue" | "merge request" = "merge
   if (body.startsWith("added ~") || body.startsWith("removed ~")) return { icon: <Tag size={12} />, tone: "" };
   if (body.startsWith("changed milestone") || body.startsWith("removed milestone")) return { icon: <Milestone size={12} />, tone: "" };
   if (body === "requested changes") return { icon: <FileWarning size={12} />, tone: "bad" };
-  // it waits to merge by itself (the merge box's clock), in a stack, or on hold
+  // it waits to merge by itself (its steps' clock), in a stack, or on hold
   if (body.includes("auto-merge") || body.includes("the merge train")) return { icon: <Clock3 size={12} />, tone: "" };
   if (/^stacked on |stacked on top$|^removed from its stack|^retargeted to |^could not be rebased /.test(body)) return { icon: <Layers size={12} />, tone: "" };
   if (/^(put|took) this merge request o(n|ff) hold/.test(body)) return { icon: <Hand size={12} />, tone: "" };
@@ -159,7 +161,21 @@ function mergeRun<T extends Note>(run: T[]): T[] {
   });
 }
 
-export type LogEntry = { at: string; key: string; icon: ReactNode; tone?: string; boxed?: boolean; body: ReactNode };
+/** `isNew`: the reader has not seen it (`useNews`). */
+export type LogEntry = { at: string; key: string; icon: ReactNode; tone?: string; boxed?: boolean; isNew?: boolean; body: ReactNode };
+
+type Dated = { created_at: string; author_username?: string | null };
+
+/** What is new on an issue's or a merge request's page since the reader last looked at it in this browser, but for what
+ *  they did themselves. `of` is which one ("!12"), `all` everything on it, to remember how far it was read. */
+export function useNews(pid: number, of: string, all: Dated[]): (x: Dated) => boolean {
+  const { user } = useSession();
+  const list = `activity.seen.${pid}`;
+  const was = useLastVisit(list, of);
+  const last = all.reduce<string | undefined>((a, x) => (a && Date.parse(a) >= Date.parse(x.created_at) ? a : x.created_at), undefined);
+  useLooked(list, of, last);
+  return (x) => !!was && Date.parse(x.created_at) > Date.parse(was.head) && !(user && x.author_username === user.username);
+}
 
 /** What an activity shows: everything, its comments alone, or its history alone (what changed, its pipelines). */
 export type ActivityShows = "all" | "comments" | "history";
@@ -198,15 +214,18 @@ export function threadsOf<T extends { id: number; parent_id?: number | null }>(n
 export function Timeline({ entries, empty }: { entries: LogEntry[]; empty?: ReactNode }) {
   const { t } = useTranslation();
   let lastDay = "";
+  const news = entries.filter((e) => e.isNew).length;
+  const from = entries.findIndex((e) => e.isNew);
   return (
     <div className="timeline">
       {entries.length === 0 && <p className="muted small">{empty ?? t("activity.empty")}</p>}
-      {entries.map((e) => {
+      {entries.map((e, i) => {
         const day = dayLabel(e.at);
         const sep = day !== lastDay;
         lastDay = day;
         return (
           <div key={e.key}>
+            {i === from && <div className="tl-new">{t("activity.new_since", { count: news })}</div>}
             {sep && <div className="tl-day">{day}</div>}
             <div className={`tl-row ${e.boxed ? "boxed" : ""}`}>
               <time dateTime={e.at} title={moment(e.at)}>

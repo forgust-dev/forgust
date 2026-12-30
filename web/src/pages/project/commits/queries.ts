@@ -3,7 +3,7 @@ import { api, qs, type S } from "../../../api/client";
 import { keepPreviousData, queryOptions, useInfiniteQuery, useQueries, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from "../../../api/query";
 import { keys } from "../../../prefetch";
 import { useProjectEvents } from "../../../shell/live";
-import { readPref, usePref, writePref } from "../../../shell/theme";
+import { readPref, writePref } from "../../../shell/theme";
 import { sameLogos, withLogos } from "../blockMark";
 import type { Ctx } from "../Project";
 import { commitStatusesQuery } from "../History";
@@ -199,56 +199,8 @@ const broughtQuery = (ctx: Ctx, { id, parents: [base, tip] }: { id: string; pare
     queryFn: async () => (await api.get<S["CommitInfo"][]>(`${ctx.base}/commits${qs({ ref: tip, not: base, per_page: 100 })}`)).filter((c) => c.parents.length < 2),
   });
 
-// ------------------------------------------------------------------ the last visit
-
-/** Where a branch was when somebody looked at it, and when that was. */
-export type Visit = { head: string; at: number };
-/** By branch: this visit, and the one before. */
-type Visits = Record<string, { now: Visit; was?: Visit }>;
-
-/** Away for longer than this, one is back for a new visit. */
-const AWAY = 3_600_000;
-/** The branches whose visits are kept, those looked at last. */
-const KEPT = 20;
-
-const visitsKey = (pid: number) => `commits.seen.${pid}`;
-/** The visit before the one that is going on at this moment. */
-const before = (had: Visits[string] | undefined, at: number) => (had && at - had.now.at > AWAY ? had.now : had?.was);
-
-/** Where the branch was at the last visit, in this browser: none the first time. Opening a commit and
- *  coming back is the same visit; an hour away, or a tab left for as long, begins another. */
-export function useLastVisit(pid: number, branch: string): Visit | undefined {
-  const [all] = usePref<Visits>(visitsKey(pid), {});
-  // as it will be once this visit is kept (useLooked): said from the first draw on
-  const [came] = useState(Date.now);
-  return before(all[branch], came);
-}
-
-/** Keeps that the branch is looked at, where it is now, for as long as it is. */
-export function useLooked(pid: number, branch: string, head: string | undefined) {
-  useEffect(() => {
-    const key = visitsKey(pid);
-    if (!head) return;
-    const look = () => {
-      const had = readPref<Visits>(key, {});
-      const now = { head, at: Date.now() };
-      const next: Visits = { ...had, [branch]: { now, was: before(had[branch], now.at) } };
-      const kept = Object.entries(next).sort(([, a], [, b]) => b.now.at - a.now.at);
-      writePref(key, Object.fromEntries(kept.slice(0, KEPT)));
-    };
-    const looked = () => document.visibilityState === "visible" && look();
-    looked();
-    const timer = window.setInterval(looked, 60_000);
-    // back to it (a new visit, perhaps), or on the way out: it was looked at until now
-    document.addEventListener("visibilitychange", look);
-    window.addEventListener("pagehide", look);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", look);
-      window.removeEventListener("pagehide", look);
-    };
-  }, [pid, branch, head]);
-}
+/** Where the visits of a project's branches are kept (`shell/visits.ts`). */
+export const visitsOf = (pid: number) => `commits.seen.${pid}`;
 
 // ------------------------------------------------------------------ one goes in
 

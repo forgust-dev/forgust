@@ -24,6 +24,8 @@ pub struct Reviewer {
     /// The changes they requested hold the merge, also once the author asked them to look again:
     /// until they approve, or someone other than the author asks them again or removes them.
     pub changes_pending: bool,
+    /// When they were asked, or answered so.
+    pub since: chrono::DateTime<chrono::Utc>,
 }
 
 /// What a replace changed: users added and users removed.
@@ -53,7 +55,7 @@ pub async fn mr_assignees(e: impl PgExecutor<'_>, mr_ids: &[i64]) -> Result<Vec<
 
 pub async fn mr_reviewers(e: impl PgExecutor<'_>, mr_ids: &[i64]) -> Result<Vec<(i64, Reviewer)>> {
     let rows = sqlx::query!(
-        "SELECT r.merge_request_id, r.state, r.review_note_id, r.changes_pending, u.id, u.username, u.name
+        "SELECT r.merge_request_id, r.state, r.review_note_id, r.changes_pending, r.updated_at, u.id, u.username, u.name
          FROM merge_request_reviewers r JOIN users u ON u.id = r.user_id
          WHERE r.merge_request_id = ANY($1) ORDER BY r.created_at, u.username",
         mr_ids
@@ -70,6 +72,7 @@ pub async fn mr_reviewers(e: impl PgExecutor<'_>, mr_ids: &[i64]) -> Result<Vec<
                     review_note_id: if r.state == "requested_changes" { r.review_note_id } else { None },
                     state: r.state,
                     changes_pending: r.changes_pending,
+                    since: r.updated_at,
                 },
             )
         })

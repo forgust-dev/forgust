@@ -1,15 +1,18 @@
-/* How far a change got, once it is merged: down the card of its merge request, a stop for each place, and in a sentence
- * where there is one thing to say of it (a commit's facts, an issue under the one that closes it). What the default
- * branch does not have (a backport) says where it is, never where it is not yet: the server leaves that out. */
+/* How far a change got, once it is merged: down the card of its merge request and of the issue it closed, a stop for each
+ * place, and in a sentence where there is one thing to say of it (a commit's facts, a merge request that names an issue).
+ * What the default branch does not have (a backport) says where it is, never where it is not yet: the server leaves that
+ * out. */
 import type { ReactNode } from "react";
+import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Globe, Rocket } from "lucide-react";
 import { api, enc, qs, refLink, type S } from "../../api/client";
 import { queryOptions, useQuery } from "../../api/query";
+import { PathStep } from "../../components/path";
 import type { Tone } from "../../components/ui";
 import { clock, dayName, dayTime, listed, moment } from "../../words";
-import { andList } from "./mapWords";
+import { andList, andSome } from "./mapWords";
 import type { Ctx } from "./Project";
 
 type Far = S["GraphReach"];
@@ -46,8 +49,8 @@ export const goesOn = (r: Far, into: string) => into !== r.branch || r.releases 
 const inProduction = (e: Place) => e.tier === "production";
 const hasProduction = (r: Far) => r.environments.some(inProduction);
 
-/** Why it is not somewhere, in the tone of that. */
-type Not = { says: string; tone?: Tone };
+/** Why it is not somewhere, in the tone of that; `soon`: on its way there. */
+type Not = { says: string; tone?: Tone; soon?: boolean };
 
 /** The deployment that would bring it there. */
 const NEXT = {
@@ -75,95 +78,151 @@ function placesOf({ environments: all }: Far): [Place[], Place[]] {
   return [shown, all.filter((e) => !shown.includes(e))];
 }
 
-/** The branch it was merged into, then each place it got to and when; dashed, where it is not yet, or no longer,
- *  and what became of the deployment that would bring it. */
-export function ReachLine({ web, reach: r, into }: { web: string; reach: Far; into: { branch: string; commit?: string | null; at?: string | null } }) {
-  const { t } = useTranslation();
-  const [places, others] = placesOf(r);
-  const there = (of: Place[]) => of.filter((e) => e.here).map((e) => ({ at: e.since, stop: <Stop key={e.id} to={`${web}/-/environments/${e.id}`} name={e.name} at={e.since} /> }));
+/** A place it got to (`at`, when that is known), or where it is not. */
+type StopAt = { key: string | number; to: string; name: string; title?: string; tag?: boolean; commit?: string | null; at?: string | null; not?: Not };
+/** What it was merged into. */
+type Into = { branch: string; commit?: string | null; at?: string | null };
+
+/** The branch it was merged into, then each place it got to, in that order, then where it is not yet, or no longer, and
+ *  what became of the deployment that would bring it; `others`: the environments a line has no room for. */
+export function stopsOf(t: TFunction, web: string, r: Far, into: Into): { line: StopAt[]; others: StopAt[] } {
+  const [places, rest] = placesOf(r);
+  const branch = ({ branch: name, commit, at }: Into): StopAt => ({ key: `branch ${name}`, to: refLink(web, "commits", name), name, commit, at });
+  const env = (e: Place): StopAt => ({ key: e.id, to: `${web}/-/environments/${e.id}`, name: e.name });
   const whyNot = ({ next, until }: Place): Not => {
-    if (next) return { says: t(NEXT[next].says), tone: NEXT[next].tone };
+    if (next) return { says: t(NEXT[next].says), tone: NEXT[next].tone, soon: next !== "failed" };
     return until ? { says: t("reach.rolled_back", { when: dayTime(Date.parse(until)) }), tone: "warn" } : { says: t("reach.not_yet") };
   };
+  const there = (of: Place[]) => of.filter((e) => e.here).map((e) => ({ ...env(e), at: e.since }));
   const left = (of: Place[]) =>
     of
       .filter((e) => !e.here)
       .sort((a, b) => rank(a) - rank(b))
-      .map((e) => <Stop key={e.id} to={`${web}/-/environments/${e.id}`} name={e.name} not={whyNot(e)} />);
-  const too = others.filter((e) => e.here).length;
+      .map((e) => ({ ...env(e), not: whyNot(e) }));
   // no date: longer ago than anything that is known
-  const inOrder = (of: { at?: string | null; stop: ReactNode }[]) => of.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? "")).map((s) => s.stop);
-  const release = r.release && { at: r.release.released_at, stop: <Stop key="release" to={`${web}/-/releases/${enc(r.release.tag)}`} name={r.release.tag} title={r.release.name} tag at={r.release.released_at} /> };
+  const inOrder = (of: StopAt[]) => of.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
+  const release: StopAt[] = r.release ? [{ key: "release", to: `${web}/-/releases/${enc(r.release.tag)}`, name: r.release.tag, title: r.release.name, tag: true, at: r.release.released_at }] : [];
+  const next: StopAt[] = r.releases && !r.release && !hasProduction(r) ? [{ key: "release", to: `${web}/-/releases`, name: t("reach.next_release"), not: { says: t("reach.not_yet") } }] : [];
+  return {
+    line: [branch(into), ...(into.branch !== r.branch && r.commit ? [branch(r)] : []), ...inOrder([...release, ...there(places)]), ...left(places), ...next],
+    others: [...inOrder(there(rest)), ...left(rest)],
+  };
+}
+
+/** The places, a step each, down the card of what was merged. */
+export function ReachLine({ web, reach, into }: { web: string; reach: Far; into: Into }) {
+  const { t } = useTranslation();
+  const { line, others } = stopsOf(t, web, reach, into);
   return (
     <>
-      <ol className="reach">
-        <Branch web={web} {...into} />
-        {into.branch !== r.branch && r.commit && <Branch web={web} {...r} />}
-        {inOrder([...(release ? [release] : []), ...there(places)])}
-        {left(places)}
-        {r.releases && !r.release && !hasProduction(r) && <Stop to={`${web}/-/releases`} name={t("reach.next_release")} not={{ says: t("reach.not_yet") }} />}
+      <ol className="path">
+        <Stops web={web} of={line} />
       </ol>
-      {others.length > 0 && (
-        <details className="reach-others">
-          <summary>
-            {t("reach.more", { count: others.length })}
-            <span className="reach-when">{too === 0 ? t("reach.not_yet") : t(too === others.length ? "reach.in_all" : "reach.in_some", { count: too })}</span>
-          </summary>
-          <ol className="reach">
-            {inOrder(there(others))}
-            {left(others)}
-          </ol>
-        </details>
-      )}
+      <Rest web={web} of={others} />
     </>
   );
 }
 
-function Branch({ web, branch, commit, at }: { web: string; branch: string; commit?: string | null; at?: string | null }) {
+/** Each place it got to is done; where it is on its way to is waited for, a deployment that failed is in the way. */
+export const Stops = ({ web, of }: { web: string; of: StopAt[] }) =>
+  of.map((s) => (
+    <PathStep
+      key={s.key}
+      st={!s.not ? "done" : s.not.soon ? "run" : s.not.tone === "danger" ? "bad" : "todo"}
+      name={
+        <span className="reach-name">
+          <Link to={s.to} className={s.tag ? "ref-chip" : "path-name"} title={s.title}>
+            {s.name}
+          </Link>
+          {s.commit && (
+            <Link to={`${web}/-/commit/${s.commit}`} className="sha">
+              {s.commit.slice(0, 8)}
+            </Link>
+          )}
+        </span>
+      }
+      aside={<When of={s} />}
+    />
+  ));
+
+/** What ends a stop's line: when it got there, or why it is not there. */
+function When({ of: { to, at, not } }: { of: StopAt }) {
+  if (not)
+    // what goes on there is seen, and started, on its page
+    return not.tone ? (
+      <Link to={to} className={`reach-when tone-${not.tone}`}>
+        {not.says}
+      </Link>
+    ) : (
+      <span className="reach-when">{not.says}</span>
+    );
+  if (!at) return null;
   return (
-    <Stop to={refLink(web, "commits", branch)} name={branch} at={at}>
-      {commit && (
-        <Link to={`${web}/-/commit/${commit}`} className="sha">
-          {commit.slice(0, 8)}
-        </Link>
-      )}
-    </Stop>
+    <time className="reach-when" dateTime={at} title={moment(at)}>
+      {dayName(Date.parse(at))} <span>{clock(at)}</span>
+    </time>
   );
 }
 
-function Stop({ to, name, title = name, tag, at, not, children }: { to: string; name: string; title?: string; tag?: boolean; at?: string | null; not?: Not; children?: ReactNode }) {
+/** The environments a line leaves out, in a fold under it. */
+export function Rest({ web, of }: { web: string; of: StopAt[] }) {
+  const { t } = useTranslation();
+  if (!of.length) return null;
+  const too = of.filter((s) => !s.not).length;
   return (
-    <li className={not && (not.tone ? `not tone-${not.tone}` : "not")}>
-      <Link to={to} className={tag ? "ref-chip" : "ellipsis"} title={title}>
-        {name}
-      </Link>
-      {children}
-      {/* what goes on there is seen, and started, on its page */}
-      {not &&
-        (not.tone ? (
-          <Link to={to} className="reach-when">
-            {not.says}
-          </Link>
-        ) : (
-          <span className="reach-when">{not.says}</span>
-        ))}
-      {at && (
-        <time className="reach-when" dateTime={at} title={moment(at)}>
-          {dayName(Date.parse(at))} <span>{clock(at)}</span>
-        </time>
-      )}
-    </li>
+    <details className="reach-others">
+      <summary>
+        {t("reach.more", { count: of.length })}
+        <span className="reach-when">{too === 0 ? t("reach.not_yet") : t(too === of.length ? "reach.in_all" : "reach.in_some", { count: too })}</span>
+      </summary>
+      <ol className="path">
+        <Stops web={web} of={of} />
+      </ol>
+    </details>
   );
+}
+
+/** Production, else the environments closest to it: those that have it and those that do not, and the closest one that
+ *  has it; since when it is in all of them, and until when it was in the others, when that is known. */
+function goalOf(r: Far) {
+  const goal = r.environments.filter((e) => e.tier === r.environments[0].tier);
+  const there = goal.filter((e) => e.here);
+  const left = goal.filter((e) => !e.here);
+  /** The last of several moments, when all are known. */
+  const last = (of: (string | null | undefined)[]) => (of.length > 0 && of.every(Boolean) ? dayTime(Math.max(...of.map((at) => Date.parse(at!)))) : undefined);
+  return {
+    there,
+    left,
+    near: there.length > 0 ? there : r.environments.filter((e) => e.here).slice(0, 1),
+    // all of production, wherever it runs, goes by that word
+    all: (of: Place[]) => !!r.commit && hasProduction(r) && of.length > 1 && of.length === goal.length,
+    since: last(there.map((e) => e.since)),
+    until: last(left.map((e) => e.until)),
+  };
+}
+
+/** Whether it is released, rather than deployed: a project without a production says that. */
+const byRelease = (r: Far) => r.releases && !hasProduction(r);
+
+/** In two parts, an issue's card: where it is, then where it is not yet, or since when. */
+export function reachHead(t: TFunction, r: Far): [ReactNode, ReactNode?] {
+  const merged = t("reach.merged_into", { branch: r.branch });
+  if (byRelease(r)) return r.release ? [<Trans t={t} i18nKey="reach.released" components={{ release: <span /> }} values={{ tag: r.release.tag }} />] : [merged, t("reach.not_released")];
+  if (!r.environments.length) return [merged];
+  const { there, left, near, all, since, until } = goalOf(r);
+  const names = (of: Place[]) => <>{all(of) ? t("reach.production") : andSome(of.map((e) => e.name), 3)}</>;
+  if (!left.length) return [<Trans t={t} i18nKey="reach.in" components={{ names: names(there) }} />, since && t("reach.since", { when: since })];
+  const not = until ? <Trans t={t} i18nKey="reach.no_longer" values={{ when: until }} components={{ left: names(left) }} /> : <Trans t={t} i18nKey="reach.nowhere_yet" components={{ left: names(left) }} />;
+  return near.length ? [<Trans t={t} i18nKey="reach.in" components={{ names: names(near) }} />, there.length > 0 && left.length > 1 ? t("reach.not_others") : not] : [merged, not];
 }
 
 /** The one thing to say of it: whether it is in production, else where it comes closest; of a project without
  *  production, whether it is released, else where it is deployed. */
 export function ReachSaid({ web, reach: r }: { web: string; reach: Far }) {
   const { t } = useTranslation();
-  const goal = r.environments.filter((e) => e.tier === r.environments[0].tier);
+  const { there, left, near, all, since, until } = goalOf(r);
   const names = (of: Place[]) => {
-    // all of production, wherever it runs, goes by that word
-    if (r.commit && hasProduction(r) && of.length > 1 && of.length === goal.length) return <Link to={`${web}/-/environments`}>{t("reach.production")}</Link>;
+    if (all(of)) return <Link to={`${web}/-/environments`}>{t("reach.production")}</Link>;
     const link = (e: Place) => (
       <Link key={e.id} to={`${web}/-/environments/${e.id}`}>
         {e.name}
@@ -171,21 +230,14 @@ export function ReachSaid({ web, reach: r }: { web: string; reach: Far }) {
     );
     return <>{andList(of.length > 3 ? [...of.slice(0, 2).map(link), t("reach.more", { count: of.length - 2 })] : of.map(link))}</>;
   };
-  /** The last of several moments, when all are known. */
-  const last = (of: (string | null | undefined)[]) => (of.length > 0 && of.every(Boolean) ? dayTime(Math.max(...of.map((at) => Date.parse(at!)))) : undefined);
   let says: ReactNode;
-  if (r.releases && !hasProduction(r)) {
+  if (byRelease(r)) {
     says = r.release ? <Trans t={t} i18nKey="reach.released" components={{ release: <Link to={`${web}/-/releases/${enc(r.release.tag)}`} /> }} values={{ tag: r.release.tag }} /> : t("reach.not_released");
-  } else if (goal.length > 0) {
-    const there = goal.filter((e) => e.here);
-    const left = goal.filter((e) => !e.here);
-    const near = there.length > 0 ? there : r.environments.filter((e) => e.here).slice(0, 1);
-    const since = last(there.map((e) => e.since));
-    const until = last(left.map((e) => e.until));
-    const all = since ? "reach.in_since" : "reach.in";
+  } else if (r.environments.length > 0) {
+    const everywhere = since ? "reach.in_since" : "reach.in";
     const some = there.length > 0 && left.length > 1 ? "reach.in_not_others" : until ? "reach.in_no_longer" : "reach.in_not_yet";
     const none = until ? "reach.no_longer" : "reach.nowhere_yet";
-    says = <Trans t={t} i18nKey={left.length === 0 ? all : near.length > 0 ? some : none} values={{ when: left.length === 0 ? since : until }} components={{ names: names(near), left: names(left) }} />;
+    says = <Trans t={t} i18nKey={left.length === 0 ? everywhere : near.length > 0 ? some : none} values={{ when: left.length === 0 ? since : until }} components={{ names: names(near), left: names(left) }} />;
   }
   if (!says) return null;
   return (

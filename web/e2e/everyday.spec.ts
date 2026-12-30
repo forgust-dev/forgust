@@ -1,8 +1,10 @@
-import { request as http, type Page } from "@playwright/test";
-import { test, expect, P, ADMIN, at, csrfHeaders, freshProject, isMobile } from "./fixtures";
-import { E2E_URL } from "./forgust-runner";
+import type { Page } from "@playwright/test";
+import { test, expect, P, ADMIN, at, colleague, csrfHeaders, freshProject, isMobile, still } from "./fixtures";
 
 const MR = `${P}/-/merge_requests`;
+
+/** The steps to its merge. */
+const card = (page: Page) => page.getByRole("region", { name: "Merge readiness" });
 
 async function details(page: Page) {
   const aside = page.getByRole("complementary", { name: "Merge request details" });
@@ -20,33 +22,19 @@ async function apiPut(page: Page, path: string, data: unknown) {
  *  asked to review it (nobody reviews their own). `remove` takes the project and its author away. */
 async function othersMergeRequest(page: Page, prefix: string) {
   const fresh = await freshProject(page, prefix, { "README.md": "# Review\n" });
-  const { project, api } = fresh;
-  const author = `ann-${Date.now() % 100000}`;
-  const password = `${author}-Pass-2026!`;
-  const ann = await api("post", "/admin/users", { username: author, email: `${author}@example.com`, password });
+  const { project } = fresh;
+  const ann = await colleague(page, project, "ann");
   const remove = async () => {
     await fresh.remove();
-    await api("delete", `/admin/users/${ann.id}`);
+    await ann.remove();
   };
-  const as = await http.newContext({ baseURL: E2E_URL });
   try {
-    await api("post", `/projects/${project.id}/members`, { username: author, access_level: "developer" });
-    const login = await as.post("/api/v1/auth/login", { data: { login: author, password } });
-    expect(login.ok(), await login.text()).toBeTruthy();
-    const headers = { "x-csrf-token": (await login.json()).session.csrf_token as string };
-    const post = async (url: string, data: object) => {
-      const r = await as.post(`/api/v1/projects/${project.id}${url}`, { headers, data });
-      expect(r.ok(), await r.text()).toBeTruthy();
-      return r.json();
-    };
-    await post("/repository/commits", { branch: "fix-total", start_branch: "main", commit_message: "Fix the total", actions: [{ action: "create", file_path: "total.txt", content: "x\n" }] });
-    const mr = await post("/merge_requests", { source_branch: "fix-total", title: "Fix the total" });
-    return { ...fresh, mr, author, remove };
+    await ann.api("post", `/projects/${project.id}/repository/commits`, { branch: "fix-total", start_branch: "main", commit_message: "Fix the total", actions: [{ action: "create", file_path: "total.txt", content: "x\n" }] });
+    const mr = await ann.api("post", `/projects/${project.id}/merge_requests`, { source_branch: "fix-total", title: "Fix the total" });
+    return { ...fresh, mr, author: ann.username, remove };
   } catch (e) {
     await remove();
     throw e;
-  } finally {
-    await as.dispose();
   }
 }
 
@@ -56,7 +44,7 @@ test("assign from the sidebar", async ({ page }) => {
   await page.goto(`${MR}/1`);
   const aside = await details(page);
   const assignees = aside.locator(".fact", { hasText: "Assignees" });
-  await assignees.getByRole("button", { name: "Edit" }).click();
+  await assignees.getByRole("button", { name: "Assign" }).click();
   await page.getByRole("option", { name: /root/ }).click();
   await expect(assignees.locator(".person")).toContainText("root");
   await page.keyboard.press("Escape");
@@ -64,24 +52,43 @@ test("assign from the sidebar", async ({ page }) => {
   await assignees.getByRole("button", { name: "Edit" }).click();
   await page.getByRole("option", { name: /root/ }).click();
   await expect(assignees).toContainText("None");
+  await expect(assignees.getByRole("button", { name: "Assign" })).toBeVisible();
   await page.keyboard.press("Escape");
 });
 
-test("request a review from the sidebar, of anybody but the author", async ({ page }) => {
-  const { web, mr, author, remove } = await othersMergeRequest(page, "ask-review");
+test("ask for a review from the steps to the merge, of anybody but the author", async ({ page }) => {
+  const { project, web, mr, author, remove } = await othersMergeRequest(page, "ask-review");
+  const { username: other, remove: removeOther } = await colleague(page, project, "bea");
   try {
     await page.goto(`${web}/-/merge_requests/${mr.iid}`);
-    const aside = await details(page);
-    const reviewers = aside.locator(".fact", { hasText: "Reviewers" });
-    await reviewers.getByRole("button", { name: "Edit" }).click();
+    // Developers do not merge into main: whoever wrote it has to ask somebody, and anybody can do it for them
+    await expect(card(page).getByRole("heading")).toHaveText("No reviewer yet");
+    await expect(card(page)).toContainText(`It is ${author}'s turn`);
+    await card(page).getByRole("button", { name: "Ask for a review" }).click();
     // who opened it never approves it: not offered
-    await expect(page.getByRole("option", { name: new RegExp(ADMIN) })).toBeVisible();
-    await expect(page.getByRole("option", { name: new RegExp(author) })).toHaveCount(0);
-    await page.getByRole("option", { name: new RegExp(ADMIN) }).click();
-    await expect(reviewers.locator(".person")).toContainText(ADMIN);
-    await expect(reviewers.getByLabel("Review requested")).toBeVisible();
+    const option = (name: string) => page.getByRole("option", { name: new RegExp(name) });
+    await expect(option(ADMIN)).toBeVisible();
+    await expect(option(author)).toHaveCount(0);
+    // several are chosen one after the other: the list stays, and nothing moves under it
+    const list = page.locator(".popover");
+    await still(list);
+    const box = await list.boundingBox();
+    for (const name of [ADMIN, other]) {
+      await option(name).click();
+      await expect(option(name)).toHaveAttribute("aria-selected", "true");
+    }
+    expect(await list.boundingBox()).toEqual(box);
+    await expect(card(page).getByRole("heading")).toHaveText("No reviewer yet");
+    await page.keyboard.press("Escape");
+    // it is now their turn: the step is open, with its two answers
+    await expect(card(page).getByRole("heading")).toHaveText("Waiting for your review");
+    await expect(card(page).locator(".path-people li")).toHaveText([/You\s*were asked just now/, new RegExp(`${other}\\s*was asked just now`)]);
+    await expect(card(page).getByRole("button", { name: "Request changes" })).toBeVisible();
+    await card(page).getByRole("button", { name: "Approve" }).click();
+    await expect(card(page).getByRole("heading")).toHaveText(`Waits for ${other}'s review`);
   } finally {
     await remove();
+    await removeOther();
   }
 });
 
@@ -110,7 +117,7 @@ test("the stack map shows both layers and what merges next", async ({ page }) =>
   await expect(map.locator("li.current")).toContainText("Checkout page");
   await expect(map.locator("li", { hasText: "Checkout with discounts" })).toContainText("Merges next");
   // the upper layer cannot merge before the one below
-  await expect(page.getByText("merge !1 first")).toBeVisible();
+  await expect(card(page)).toContainText("!1 merges first: a stack merges from the bottom up");
   await map.locator("li", { hasText: "Checkout with discounts" }).getByRole("link").click();
   await expect(page.getByRole("region", { name: "Stack" })).toContainText("layer 1 of 2");
   if (!isMobile(page)) {
@@ -218,7 +225,7 @@ test("a comment being written stays when a first pipeline starts", async ({ page
     await comment.fill("Still writing this");
     await commit(".forgust/workflows/ci.yml", "on: push\njobs:\n  test:\n    image: alpine\n    script: x\n");
     // the page waits for what it shows of the pipeline, and takes nothing away meanwhile
-    await expect(page.getByRole("region", { name: "Merge readiness" })).toContainText(/Pipeline #\d+/);
+    await expect(card(page)).toContainText(/Pipeline #\d+/);
     await expect(comment).toHaveValue("Still writing this");
   } finally {
     await remove();
@@ -266,13 +273,15 @@ test("a user's page shows the contribution calendar and recent activity", async 
 
 test("set auto-merge while the pipeline runs, then cancel it", async ({ page }) => {
   await page.goto(`${MR}/1`);
-  const box = page.locator(".readiness");
-  await box.getByRole("button", { name: "Set to auto-merge" }).click();
+  const auto = card(page).getByRole("switch", { name: "Merge automatically once ready" });
+  await expect(auto).toHaveAttribute("aria-checked", "false");
+  await auto.click();
   await expect(page.locator(".toast.ok").last()).toContainText("auto-merge");
-  await expect(box.locator(".auto-merge-on")).toContainText("Set to auto-merge by root");
-  await box.locator(".auto-merge-on").getByRole("button", { name: "Cancel" }).click();
-  await expect(box.locator(".auto-merge-on")).toHaveCount(0);
-  await expect(box.getByRole("button", { name: "Set to auto-merge" })).toBeVisible();
+  await expect(auto).toHaveAttribute("aria-checked", "true");
+  await expect(card(page)).toContainText(`Set by ${ADMIN}`);
+  await auto.click();
+  await expect(auto).toHaveAttribute("aria-checked", "false");
+  await expect(card(page)).not.toContainText("Set by");
 });
 
 test("a branch its target moved ahead of says so beside Rebase, which brings it up to date", async ({ page }) => {
@@ -282,19 +291,19 @@ test("a branch its target moved ahead of says so beside Rebase, which brings it 
       api("post", `/projects/${project.id}/repository/commits`, { branch, start_branch, commit_message: `Add ${file_path}`, actions: [{ action: "create", file_path, content: "x\n" }] });
     await commit("feature", "feature.txt", "main");
     const mr = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "feature", title: "A feature" });
-    const checks = page.locator(".ready-card .checks li");
+    const conflicts = card(page).locator(".path-step", { hasText: "No conflicts with main" });
     // main is where the branch left it: nothing to rebase
     await page.goto(`${web}/-/merge_requests/${mr.iid}`);
-    await expect(checks.filter({ hasText: "No conflicts with main" })).toBeVisible();
+    await expect(conflicts).toBeVisible();
     await expect(page.getByRole("button", { name: "Rebase", exact: true })).toHaveCount(0);
 
     await commit("main", "other.txt");
     await page.reload();
-    const behind = checks.filter({ hasText: "New commits on main" });
+    const behind = card(page).locator(".path-says", { hasText: "main has newer commits" });
     await expect(behind).toBeVisible();
     // still ready, and the conflicts' own line has nothing to press
-    await expect(page.locator(".ready-card")).toContainText("Ready to merge");
-    await expect(checks.filter({ hasText: "No conflicts with main" }).getByRole("button")).toHaveCount(0);
+    await expect(card(page).getByRole("heading")).toHaveText("Ready to merge");
+    await expect(conflicts.getByRole("button")).toHaveCount(0);
     await behind.getByRole("button", { name: "Rebase" }).click();
     await expect(page.locator(".toast.ok").last()).toContainText("Rebased onto main");
     await expect(behind).toHaveCount(0);

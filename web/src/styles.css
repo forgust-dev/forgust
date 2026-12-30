@@ -559,6 +559,10 @@ input:autofill {
   color: var(--text-faint);
   opacity: 1;
 }
+/* the example of a field too narrow for it ends in "…" */
+:placeholder-shown {
+  text-overflow: ellipsis;
+}
 input:focus,
 select:focus,
 textarea:focus,
@@ -1269,6 +1273,7 @@ a.milestone-chip:hover {
 /* ---- the UI convention's reference page (/-/ui) */
 .ui-kit-rows {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 .ui-kit-reach {
@@ -2416,6 +2421,70 @@ ul.mcp-calls {
 }
 .thread.boxed .thread-notes {
   padding: 8px 12px 10px;
+}
+/* one that was resolved: a line, which opens it; the same chevron, at the same place, folds it again */
+.thread-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 820px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font: 13px/1.4 var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+.thread-line:hover {
+  background: var(--row-hover);
+}
+.thread-line + .thread,
+.thread + .thread-line,
+.thread-line + .thread-line {
+  margin-top: 8px;
+}
+.thread-line > svg {
+  flex: none;
+}
+.thread-line .avatar {
+  width: 20px;
+  height: 20px;
+  font-size: 9.5px;
+}
+.thread-line > .ellipsis {
+  color: var(--text);
+}
+.thread-at {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.thread-count {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.thread-fold > svg {
+  transform: rotate(180deg);
+}
+@media (max-width: 760px) {
+  .thread-at {
+    display: none;
+  }
+}
+/* what came since the last visit: unread, so orange */
+.note-new {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
 }
 .thread.plain .note {
   padding: 0 0 4px;
@@ -3881,19 +3950,6 @@ details[open] > summary:not(.markdown *)::before {
 .switcher-menu kbd {
   margin-left: auto;
 }
-/* what to do about the checks: its own card under them */
-.readiness > .merge-box {
-  margin-top: 0;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg);
-  box-shadow: var(--shadow);
-}
-.readiness > .auto-merge-on {
-  margin-top: 0;
-}
-
 /* ---- palette + dialogs */
 
 .dialog-backdrop {
@@ -5479,6 +5535,29 @@ details[open] > summary:not(.markdown *)::before {
     padding-inline: 8px;
   }
 }
+/* under the last file: the reader's answer */
+.end-of-changes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+.end-of-changes > .grow {
+  display: flex;
+  flex: 1 1 12rem;
+  flex-direction: column;
+}
+@media (max-width: 600px) {
+  .end-of-changes > .btn {
+    flex: 1 0 auto;
+  }
+}
 .diff-note {
   height: 100%;
   padding: 10px 12px;
@@ -6003,26 +6082,6 @@ details[open] > summary:not(.markdown *)::before {
 .ready-card .smart-mark.dark:not(.logo) {
   color: var(--emph-text);
 }
-.ready-card .checks {
-  gap: 4px;
-  margin-top: 16px;
-}
-.ready-card .checks li {
-  min-height: 32px;
-  padding: 6px 10px;
-  border-radius: var(--radius);
-  color: var(--emph-muted);
-  font-size: 13px;
-}
-/* what still blocks stands out; what passes steps back */
-.ready-card .checks li.bad,
-.ready-card .checks li.warn {
-  min-height: 36px;
-  padding-block: 8px;
-  background: var(--emph-row);
-  color: var(--emph-text);
-  font-size: 13.5px;
-}
 .ready-card .check-icon.ok,
 .ready-card .st-success {
   color: var(--emph-ok);
@@ -6056,55 +6115,301 @@ details[open] > summary:not(.markdown *)::before {
   background: var(--emph-row);
   color: var(--emph-text);
 }
-.ready-card .mr-jobs {
-  border-top-color: var(--emph-line);
-}
-/* its arrow and its jobs in the columns of the checks above: their icon, then their words */
-.ready-card .mr-jobs-toggle {
-  gap: 10px;
-  padding-inline: 10px;
+/* its buttons: the next step's own (`run`) filled, the others an outline */
+.ready-card .btn:not(.run) {
+  border-color: var(--emph-line);
+  background: transparent;
   color: var(--emph-text);
+  box-shadow: none;
 }
-.ready-card .mr-jobs-toggle svg {
-  width: 16px;
-  height: 16px;
-}
-.ready-card .mr-jobs-list li {
-  padding-inline: 36px 10px;
-}
-.ready-card .mr-jobs-list a {
-  color: var(--emph-text);
-}
-.ready-card .mr-jobs-list li + li {
-  border-top-color: var(--emph-line);
-}
-.ready-card .blockers {
-  background: var(--emph-row);
-  color: var(--emph-bad);
-}
-/* who may merge, for one who may not: a rule, not an error */
-.ready-card .merge-rule {
-  margin: 12px 0 0;
-  padding: 0 10px;
+.ready-card .icon-btn,
+.ready-card .flow-fold:not(:hover, [aria-expanded="true"]) {
   color: var(--emph-muted);
+}
+.ready-card :is(.btn:not(.run), .icon-btn):hover,
+.ready-card .flow-fold[aria-expanded="true"] {
+  background: var(--emph-row);
+  color: var(--emph-text);
+}
+.ready-card .segmented,
+.ready-card .switch:not([data-checked]) {
+  background: var(--emph-row);
+}
+.ready-card .switch:not([data-checked]) {
+  box-shadow: inset 0 0 0 1px var(--emph-line);
+}
+.ready-card .segmented::before {
+  background: var(--emph-line);
+}
+.ready-card .segment {
+  color: var(--emph-muted);
+}
+.ready-card .segment[data-checked] {
+  color: var(--emph-text);
+}
+.ready-card .switch-row:has(.switch[data-disabled]) {
+  color: var(--emph-muted);
+}
+
+/* the steps something goes through (components/path.tsx), down a line: solid and green along what is
+   done, dashed from there on. Dark on a merge request, light on an issue */
+.path {
+  --line: var(--border-strong);
+  --done: var(--ok);
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+.ready-card .path {
+  --line: var(--emph-line);
+  --done: var(--emph-ok);
+}
+/* in one column: a day stays beside its place */
+.mr-card:not(.ready-card) > .path {
+  max-width: 520px;
+}
+.path-step {
+  position: relative;
+  padding-left: 28px;
+}
+.path-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 25px;
+  bottom: -7px;
+  left: 7px;
+  border-left: 2px dashed var(--line);
+}
+.path-step.done:not(:last-child)::before {
+  border-left: 2px solid var(--done);
+}
+/* on the first line of its words, however many they take, as what ends that line */
+.path-icon {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+}
+.path-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding-block: 6px;
+  line-height: 20px;
+}
+.path-line > .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.path-line > :not(.grow) {
+  flex: none;
+}
+.path-line > .btn {
+  margin-block: -3px;
+}
+/* what comes later steps back, what comes next stands out; on the dark card, what is done steps back too */
+.path-step.todo > .path-line {
+  color: var(--text-muted);
+}
+.path-step:is(.now, .bad, [aria-current]) > .path-line {
+  color: var(--text);
+  font-weight: 600;
+}
+.ready-card .path-step > .path-line {
+  color: var(--emph-muted);
+}
+.ready-card .path-step:is(.now, .bad, [aria-current]) > .path-line {
+  color: var(--emph-text);
+}
+.path-line > :not(.grow) {
+  font-weight: 400;
+}
+/* whoever has it, the merge request, a place: what a line is about, not a link in its words */
+.path-name {
+  color: inherit;
+}
+.path-name:hover {
+  text-decoration: underline;
+}
+.path-line .related-mr {
+  color: inherit;
+}
+.path-step.done .related-mr {
+  font-weight: 550;
+}
+.path-line .related-mr .faint {
+  font-weight: 400;
+}
+/* faces are taller than words: the line stays as high, and words that take two have them on the first */
+.path-who {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-block: -2px;
+}
+.path-who > :is(.avatars, .avatar) {
+  flex: none;
+}
+.path-who > :last-child {
+  margin-block: 2px;
+}
+.path-sub {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+/* the next step of an issue's merge request, and how that one stands: their line is there before they are known */
+.path-next {
+  min-height: 26px;
+}
+.path-next > .row-meta {
+  font-size: 12.5px;
+}
+/* the button and how it stands are one line: no room for its icon */
+.path-next > .btn > svg {
+  display: none;
+}
+.path-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 0 14px;
+}
+/* a step with nothing to add yet (a pipeline still without a job) */
+.path-body:empty {
+  display: none;
+}
+.path-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.path-acts > .btn:not(.small) {
+  flex: 1 0 auto;
+}
+.path-wide {
+  width: 100%;
+  height: var(--control-h-lg);
+}
+/* how it is done, who may: grey words, with what changes them */
+.path-says {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 0;
+  color: var(--text-muted);
   font-size: 13px;
 }
-.check-actions {
+.path-people,
+.path-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+/* a name first, whole: what they did goes under it where both have no room */
+.path-people li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  min-width: 0;
+  min-height: 24px;
+}
+.path-people li > a {
+  max-width: calc(100% - 32px);
+}
+.path-end {
   display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.path-did {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.path-people .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+.path-notes li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.path-notes li.mono {
+  font-size: 12px;
+}
+.path-notes li > svg {
+  flex: none;
+  height: 1lh;
+}
+.path-jobs {
+  display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: 6px 16px;
+  min-width: 0;
+  font-size: 13px;
 }
-/* a check with its ways out (Add a workflow, Merge checks) puts them under its words when the card
-   is narrow, its words then on one or two lines rather than squeezed beside them */
-.ready-card .checks li:has(> .check-actions) {
+.path-jobs > span,
+.path-workflow > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+.path-jobs em {
+  font-size: 12px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+/* a workflow among several, its jobs under its name */
+.path-workflow > .path-jobs {
+  margin: 4px 0 0 20px;
+}
+/* the four methods, on a phone of 320 px too: a choice takes its share of the width, not a room of its own */
+.path-body .segmented {
+  width: 100%;
+}
+.path-body .segment {
+  padding: 0 4px;
+}
+.ready-card :is(.path-says, .path-did, .path-jobs em) {
+  color: var(--emph-muted);
+}
+.ready-card :is(.path-people, .path-jobs, .path-workflow) a:not(.path-did) {
+  color: var(--emph-text);
+}
+/* merged: who approved it, and its pipeline */
+.path-how {
+  display: flex;
   flex-wrap: wrap;
-  row-gap: 2px;
+  align-items: center;
+  gap: 2px 6px;
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 13.5px;
 }
-.ready-card .checks li:has(> .check-actions) > .grow {
-  flex: 1 1 12rem;
-}
-.ready-card .checks li > .check-actions {
-  margin-left: 26px;
+.path-how > span + span::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--text-faint);
 }
 .table-scroll {
   overflow-x: auto;
@@ -6143,8 +6448,7 @@ details[open] > summary:not(.markdown *)::before {
 .quota-bar .bad {
   background: var(--danger);
 }
-.checks,
-.blockers {
+.checks {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -6179,42 +6483,6 @@ details[open] > summary:not(.markdown *)::before {
 }
 .check-icon.none {
   color: var(--text-faint);
-}
-.blockers {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border-radius: var(--radius);
-  background: var(--danger-soft);
-  color: var(--danger);
-  font-size: 13px;
-  gap: 4px;
-}
-.merge-box {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-.merge-box .segmented {
-  width: 100%;
-}
-/* the four methods, on a phone of 320 px too: a choice takes its share of the width, not a room of its own */
-.merge-box .segment {
-  padding: 0 4px;
-}
-/* it names the target: a long branch goes on a second line, inside it */
-.btn.block {
-  width: 100%;
-  height: auto;
-  min-height: 40px;
-  padding-block: 8px;
-  border-radius: var(--radius);
-  font-size: 14.5px;
-  font-weight: 600;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 .link-btn {
   padding: 0;
@@ -6288,20 +6556,6 @@ details[open] > summary:not(.markdown *)::before {
 .fact.stacked .fact-label {
   flex: none;
 }
-/* what one does about it: under it, across the card, one line as long as the words fit on it */
-.fact.with-actions {
-  flex-wrap: wrap;
-}
-.fact-actions {
-  display: flex;
-  flex: 1 0 100%;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.fact-actions > .btn {
-  flex: 1 0 auto;
-  padding-inline: 8px;
-}
 /* the value takes the rest of the row and never more: what is too long shortens or wraps */
 .fact-value {
   display: flex;
@@ -6318,6 +6572,22 @@ details[open] > summary:not(.markdown *)::before {
 }
 .fact-value.column > * {
   max-width: 100%;
+}
+/* what it holds, and at its right the button that changes it, on the first line */
+.fact-value.with-edit {
+  flex-wrap: nowrap;
+  align-items: baseline;
+  justify-content: space-between;
+}
+/* on the line of its words, not of its icon's foot; the people's stands in the box of the list it opens */
+.fact-value.with-edit > :last-child {
+  flex: none;
+}
+.fact-value.with-edit .link-btn {
+  align-items: baseline;
+}
+.fact-value.with-edit .link-btn > svg {
+  align-self: center;
 }
 .fact-value .label-chip {
   flex: 0 1 auto;
@@ -6339,10 +6609,14 @@ details[open] > summary:not(.markdown *)::before {
 }
 .related-mr {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   min-width: 0;
   color: var(--text);
+}
+/* its words are on the line of what names it ("Closes"), not its icon's foot */
+.related-mr > .state-mark {
+  align-self: center;
 }
 .related-mr:hover {
   text-decoration: none;
@@ -6350,36 +6624,27 @@ details[open] > summary:not(.markdown *)::before {
 .related-mr:hover .ellipsis {
   text-decoration: underline;
 }
-/* how far a change got (pages/project/reach.tsx): down the line of the branch that took it, a stop for each
-   place; dashed to where it is not yet, or no longer */
-.reach {
-  --dot: 9px;
-  /* a day stays beside its place, however wide the card */
-  max-width: 440px;
-  margin: 8px 0 -4px;
-  padding: 0;
-  list-style: none;
-  font-size: 13px;
-}
-.reach li {
-  position: relative;
-  /* with no room for both, the day goes under the place's name, which stays whole */
+/* how far a change got (pages/project/reach.tsx), a step each: a place and its commit, and, at the end of
+   its line, when it got there or why it is not there */
+.reach-name {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 8px;
-  padding-left: 22px;
+  align-items: center;
+  gap: 4px 8px;
 }
-.reach li > :has(+ .reach-when) {
-  margin-right: auto;
+.reach-name > :is(.ref-chip, .sha) {
+  margin-block: -2px;
 }
-.reach li > .ellipsis {
-  color: var(--text);
-  font-weight: 550;
-  line-height: 30px;
+/* with no room for both, what is said of a place goes under its name, which stays whole */
+.path-line:has(.reach-name) {
+  flex-wrap: wrap;
+  row-gap: 0;
 }
-.reach li > :is(.ref-chip, .sha) {
-  margin-block: 4px;
+.path-line:has(.reach-name) > .grow {
+  flex: 1 1 auto;
+}
+.path-line > .reach-when {
+  margin-left: auto;
 }
 .reach-when {
   flex: none;
@@ -6393,52 +6658,19 @@ time.reach-when::first-letter {
 .reach-when > span {
   margin-left: 4px;
 }
-/* the line goes down to the next stop, each on the first line of its words */
-.reach li:not(:last-child)::before {
-  content: "";
-  position: absolute;
-  top: 22px;
-  bottom: -8px;
-  left: 3.5px;
-  border-left: 2.25px solid var(--text);
-}
-.reach li::after {
-  content: "";
-  box-sizing: border-box;
-  position: absolute;
-  top: calc(15px - var(--dot) / 2);
-  left: 0;
-  width: var(--dot);
-  height: var(--dot);
-  border-radius: 50%;
-  background: var(--text);
-}
-.reach li:has(+ .not)::before {
-  border-left: 2px dashed var(--border-strong);
-}
-.reach li.not::after {
-  border: 2px solid var(--tone, var(--border-strong));
-  background: none;
-}
-.reach li.not > .ellipsis {
-  color: var(--text-muted);
-}
 .reach-others > summary {
   display: flex;
   align-items: center;
-  /* the places' column and the days', as the line's */
-  max-width: 443px;
-  margin: 8px 0 -4px -3px;
+  margin-top: 6px;
   color: var(--text-muted);
   font-size: 12.5px;
-}
-.reach-others > summary::before {
-  flex: none;
-  margin-right: 11px;
 }
 .reach-others > summary > .reach-when {
   margin-left: auto;
   padding-left: 8px;
+}
+.reach-others > .path {
+  margin-top: 6px;
 }
 /* and in a sentence; under a merge request, in its title's column */
 .related-mr + .reach-says {
@@ -6457,24 +6689,13 @@ time.reach-when::first-letter {
 .reach-says a {
   color: var(--text);
 }
-.mr-mark {
-  flex: none;
-}
-.mr-mark.opened {
-  color: var(--ok);
-}
-.mr-mark.merged {
-  color: var(--merged);
-}
-.mr-mark.closed {
-  color: var(--text-faint);
-}
 
 /* activity log */
 .activity-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   margin-bottom: 10px;
 }
 .activity-head h2 {
@@ -6495,6 +6716,22 @@ time.reach-when::first-letter {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
+}
+/* where what came since the last visit starts */
+.tl-new {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0 2px;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.tl-new::after {
+  content: "";
+  flex: 1;
+  border-top: 2px solid var(--accent);
+  opacity: 0.75;
 }
 .tl-row {
   display: grid;
@@ -7776,13 +8013,13 @@ button.time-part:hover {
 .decide-card .link-btn {
   color: var(--emph-link);
 }
-.decide-card .btn.run {
+:is(.decide-card, .ready-card) .btn.run {
   border-color: var(--emph-btn-bg);
   background: var(--emph-btn-bg);
   color: var(--emph-btn-text);
   font-weight: 700;
 }
-.decide-card .btn.run:hover {
+:is(.decide-card, .ready-card) .btn.run:hover {
   filter: brightness(0.94);
 }
 .decide-card .checks {
@@ -10395,32 +10632,10 @@ a.row-title:hover,
   color: var(--text-muted);
   font: 600 11.5px/1 var(--sans);
 }
-.mr-row-route {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 40%;
-}
 .ref-chip.small {
   height: 20px;
   padding: 0 6px;
   font-size: 11.5px;
-}
-.mr-row-route > svg {
-  flex: none;
-}
-.mr-row-route .ref-chip.small {
-  display: inline-block;
-  flex: 0 1 auto;
-  line-height: 20px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-/* where it comes from is cut before where it goes, mostly "main" */
-.mr-row-route .ref-chip.small:first-child {
-  flex-shrink: 20;
 }
 /* chips side by side in a line of facts: one height, one size */
 :is(.row-meta, .mr-status, .facts-bar) :is(.ref-chip.small, .sha) {
@@ -12059,6 +12274,165 @@ a.flow-block:hover {
   color: var(--accent);
   text-decoration: none;
 }
+/* the open merge requests and issues, by whose turn it is: a group under the other, and at the end of
+   a row what comes next on it, a button or what it waits for */
+.turn-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+.turn-rows {
+  container: turns / inline-size;
+}
+.turn-rows > .item {
+  align-items: center;
+}
+.turn-rows .row-meta {
+  min-height: 20px;
+}
+.turn-next {
+  display: flex;
+  flex: 0 0 232px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+.turn-next > .btn {
+  min-width: 0;
+}
+.turn-next svg {
+  flex: none;
+}
+.turn-rows .row-time {
+  flex: 0 0 104px;
+}
+/* words where the other rows have a button: they start as its words do */
+.turn-says {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-muted);
+}
+.turn-next > .turn-says:first-child {
+  padding-left: 7px;
+}
+.turn-by {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--text);
+  font-weight: 500;
+}
+.turn-branch {
+  max-width: 100%;
+}
+/* offered on every issue nobody has: quieter than what waits for somebody */
+.turn-take {
+  color: var(--text-muted);
+}
+.turn-nobody {
+  display: inline-flex;
+  flex: none;
+  color: var(--border-strong);
+}
+:is(.turn-comments, .turn-into) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* beside the open menu too: the time among the facts leaves its room to the title */
+@container turns (max-width: 760px) {
+  .turn-rows .row-time {
+    display: none;
+  }
+  .turn-rows .row-when {
+    display: inline;
+  }
+}
+/* the issues by how far each got: a column for each stop, as many side by side as have the room */
+.turn-board {
+  container: board / inline-size;
+}
+.turn-cols {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
+}
+@container board (max-width: 899px) {
+  .turn-cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container board (max-width: 559px) {
+  .turn-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.turn-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-hover);
+}
+.turn-col-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  padding: 0 4px 2px;
+}
+.turn-col-head h2 {
+  margin: 0;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.turn-col-none {
+  margin: 0;
+  padding: 4px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.turn-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+}
+.turn-card-title {
+  color: var(--text);
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.turn-card-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.turn-card-mr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 13px;
+}
+.turn-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
 /* the branches about to go, by their names */
 .ref-names {
   /* cut in the middle of a name, when more wait under */
@@ -12430,7 +12804,6 @@ a.flow-block:hover {
     flex: 1 0 100%;
     box-shadow: inset 0 -1px 0 var(--border);
   }
-  .mr-row-route,
   .row-time:not(.kept) {
     display: none;
   }
@@ -13359,16 +13732,8 @@ a.label-chip:hover {
   min-width: 0;
   max-width: 100%;
 }
-.row-comments {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  gap: 4px;
-  color: var(--text-muted);
-  font-size: 12.5px;
-}
 /* on a phone an issue's, a merge request's or a pipeline's title says all of itself, on more lines,
-   the whole width; the faces and the comments end its facts' line */
+   the whole width; what comes next on the first two is under their facts */
 @media (max-width: 600px) {
   .list.rows > .item:is(.issue-row, .mr-row, .pipeline-row) {
     display: grid;
@@ -13409,14 +13774,26 @@ a.label-chip:hover {
   .pipeline-row > .pipeline-row-status {
     display: none;
   }
-  .item:is(.issue-row, .mr-row) > :is(.avatars, .row-comments) {
-    gap: 4px;
-    margin: 2px 0 0 8px;
+  .list.rows > .item:is(.issue-row, .mr-row) {
+    grid-template-columns: auto minmax(0, 1fr);
   }
-  .item:is(.issue-row, .mr-row) .avatar {
-    width: 20px;
-    height: 20px;
-    font-size: 9.5px;
+  .item:is(.issue-row, .mr-row) > :is(.avatar, .turn-nobody) {
+    margin-right: 12px;
+  }
+  .item:is(.issue-row, .mr-row) > .turn-next {
+    grid-column: 2;
+    margin-top: 8px;
+  }
+  .item:is(.issue-row, .mr-row) > .turn-next:empty {
+    display: none;
+  }
+  .turn-next > .turn-says:first-child {
+    padding-left: 0;
+  }
+  /* the labels on a line of their own, under the title */
+  .item:is(.issue-row, .mr-row) .label-list {
+    display: flex;
+    margin: 4px 0 2px;
   }
   .item:is(.issue-row, .mr-row, .pipeline-row, .whole-title) .row-title .ellipsis {
     white-space: normal;
@@ -13425,22 +13802,45 @@ a.label-chip:hover {
 }
 .toolbar-end {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  /* no wider than the list: where the room is short the search gives way, then the filters */
   max-width: 100%;
   margin-left: auto;
   margin-bottom: 6px;
 }
-.toolbar-end > .search-field {
-  flex: 0 4 280px;
-  min-width: 140px;
-}
-.toolbar-end > .select {
-  min-width: 120px;
-}
-.toolbar-end > .btn {
+.toolbar-end > :is(.btn, .toolbar-acts) {
   flex: none;
+}
+/* how a list shows, and its main action: they go to the next line together */
+.toolbar-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+/* where the room is short the search gives way, then the filters, before the row breaks; what is left is the search's.
+   Its width is what it asks for to stand beside the tabs */
+@media (min-width: 761px) {
+  .toolbar-end:has(> .search-field) {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+  }
+  .toolbar-end > .search-field {
+    flex: 1 1 140px;
+    width: 170px;
+    max-width: 280px;
+  }
+  .toolbar-end > .select {
+    flex: 9 1 120px;
+    max-width: 170px;
+  }
+}
+/* the menu open and the list at its narrowest: they fill their line */
+@media (min-width: 901px) and (max-width: 1000px) {
+  .toolbar-end > .search-field {
+    max-width: none;
+  }
 }
 /* no tabs' rule to stand on */
 .list-toolbar.plain > .toolbar-end {
@@ -13647,8 +14047,10 @@ a.label-row-count:hover {
 }
 @media (max-width: 760px) {
   .toolbar-end {
-    flex-wrap: wrap;
     width: 100%;
+    margin-left: 0;
+  }
+  .toolbar-acts {
     margin-left: 0;
   }
   /* on a line of its own where the filters leave it no room to read what one types; the filters
@@ -13978,10 +14380,6 @@ a.item.import-row:hover {
   width: 24px;
   height: 24px;
 }
-.review-state {
-  display: inline-flex;
-  flex: none;
-}
 .ok-text {
   color: var(--ok);
 }
@@ -14150,24 +14548,6 @@ a.item.import-row:hover {
   margin-top: 8px;
   font-size: 11px;
   color: var(--text-muted);
-}
-
-/* auto-merge set, or a place on the merge train: it merges on its own (info) */
-.auto-merge-on {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 14px;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--info) 35%, var(--border));
-  border-radius: var(--radius);
-  background: var(--info-soft);
-  font-size: 13px;
-}
-.auto-merge-on svg {
-  flex: none;
-  margin-top: 2px;
-  color: var(--info);
 }
 
 /* links to people */
@@ -15239,11 +15619,10 @@ span.ide-deleted {
   font-size: 13px;
 }
 
-/* on a phone, how they are shown and what makes one take the two ends of their line */
+/* on a phone, how they are shown stands beside the tabs where it has room */
 @media (max-width: 600px) {
-  .list-toolbar > .toolbar-end:has(> .segmented) {
+  .list-toolbar > .toolbar-end:has(> .toolbar-acts) {
     flex: 1 1 auto;
-    justify-content: space-between;
     width: auto;
   }
 }
@@ -16340,49 +16719,6 @@ li:is([data-away="before"], [data-away="after"]) .ms-cal-says {
   font-size: 12px;
   font-weight: 600;
 }
-a.review-state:hover {
-  text-decoration: none;
-  filter: brightness(0.85);
-}
-
-/* merge box: the latest pipeline's jobs */
-.mr-jobs {
-  margin-top: 8px;
-  border-top: 1px solid var(--border);
-  padding-top: 6px;
-}
-.mr-jobs-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 4px 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-.mr-jobs-list {
-  margin: 2px 0 0;
-  padding: 0;
-  list-style: none;
-  max-height: 320px;
-  overflow-y: auto;
-}
-.mr-jobs-list li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 2px 4px 20px;
-  font-size: 13px;
-}
-.mr-jobs-list li + li {
-  border-top: 1px dashed var(--border);
-}
-
 /* every test of a pipeline */
 .test-cases {
   border-top: 1px solid var(--border);
@@ -16463,9 +16799,6 @@ button.test-case-row:hover {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-.train-why {
-  margin: 0;
 }
 
 /* admin: tables of numbers */

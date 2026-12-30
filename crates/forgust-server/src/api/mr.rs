@@ -29,6 +29,7 @@ use crate::auth::{SignedIn, Viewer};
 use crate::error::{ApiError, ApiResult};
 use crate::events::Audience;
 use crate::services::mr::{self, MappedPosition, MergeMethod, MergeStatus, NewPosition};
+use crate::services::turns::{self, Turn};
 use crate::state::{AppState, ResponseCache};
 
 async fn load(
@@ -80,6 +81,31 @@ pub struct MrListItem {
     pub assignees: Vec<UserBrief>,
     pub reviewers: Vec<Reviewer>,
     pub stack: Option<StackBadge>,
+    pub author_name: Option<String>,
+    /// Comments written by people that everyone who sees it sees (neither system notes nor internal ones).
+    pub notes_count: i64,
+}
+
+/// What a list shows of these merge requests, in their order.
+pub(super) async fn items(state: &AppState, list: Vec<MergeRequest>) -> ApiResult<Vec<MrListItem>> {
+    let ids = list.iter().map(|m| m.id).collect::<Vec<_>>();
+    let mut labels = labels_by_mr(state, &ids).await?;
+    let (mut assignees, mut reviewers) = people_by_mr(state, &ids).await?;
+    let mut stacks = crate::services::stack::badges(state, &list).await?;
+    let (names, notes) = tokio::try_join!(mrdb::author_names(&state.db, &ids), mrdb::user_notes_counts(&state.db, &ids))?;
+    let (mut names, notes): (HashMap<i64, String>, HashMap<i64, i64>) = (names.into_iter().collect(), notes.into_iter().collect());
+    Ok(list
+        .into_iter()
+        .map(|m| MrListItem {
+            stack: stacks.remove(&m.id),
+            labels: labels.remove(&m.id).unwrap_or_default(),
+            assignees: assignees.remove(&m.id).unwrap_or_default(),
+            reviewers: reviewers.remove(&m.id).unwrap_or_default(),
+            author_name: names.remove(&m.id),
+            notes_count: notes.get(&m.id).copied().unwrap_or(0),
+            merge_request: m,
+        })
+        .collect())
 }
 
 /// Assignees and reviewers per MR id.
@@ -141,21 +167,7 @@ pub async fn list(
         label: q.label.as_deref().map(str::trim).filter(|l| !l.is_empty()),
     };
     let list = mrdb::list(&state.db, p.id, &q.state, &q.search, people, per, offset).await?;
-    let ids = list.iter().map(|m| m.id).collect::<Vec<_>>();
-    let mut labels = labels_by_mr(&state, &ids).await?;
-    let (mut assignees, mut reviewers) = people_by_mr(&state, &ids).await?;
-    let mut stacks = crate::services::stack::badges(&state, &list).await?;
-    Ok(Json(
-        list.into_iter()
-            .map(|m| MrListItem {
-                stack: stacks.remove(&m.id),
-                labels: labels.remove(&m.id).unwrap_or_default(),
-                assignees: assignees.remove(&m.id).unwrap_or_default(),
-                reviewers: reviewers.remove(&m.id).unwrap_or_default(),
-                merge_request: m,
-            })
-            .collect(),
-    ))
+    Ok(Json(items(&state, list).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -390,15 +402,29 @@ pub async fn reopen(
     Ok(Json(mr::set_open(&state, &p0, &p, &m, true).await?))
 }
 
-/// Whether the merge request can be merged now: blockers, conflicts, approvals, pipeline, and the head SHA to merge.
-#[utoipa::path(get, path = "/api/v1/projects/{id}/merge_requests/{iid}/merge_status", responses((status = 200, body = MergeStatus)), tag = "merge_requests")]
+/// Where a merge request stands: what its merge waits for, and whose turn it is.
+#[derive(Serialize, ToSchema)]
+pub struct MrStatus {
+    #[serde(flatten)]
+    pub status: MergeStatus,
+    /// What is left to do next, and by whom; none once it is merged or closed.
+    pub turn: Option<Turn>,
+}
+
+/// Whether the merge request can be merged now: blockers, conflicts, approvals, pipeline, the head SHA to merge, and whose turn it is.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/merge_requests/{iid}/merge_status", responses((status = 200, body = MrStatus)), tag = "merge_requests")]
 pub async fn merge_status(
     State(state): State<AppState>,
     Viewer(v): Viewer,
     Path((id, iid)): Path<(String, i64)>,
-) -> ApiResult<Json<MergeStatus>> {
+) -> ApiResult<Json<MrStatus>> {
     let (p, m) = load(&state, &v, &id, iid, ProjectAction::ReadCode).await?;
-    Ok(Json(mr::merge_status(&state, &v, &p, &m).await?))
+    let status = mr::merge_status(&state, &v, &p, &m).await?;
+    let turn = match m.state.as_str() {
+        "opened" => Some(turns::of_one(&state, &v, &p, &m, &status).await?),
+        _ => None,
+    };
+    Ok(Json(MrStatus { status, turn }))
 }
 
 /// Put the merge request on its target's merge train.
