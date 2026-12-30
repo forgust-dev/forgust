@@ -15614,8 +15614,18 @@ span.ide-deleted {
 .downloads-source > a {
   padding: 6px 4px;
 }
+/* its name whole: how it stands goes under it where both have no room */
+.reached li > a {
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.reached li > a > .ellipsis {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
 .reached li > a > :not(.ellipsis) {
   flex: none;
+  margin-left: auto;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
