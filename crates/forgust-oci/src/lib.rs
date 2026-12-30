@@ -5,6 +5,18 @@
 //! digest), and blobs.
 
 #![forbid(unsafe_code)]
+// what a registry sends is not to be trusted
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::arithmetic_side_effects,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 
 use anyhow::{Context, bail};
 use futures::StreamExt;
@@ -74,7 +86,7 @@ impl ImageRef {
             return Err(bad());
         }
         let registry = registry_of(s).to_owned();
-        let rest = if s.starts_with(&format!("{registry}/")) { &s[registry.len() + 1..] } else { s };
+        let rest = s.strip_prefix(registry.as_str()).and_then(|r| r.strip_prefix('/')).unwrap_or(s);
         let (rest, digest) = match rest.split_once('@') {
             Some((r, d)) if valid_digest(d) => (r, Some(d.to_owned())),
             Some(_) => return Err(anyhow::anyhow!("`{s}`: a digest is `sha256:` and 64 lowercase hex digits")),
@@ -166,12 +178,12 @@ pub struct Layer {
 pub fn layers(m: &Manifest) -> anyhow::Result<Vec<Layer>> {
     let doc = m.json()?;
     let mut out = Vec::new();
-    for l in doc["layers"].as_array().context("a manifest without layers")? {
-        let digest = l["digest"].as_str().filter(|d| valid_digest(d)).context("a layer without a sha256 digest")?;
+    for l in doc.get("layers").and_then(Value::as_array).context("a manifest without layers")? {
+        let digest = l.get("digest").and_then(Value::as_str).filter(|d| valid_digest(d)).context("a layer without a sha256 digest")?;
         out.push(Layer {
             digest: digest.to_owned(),
-            size: l["size"].as_u64().context("a layer without a size")?,
-            media_type: l["mediaType"].as_str().unwrap_or_default().to_owned(),
+            size: l.get("size").and_then(Value::as_u64).context("a layer without a size")?,
+            media_type: l.get("mediaType").and_then(Value::as_str).unwrap_or_default().to_owned(),
         });
     }
     Ok(out)
@@ -181,10 +193,10 @@ pub fn layers(m: &Manifest) -> anyhow::Result<Vec<Layer>> {
 /// `arm64`…, as Go names them).
 pub fn platform(index: &Manifest, os: &str, arch: &str) -> anyhow::Result<Option<String>> {
     let doc = index.json()?;
-    Ok(doc["manifests"].as_array().into_iter().flatten().find_map(|m| {
-        let p = &m["platform"];
-        (p["os"].as_str() == Some(os) && p["architecture"].as_str() == Some(arch))
-            .then(|| m["digest"].as_str().filter(|d| valid_digest(d)).map(str::to_owned))
+    Ok(doc.get("manifests").and_then(Value::as_array).into_iter().flatten().find_map(|m| {
+        let of = |key: &str| m.get("platform")?.get(key)?.as_str();
+        (of("os") == Some(os) && of("architecture") == Some(arch))
+            .then(|| m.get("digest").and_then(Value::as_str).filter(|d| valid_digest(d)).map(str::to_owned))
             .flatten()
     }))
 }
@@ -313,7 +325,7 @@ impl Client {
             bail!("token: {}", r.status());
         }
         let v: Value = r.json().await?;
-        let token = v["token"].as_str().or(v["access_token"].as_str()).context("no token in the answer")?;
+        let token = ["token", "access_token"].iter().find_map(|k| v.get(k)?.as_str()).context("no token in the answer")?;
         Ok(format!("Bearer {token}"))
     }
 
@@ -346,7 +358,7 @@ impl Client {
         }
         // a registry that names no type: the document's own field
         let media_type = if media_type.is_empty() || media_type == "application/json" {
-            serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["mediaType"].as_str().map(str::to_owned)).unwrap_or(media_type)
+            serde_json::from_slice::<Value>(&body).ok().and_then(|v| v.get("mediaType")?.as_str().map(str::to_owned)).unwrap_or(media_type)
         } else {
             media_type
         };
@@ -375,10 +387,10 @@ impl Client {
         for _ in 0..MAX_TAGS_PAGES {
             let next = r.headers().get(reqwest::header::LINK).and_then(|v| v.to_str().ok()).and_then(next_page);
             let body = read_up_to(r, left).await?.context("too many tags")?;
-            left -= body.len();
+            left = left.saturating_sub(body.len());
             let doc: Value = serde_json::from_slice(&body).context("the list of tags is not JSON")?;
             // `null` for none
-            tags.extend(doc["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)));
+            tags.extend(doc.get("tags").and_then(Value::as_array).into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)));
             let Some(query) = next else { return Ok(tags) };
             let page =
                 if larger { self.get(&format!("tags/list?{}", with_page_size(&query)), "application/json").await.ok() } else { None };

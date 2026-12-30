@@ -3,6 +3,19 @@
 //! or inflated with a bound). Entry names are only shown and matched exactly,
 //! never used as paths.
 
+// every length and offset is the archive's own word
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::arithmetic_side_effects,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
+
 use futures::StreamExt;
 
 use crate::blob::ByteStream;
@@ -34,14 +47,18 @@ impl Entry {
     }
 }
 
+/// None past the end, wherever `i` is.
+fn bytes_at<const N: usize>(b: &[u8], i: usize) -> Option<[u8; N]> {
+    b.get(i..)?.first_chunk().copied()
+}
 fn u16_at(b: &[u8], i: usize) -> Option<u16> {
-    b.get(i..i + 2).map(|s| u16::from_le_bytes([s[0], s[1]]))
+    bytes_at(b, i).map(u16::from_le_bytes)
 }
 fn u32_at(b: &[u8], i: usize) -> Option<u32> {
-    b.get(i..i + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    bytes_at(b, i).map(u32::from_le_bytes)
 }
 fn u64_at(b: &[u8], i: usize) -> Option<u64> {
-    b.get(i..i + 8).map(|s| u64::from_le_bytes(s.try_into().unwrap()))
+    bytes_at(b, i).map(u64::from_le_bytes)
 }
 
 /// Where the central directory is: (offset, size, entries).
@@ -50,58 +67,57 @@ fn locate(tail: &[u8], tail_start: u64) -> anyhow::Result<(u64, u64, u64)> {
         .rev()
         .find(|&i| u32_at(tail, i) == Some(EOCD))
         .ok_or_else(|| anyhow::anyhow!("not a zip archive"))?;
-    let entries = u16_at(tail, i + 10).unwrap_or(0) as u64;
-    let size = u32_at(tail, i + 12).unwrap_or(0) as u64;
-    let offset = u32_at(tail, i + 16).unwrap_or(0) as u64;
+    let (before, end) = tail.split_at(i);
+    let entries = u16_at(end, 10).unwrap_or(0) as u64;
+    let size = u32_at(end, 12).unwrap_or(0) as u64;
+    let offset = u32_at(end, 16).unwrap_or(0) as u64;
     if entries != 0xFFFF && size != 0xFFFF_FFFF && offset != 0xFFFF_FFFF {
         return Ok((offset, size, entries));
     }
     // zip64: the locator sits just before the end record and points at the zip64 end record
-    let l = i.checked_sub(20).ok_or_else(|| anyhow::anyhow!("zip64 locator missing"))?;
-    anyhow::ensure!(u32_at(tail, l) == Some(ZIP64_LOCATOR), "zip64 locator missing");
-    let rec = u64_at(tail, l + 8).unwrap_or(0);
-    let r = rec.checked_sub(tail_start).map(|r| r as usize).ok_or_else(|| anyhow::anyhow!("zip64 record out of reach"))?;
-    anyhow::ensure!(u32_at(tail, r) == Some(ZIP64_EOCD), "zip64 end record missing");
-    Ok((u64_at(tail, r + 48).unwrap_or(0), u64_at(tail, r + 40).unwrap_or(0), u64_at(tail, r + 32).unwrap_or(0)))
+    let locator = before.last_chunk::<20>().filter(|l| u32_at(*l, 0) == Some(ZIP64_LOCATOR));
+    let locator = locator.ok_or_else(|| anyhow::anyhow!("zip64 locator missing"))?;
+    let at = u64_at(locator, 8).unwrap_or(0).checked_sub(tail_start).and_then(|r| usize::try_from(r).ok());
+    let record = at.and_then(|r| tail.get(r..)).ok_or_else(|| anyhow::anyhow!("zip64 record out of reach"))?;
+    anyhow::ensure!(u32_at(record, 0) == Some(ZIP64_EOCD), "zip64 end record missing");
+    Ok((u64_at(record, 48).unwrap_or(0), u64_at(record, 40).unwrap_or(0), u64_at(record, 32).unwrap_or(0)))
 }
 
 fn parse_central(cd: &[u8], max: usize) -> anyhow::Result<(Vec<Entry>, bool)> {
     let mut out = Vec::new();
-    let mut i = 0;
-    while i + 46 <= cd.len() {
-        anyhow::ensure!(u32_at(cd, i) == Some(CENTRAL), "bad central directory");
+    let mut rest = cd;
+    while let Some((head, after)) = rest.split_at_checked(46) {
+        anyhow::ensure!(u32_at(head, 0) == Some(CENTRAL), "bad central directory");
         if out.len() >= max {
             return Ok((out, true));
         }
-        let method = u16_at(cd, i + 10).unwrap_or(0);
-        let mut compressed = u32_at(cd, i + 20).unwrap_or(0) as u64;
-        let mut size = u32_at(cd, i + 24).unwrap_or(0) as u64;
-        let name_len = u16_at(cd, i + 28).unwrap_or(0) as usize;
-        let extra_len = u16_at(cd, i + 30).unwrap_or(0) as usize;
-        let comment_len = u16_at(cd, i + 32).unwrap_or(0) as usize;
-        let mut offset = u32_at(cd, i + 42).unwrap_or(0) as u64;
-        let name_bytes = cd.get(i + 46..i + 46 + name_len).ok_or_else(|| anyhow::anyhow!("truncated entry"))?;
-        let extra = cd.get(i + 46 + name_len..i + 46 + name_len + extra_len).unwrap_or(&[]);
+        let method = u16_at(head, 10).unwrap_or(0);
+        let mut compressed = u32_at(head, 20).unwrap_or(0) as u64;
+        let mut size = u32_at(head, 24).unwrap_or(0) as u64;
+        let name_len = u16_at(head, 28).unwrap_or(0) as usize;
+        let extra_len = u16_at(head, 30).unwrap_or(0) as usize;
+        let comment_len = u16_at(head, 32).unwrap_or(0) as usize;
+        let mut offset = u32_at(head, 42).unwrap_or(0) as u64;
+        let (name, after) = after.split_at_checked(name_len).ok_or_else(|| anyhow::anyhow!("truncated entry"))?;
+        let (mut extra, after) = after.split_at_checked(extra_len).unwrap_or_default();
         // zip64 extra field: the 0xFFFFFFFF values, in order
-        let mut j = 0;
-        while j + 4 <= extra.len() {
-            let id = u16_at(extra, j).unwrap_or(0);
-            let len = u16_at(extra, j + 2).unwrap_or(0) as usize;
-            if id == 0x0001 {
-                let mut k = j + 4;
+        while let Some((field, more)) = extra.split_at_checked(4) {
+            let len = u16_at(field, 2).unwrap_or(0) as usize;
+            if u16_at(field, 0) == Some(0x0001) {
+                let mut values = more;
                 for v in [&mut size, &mut compressed, &mut offset] {
                     if *v == 0xFFFF_FFFF
-                        && let Some(x) = u64_at(extra, k)
+                        && let Some((x, others)) = values.split_first_chunk()
                     {
-                        *v = x;
-                        k += 8;
+                        *v = u64::from_le_bytes(*x);
+                        values = others;
                     }
                 }
             }
-            j += 4 + len;
+            extra = more.get(len..).unwrap_or_default();
         }
-        out.push(Entry { name: String::from_utf8_lossy(name_bytes).into_owned(), method, compressed, size, offset });
-        i += 46 + name_len + extra_len + comment_len;
+        out.push(Entry { name: String::from_utf8_lossy(name).into_owned(), method, compressed, size, offset });
+        rest = after.get(comment_len..).unwrap_or_default();
     }
     Ok((out, false))
 }
@@ -110,8 +126,7 @@ fn parse_central(cd: &[u8], max: usize) -> anyhow::Result<(Vec<Entry>, bool)> {
 pub async fn entries(state: &AppState, key: &str) -> anyhow::Result<(Vec<Entry>, bool)> {
     let size = state.blobs.size(key).await?.ok_or_else(|| anyhow::anyhow!("the archive is gone"))?;
     // end record (22 bytes + a comment of up to 64 KB), plus room for zip64 records
-    let tail_len = size.min(22 + 65_535 + 20 + 56);
-    let tail_start = size - tail_len;
+    let tail_start = size.saturating_sub(22 + 65_535 + 20 + 56);
     let tail = state.blobs.get_range(key, tail_start, size).await?;
     let (offset, cd_size, _) = locate(&tail, tail_start)?;
     let end = offset.checked_add(cd_size).filter(|e| *e <= size);
@@ -169,8 +184,8 @@ pub async fn open(state: &AppState, key: &str, e: &Entry) -> anyhow::Result<Byte
     let damaged = || anyhow::anyhow!("damaged archive");
     let head = state.blobs.get_range(key, e.offset, e.offset.checked_add(30).ok_or_else(damaged)?).await?;
     anyhow::ensure!(u32_at(&head, 0) == Some(LOCAL), "damaged archive");
-    let start =
-        e.offset.checked_add(30 + u16_at(&head, 26).unwrap_or(0) as u64 + u16_at(&head, 28).unwrap_or(0) as u64).ok_or_else(damaged)?;
+    let names = u64::from(u16_at(&head, 26).unwrap_or(0)).saturating_add(u16_at(&head, 28).unwrap_or(0).into());
+    let start = e.offset.checked_add(30).and_then(|o| o.checked_add(names)).ok_or_else(damaged)?;
     let end = start.checked_add(e.compressed).ok_or_else(damaged)?;
     let raw = state.blobs.get_range_stream(key, start, end).await?;
     if e.method == 0 {
@@ -236,5 +251,18 @@ mod tests {
         assert!(!more);
         assert_eq!(list[0], Entry { name: "a.txt".into(), method: 0, compressed: 2, size: 2, offset: 0 });
         assert!(locate(b"not a zip at all, really not", 0).is_err());
+    }
+
+    #[test]
+    fn a_zip64_record_out_of_reach() {
+        for at in [u64::MAX, u64::MAX - 3, u64::MAX - 40, 1 << 40, 0] {
+            let mut z = ZIP64_LOCATOR.to_le_bytes().to_vec();
+            z.extend_from_slice(&[0; 4]);
+            z.extend_from_slice(&at.to_le_bytes());
+            z.extend_from_slice(&[0; 4]);
+            z.extend_from_slice(&EOCD.to_le_bytes());
+            z.extend_from_slice(&[0xFF; 18]);
+            assert!(locate(&z, 0).is_err(), "{at}");
+        }
     }
 }

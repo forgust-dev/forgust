@@ -1044,6 +1044,8 @@ impl Storage for LocalStorage {
             return Err(StorageError::Invalid("bad revision or path".into()));
         }
         let mut c = self.git(repo);
+        // git refuses a number larger than its own
+        let skip = skip.min(i32::MAX as usize);
         c.arg("log").arg(LOG_FORMAT).arg(format!("--skip={skip}")).arg(format!("--max-count={}", limit.min(1000))).arg(rev).arg("--");
         if let Some(p) = path.filter(|p| !p.is_empty()) {
             c.env("GIT_LITERAL_PATHSPECS", "1").arg(p);

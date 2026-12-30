@@ -541,7 +541,7 @@ fn default_per_page() -> i64 {
 /// `(limit, offset)` of a page: at most 100 a page, pages from 1.
 pub fn page_window(page: i64, per_page: i64) -> (i64, i64) {
     let per = per_page.clamp(1, 100);
-    (per, (page.max(1) - 1) * per)
+    (per, page.max(1).saturating_sub(1).saturating_mul(per))
 }
 
 impl Paging {

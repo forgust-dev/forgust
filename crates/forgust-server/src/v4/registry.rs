@@ -100,7 +100,7 @@ pub async fn tag(
     let mut o = tag_json(&state, &p.full_path, &repo.name, &name);
     let revision = t.digest.trim_start_matches("sha256:").to_string();
     o["revision"] = json!(revision);
-    o["short_revision"] = json!(&revision[..revision.len().min(9)]);
+    o["short_revision"] = json!(revision.get(..9).unwrap_or(&revision));
     o["digest"] = json!(t.digest);
     // the tag's own push: its manifest's date moves with any other tag or index that names it
     o["created_at"] = json!(j::ts(&t.updated_at));

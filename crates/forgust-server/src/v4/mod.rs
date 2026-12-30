@@ -150,7 +150,7 @@ pub fn paged<T: Serialize>(state: &AppState, uri: &Uri, q: &PageQuery, mut items
     let per = q.per_page();
     let page = q.page();
     let more = match total {
-        Some(t) => page * per < t,
+        Some(t) => page.saturating_mul(per) < t,
         None => items.len() as i64 > per,
     };
     items.truncate(per as usize);
