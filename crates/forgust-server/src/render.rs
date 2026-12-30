@@ -13,6 +13,10 @@ use syntect::parsing::{ParseState, ScopeStack, SyntaxDefinition, SyntaxReference
 const CLASS_STYLE: ClassStyle = ClassStyle::SpacedPrefixed { prefix: "hl-" };
 /// Files longer than this are shown without highlighting.
 const MAX_HIGHLIGHT_LINES: usize = 20_000;
+/// What is read before some lines of a file to color them alone: enough for the comment or the
+/// string they are in, within what a text full of links may ask for.
+const LINES_BEFORE: usize = 300;
+const BYTES_BEFORE: usize = 128 << 10;
 
 /// The grammars syntect does not bring (TOML), in a set of their own built at first use: added to
 /// its defaults, the whole set would be linked again at every start, most of a second.
@@ -266,9 +270,32 @@ impl Highlighter {
     pub fn highlight_lines(&self, path: &str, text: &str) -> Vec<String> {
         let first = text.lines().next().unwrap_or("");
         let (syntax, set) = self.syntax_for(path, first);
-        let html = if syntax.name == "Plain Text" { None } else { classed_html(syntax, set, text) };
-        html.map_or_else(|| text.lines().map(escape_html).collect(), |h| split_html_lines(&h))
+        lines_in(syntax, set, text)
     }
+
+    /// `count` lines of a file from its line `first` (1 is the top), as [`Self::highlight_lines`]
+    /// gives them, without reading the whole file.
+    pub fn highlight_range(&self, path: &str, text: &str, first: usize, count: usize) -> Vec<String> {
+        let (syntax, set) = self.syntax_for(path, text.lines().next().unwrap_or(""));
+        let top = first.saturating_sub(1);
+        let lines: Vec<&str> = text.lines().skip(top).take(count).collect();
+        let start = top.saturating_sub(LINES_BEFORE);
+        let mut before: Vec<&str> = text.lines().skip(start).take(top - start).collect();
+        if before.iter().map(|l| l.len()).sum::<usize>() > BYTES_BEFORE {
+            before.clear();
+        }
+        let read = before.iter().chain(&lines).flat_map(|l| [*l, "\n"]).collect::<String>();
+        let mut out: Vec<String> = lines_in(syntax, set, &read).into_iter().skip(before.len()).take(lines.len()).collect();
+        // (an empty last line is left out there)
+        out.resize(lines.len(), String::new());
+        out
+    }
+}
+
+/// One HTML string per line of `text`, colored by `syntax` where it can be.
+fn lines_in(syntax: &SyntaxReference, set: &SyntaxSet, text: &str) -> Vec<String> {
+    let html = if syntax.name == "Plain Text" { None } else { classed_html(syntax, set, text) };
+    html.map_or_else(|| text.lines().map(escape_html).collect(), |h| split_html_lines(&h))
 }
 
 /// `text` in `syntax`'s classed spans (`set`: the one it belongs to); none when it is too long, or
@@ -934,6 +961,79 @@ pub fn link_here(html: &str, here: &std::collections::HashMap<String, HereLink>)
     out
 }
 
+/// Sanitized HTML where a paragraph's link alone on its line, its words its address, gives way to
+/// what `f` makes of that address (a block: the paragraph ends before it, and goes on after); it
+/// stays where `f` gives none. One inside something else (a list's item, bold words) is not asked.
+pub fn lone_links(html: &str, mut f: impl FnMut(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find("<p>") {
+        let Some(len) = rest[at + 3..].find("</p>") else { break };
+        out.push_str(&rest[..at]);
+        let body = &rest[at + 3..at + 3 + len];
+        rest = &rest[at + 3 + len + 4..];
+        let mut words: Vec<&str> = Vec::new();
+        let (mut blocks, mut open) = (String::new(), 0);
+        for line in body.split('\n') {
+            let block = if open == 0 { lone_address(line).and_then(|a| f(&a)) } else { None };
+            match block {
+                Some(block) => {
+                    push_paragraph(&mut blocks, &words);
+                    words.clear();
+                    blocks.push_str(&block);
+                }
+                None => {
+                    open += open_tags(line);
+                    words.push(line);
+                }
+            }
+        }
+        if blocks.is_empty() {
+            out.push_str(&format!("<p>{body}</p>"));
+        } else {
+            push_paragraph(&mut blocks, &words);
+            out.push_str(&blocks);
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn push_paragraph(out: &mut String, lines: &[&str]) {
+    let text = lines.join("\n");
+    let mut text = text.trim();
+    while let Some(less) = text.strip_suffix("<br>").or_else(|| text.strip_prefix("<br>")) {
+        text = less.trim();
+    }
+    if !text.is_empty() {
+        out.push_str(&format!("<p>{text}</p>"));
+    }
+}
+
+/// The address of a line that is a link and nothing else, its words its address.
+fn lone_address(line: &str) -> Option<String> {
+    let line = line.trim();
+    let line = line.strip_suffix("<br>").unwrap_or(line).trim_end();
+    let link = line.strip_prefix("<a ").and(line.strip_suffix("</a>"))?;
+    let (tag, words) = link.split_at(link.find('>')? + 1);
+    let (from, to) = href_of(tag)?;
+    (!words.contains('<') && same_address(words, &tag[from..to])).then(|| unescape(&tag[from..to]))
+}
+
+/// How many more elements are open after `line` than before it.
+fn open_tags(line: &str) -> i32 {
+    let tags = line.match_indices('<').map(|(at, _)| &line[at + 1..]);
+    tags.map(|tag| {
+        let name = tag.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("");
+        match name {
+            _ if tag.starts_with('/') => -1,
+            "" | "br" | "img" | "input" | "source" | "wbr" => 0,
+            _ => 1,
+        }
+    })
+    .sum()
+}
+
 /// Where the `href` of an `<a …>` is in its tag: ammonia writes every value in double quotes, and
 /// escapes those it holds.
 fn href_of(tag: &str) -> Option<(usize, usize)> {
@@ -1016,6 +1116,38 @@ mod tests {
         assert_eq!(lines[1].matches("<span").count(), lines[1].matches("</span>").count());
         assert_eq!(lines[2].matches("<span").count(), lines[2].matches("</span>").count());
         assert_eq!(h.language("x.rs", ""), "Rust");
+    }
+
+    #[test]
+    fn some_lines_of_a_file_read_as_in_the_whole() {
+        let h = Highlighter::new();
+        let code = "/* a\n b */\nfn main() {\n    let s = \"x\";\n}\n\n";
+        let whole = h.highlight_lines("a.rs", code);
+        assert_eq!(h.highlight_range("a.rs", code, 2, 3), whole[1..4], "a comment begun before them");
+        let end = h.highlight_range("a.rs", code, 5, 2);
+        assert_eq!(end.iter().map(|l| strip_tags(l)).collect::<Vec<_>>(), ["}", ""], "an empty last line is a line");
+        assert_eq!(h.highlight_range("a.unknownext", "<a>\n<b>\n", 2, 1), ["&lt;b&gt;"]);
+    }
+
+    #[test]
+    fn links_alone_on_their_line() {
+        let a = "https://x.example/a#L1";
+        let shown = |md: &str| lone_links(&markdown(md, "/g/p", "main", ""), |to| (to == a).then(|| "<div>code</div>".into()));
+        assert_eq!(shown(a).trim(), "<div>code</div>");
+        assert_eq!(shown(&format!("See\n{a}\nthere")).trim(), "<p>See</p><div>code</div><p>there</p>");
+        assert_eq!(shown(&format!("See  \n{a}  \nthere")).trim(), "<p>See</p><div>code</div><p>there</p>", "hard breaks");
+        assert_eq!(shown(&format!("> {a}")).matches("<div>").count(), 1, "quoted");
+        for md in [
+            format!("See {a}"),
+            format!("[words]({a})"),
+            format!("- {a}"),
+            format!("`{a}`"),
+            format!("```\n{a}\n```"),
+            format!("**bold\n{a}\nbold**"),
+            "https://x.example/b#L1".to_string(),
+        ] {
+            assert_eq!(shown(&md), markdown(&md, "/g/p", "main", ""), "{md}");
+        }
     }
 
     #[test]

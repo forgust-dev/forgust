@@ -79,15 +79,19 @@ fn is_sha(s: &str) -> bool {
     (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// `L10-L20`, `L10C5-L20C3`, GitLab's `L10-20` → `L10-20`.
-fn lines_of(fragment: &str) -> Option<String> {
+/// The lines a fragment names, as written: `L10-L20`, `L10C5-L20C3`, GitLab's `L10-20`; one alone
+/// is both ends.
+pub(super) fn line_range(fragment: &str) -> Option<(usize, usize)> {
     static LINES: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"^L(\d{1,9})(?:C\d+)?(?:-L?(\d{1,9})(?:C\d+)?)?$").expect("a valid pattern"));
     let c = LINES.captures(fragment)?;
-    Some(match c.get(2) {
-        Some(to) if to.as_str() != &c[1] => format!("L{}-{}", &c[1], to.as_str()),
-        _ => format!("L{}", &c[1]),
-    })
+    let from = c[1].parse().ok()?;
+    Some((from, c.get(2).map_or(Some(from), |to| to.as_str().parse().ok())?))
+}
+
+/// `L10-L20` → `L10-20`, as the lines are written here.
+fn lines_of(fragment: &str) -> Option<String> {
+    line_range(fragment).map(|(from, to)| if from == to { format!("L{from}") } else { format!("L{from}-{to}") })
 }
 
 impl Origin {
@@ -330,7 +334,7 @@ fn plain(href: String, text: String) -> HereLink {
     HereLink { href, text, class: None, title: None }
 }
 
-fn encoded(path: &str) -> String {
+pub(super) fn encoded(path: &str) -> String {
     path.split('/').map(encode_segment).collect::<Vec<_>>().join("/")
 }
 
@@ -442,7 +446,7 @@ impl Place {
         let (hash, mut text) = if fragment.is_empty() {
             Default::default()
         } else {
-            let lines = fragment.strip_prefix('L').filter(|_| lines_of(fragment).is_some());
+            let lines = fragment.strip_prefix('L').filter(|_| line_range(fragment).is_some());
             (format!("#{fragment}"), lines.map_or_else(|| format!("#{}", shown(fragment)), |l| format!(":{l}")))
         };
         text = match (self.path.as_str(), self.is_main(p)) {

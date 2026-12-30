@@ -303,6 +303,9 @@
     }
   },
   "outline": "Índice",
+  "see_lines_one": "Ver la línea",
+  "see_lines_many": "Ver los {{count}} de líneas",
+  "see_lines_other": "Ver las {{count}} líneas",
   "bad_diagram": "El diagrama no es válido: {{error}}",
   "editor": {
     "write": "Escribir",

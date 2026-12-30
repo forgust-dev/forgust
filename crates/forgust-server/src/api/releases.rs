@@ -170,7 +170,7 @@ pub async fn views(state: &AppState, principal: &Principal, p: &Project, list: V
     let mut tagged: HashMap<String, forgust_storage::CommitSummary> =
         tags.into_iter().filter_map(|r| Some((r.name.strip_prefix(TAGS)?.to_string(), r.commit?))).collect();
     let items: Vec<(&str, &str)> = list.iter().map(|r| (r.description.as_str(), r.tag_name.as_str())).collect();
-    let mut html = crate::services::refs::render_at(state, p, &items, code, principal.search_viewer()).await.into_iter();
+    let mut html = crate::services::refs::render_at(state, p, &items, code, principal).await.into_iter();
     let rights = svc::rights(state, principal, p).await?;
     let mut shown = Vec::new();
     for r in list {

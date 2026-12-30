@@ -11,7 +11,7 @@ import { COPY_FAILED_MS, copyText, selectText } from "./ui";
 
 /** Markdown the server rendered and sanitized. Math (`$x$`, ```math) and Mermaid
  * diagrams are drawn here, loading KaTeX or Mermaid only on pages that have some. A code block
- * gets a button to copy it, a picture made for each theme shows the one of the theme picked here,
+ * gets a button to copy it, a snippet of a file its "See all", a picture made for each theme shows the one of the theme picked here,
  * and a link to a section (`#install`) finds it, as on GitHub (its ids read `user-content-…`). */
 export function Markdown({ html, className }: { html: string; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -32,6 +32,7 @@ export function Markdown({ html, className }: { html: string; className?: string
     const root = ref.current;
     if (!root) return;
     copyButtons(root);
+    snippets(root);
     themePictures(root);
     watchTheme();
     void enhance(root);
@@ -276,6 +277,11 @@ function copyButtons(root: HTMLElement) {
     b.setAttribute("aria-label", i18next.t("copy.code"));
     box.append(b);
   }
+}
+
+/** Lines of a file shown in a text, cut short: how many there are, in words (the server writes none). */
+function snippets(root: HTMLElement) {
+  for (const a of root.querySelectorAll<HTMLElement>(".snippet-more")) a.textContent = i18next.t("see_lines", { count: Number(a.dataset.count) });
 }
 
 async function copyCode(b: HTMLButtonElement) {

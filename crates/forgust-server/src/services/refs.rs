@@ -11,7 +11,7 @@ use forgust_db::search::Viewer;
 use forgust_db::todos::{self, NewTodo};
 use forgust_db::users::User;
 
-use super::origin_links;
+use super::{origin_links, snippets};
 use crate::auth::Principal;
 use crate::render::{self, RefTargets, find_refs};
 use crate::state::AppState;
@@ -61,15 +61,17 @@ pub async fn targets(state: &AppState, p: &Project, texts: &[&str], code: bool, 
 /// Texts, each with its ref, → sanitized HTML with links, for a reader who sees code or not
 /// (`code`). Off the async runtime: highlighting their code is work for a blocking thread, one for
 /// the whole page. Other sites' images go through `images` (signed links to the image proxy) when
-/// there is one; links to the project itself, where it was imported from, lead here.
+/// there is one; links to the project itself, where it was imported from, lead here; one to lines
+/// of a file at a commit, alone on its line, shows them. All of it for `reader`: never cached.
 async fn render_all(
     state: &AppState,
     p: &Project,
     items: Vec<(String, String)>,
     images: Option<crate::render::ImageProxy>,
     code: bool,
-    v: Viewer,
+    reader: &Principal,
 ) -> Vec<String> {
+    let v = reader.search_viewer();
     let texts: Vec<&str> = items.iter().map(|(text, _)| text.as_str()).collect();
     let t = targets(state, p, &texts, code, v).await;
     let (hl, project_url, n) = (state.highlighter.clone(), t.project_url.clone(), items.len());
@@ -78,15 +80,19 @@ async fn render_all(
         let html: Vec<String> =
             items.iter().map(|(text, git_ref)| render::markdown_with(text, &project_url, git_ref, "", extras)).collect();
         let addresses = render::outside_links(&html.concat());
-        (html, addresses)
+        let lone: Vec<Vec<String>> = html.iter().map(|h| snippets::candidates(h)).collect();
+        (html, addresses, lone)
     });
     let done = async {
-        let (html, addresses) = done.await?;
+        let (html, addresses, lone) = done.await?;
         let here = match addresses.is_empty() {
             true => Default::default(),
             false => origin_links::find(state, p, &origin_links::origins(state, p).await, &addresses, code, v).await,
         };
-        tokio::task::spawn_blocking(move || html.iter().map(|h| render::link_refs(&render::link_here(h, &here), &t)).collect()).await
+        let lines = snippets::find(state, p, &lone, &here, code, reader).await;
+        // the code first: what links lead here is asked by the addresses it takes the place of
+        let shown = move |h: &String| render::link_refs(&render::link_here(&snippets::show(h, &lines), &here), &t);
+        tokio::task::spawn_blocking(move || html.iter().map(shown).collect()).await
     };
     done.await.unwrap_or_else(|e| {
         tracing::error!(error = %e, "markdown not rendered");
@@ -95,14 +101,14 @@ async fn render_all(
 }
 
 /// Markdown of an issue or MR (description, comment) → sanitized HTML with links.
-pub async fn render(state: &AppState, p: &Project, text: &str, git_ref: &str, code: bool, v: Viewer) -> String {
-    render_many(state, p, &[text], git_ref, code, v).await.pop().unwrap_or_default()
+pub async fn render(state: &AppState, p: &Project, text: &str, git_ref: &str, code: bool, reader: &Principal) -> String {
+    render_many(state, p, &[text], git_ref, code, reader).await.pop().unwrap_or_default()
 }
 
 /// Several texts of one page with a single lookup.
-pub async fn render_many(state: &AppState, p: &Project, texts: &[&str], git_ref: &str, code: bool, v: Viewer) -> Vec<String> {
+pub async fn render_many(state: &AppState, p: &Project, texts: &[&str], git_ref: &str, code: bool, reader: &Principal) -> Vec<String> {
     let items = texts.iter().map(|text| (text.to_string(), git_ref.to_string())).collect();
-    render_all(state, p, items, state.images.clone(), code, v).await
+    render_all(state, p, items, state.images.clone(), code, reader).await
 }
 
 /// A preview of text someone is writing. Signed out, other sites' images are not proxied: the
@@ -111,13 +117,13 @@ pub async fn render_many(state: &AppState, p: &Project, texts: &[&str], git_ref:
 pub async fn render_preview(state: &AppState, p: &Project, text: &str, git_ref: &str, code: bool, v: &Principal) -> String {
     let images = state.images.clone().filter(|_| !matches!(v, Principal::Anonymous));
     let items = vec![(text.to_string(), git_ref.to_string())];
-    render_all(state, p, items, images, code, v.search_viewer()).await.pop().unwrap_or_default()
+    render_all(state, p, items, images, code, v).await.pop().unwrap_or_default()
 }
 
 /// Texts each rendered at its own ref (a release's tag), with one lookup.
-pub async fn render_at(state: &AppState, p: &Project, items: &[(&str, &str)], code: bool, v: Viewer) -> Vec<String> {
+pub async fn render_at(state: &AppState, p: &Project, items: &[(&str, &str)], code: bool, reader: &Principal) -> Vec<String> {
     let items = items.iter().map(|(text, git_ref)| (text.to_string(), git_ref.to_string())).collect();
-    render_all(state, p, items, state.images.clone(), code, v).await
+    render_all(state, p, items, state.images.clone(), code, reader).await
 }
 
 /// Where something was written.

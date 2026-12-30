@@ -28,7 +28,7 @@ pub(crate) async fn load(state: &AppState, principal: &crate::auth::Principal, i
 /// titles, nor those of confidential issues they may not see).
 pub(super) async fn render_for(state: &AppState, viewer: &crate::auth::Principal, p: &Project, texts: &[&str]) -> Vec<String> {
     let code = crate::services::releases::sees_code(state, viewer, p).await;
-    crate::services::refs::render_many(state, p, texts, p.default_branch.as_deref().unwrap_or("HEAD"), code, viewer.search_viewer()).await
+    crate::services::refs::render_many(state, p, texts, p.default_branch.as_deref().unwrap_or("HEAD"), code, viewer).await
 }
 
 #[derive(Serialize, ToSchema)]

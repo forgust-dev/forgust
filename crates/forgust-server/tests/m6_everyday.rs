@@ -1296,3 +1296,91 @@ async fn a_new_target_wants_new_approvals(pool: sqlx::PgPool) {
     owner.ok_post(&format!("{mrs}/1/approve"), json!({})).await;
     assert_eq!(approved().await, 1);
 }
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn lines_of_code_in_texts(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, rep, proj, work) = setup(&srv).await;
+    let long: String = (1..=50).map(|n| format!("let line_{n} = {n};\n")).collect();
+    let files = [("src/long.rs", long.as_str()), ("logo.bin", "\0\x01\n\x02\n")];
+    push_files(&srv, &work, "olivia", REPO, "main", &files, "a long file and a binary one").await;
+    let sha = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    let own = srv.state.cfg.server.external_url.clone();
+    let blob = format!("{own}/{REPO}/-/blob");
+    let link = format!("{blob}/{sha}/src/main.rs#L1-2");
+
+    // another project, whose readers are others, and one everybody sees
+    let docs = owner.ok_post("/api/v1/projects", json!({ "name": "Docs", "path": "docs", "visibility": "public" })).await;
+    let docs = docs["id"].as_i64().unwrap();
+    let issue = owner
+        .ok_post(&format!("/api/v1/projects/{docs}/issues"), json!({ "title": "Look", "description": format!("See\n{link}\nthere") }))
+        .await;
+    let there = format!("/api/v1/projects/{docs}/issues/{}", issue["iid"]);
+    let shown = async |who: &Client| who.ok_get(&there).await["description_html"].as_str().unwrap().to_string();
+    let bare = format!("<p>See\n<a href=\"{link}\" rel=\"noopener noreferrer\">{link}</a>\nthere</p>");
+    let stranger = srv.user("sam", false).await;
+    let nobody = Client::new(&srv.base);
+    // each asked twice, one after the other: what one reads is never what another gets
+    for _ in 0..2 {
+        for who in [&owner, &dev, &rep] {
+            let html = shown(who).await;
+            assert!(html.starts_with("<p>See</p><div class=\"snippet\">") && html.trim_end().ends_with("</div><p>there</p>"), "{html}");
+            assert!(html.contains(&format!("href=\"/{REPO}/-/blob/{sha}/src/main.rs#L1-2\">{REPO}: src/main.rs:1-2</a>")), "{html}");
+            assert!(html.contains(&format!("href=\"/{REPO}/-/commit/{sha}\">{}</a>", &sha[..8])), "{html}");
+            assert!(html.contains("println!") || html.contains(">println"), "{html}");
+            assert!(html.contains("hl-") && html.contains("data-line=\"2\"") && !html.contains("data-line=\"3\""), "{html}");
+        }
+        for who in [&stranger, &nobody] {
+            assert_eq!(shown(who).await.trim(), bare);
+        }
+    }
+    // a Guest of the project reads its issues, not its code: there neither
+    owner.ok_post(&format!("/api/v1/projects/{proj}/members"), json!({ "username": "sam", "access_level": "guest" })).await;
+    assert_eq!(shown(&stranger).await.trim(), bare);
+    let preview = async |who: &Client, text: &str| {
+        let html = who.ok_post(&format!("/api/v1/projects/{proj}/markdown"), json!({ "text": text })).await["html"].clone();
+        html.as_str().unwrap().to_string()
+    };
+    assert!(!preview(&stranger, &link).await.contains("snippet"));
+
+    // in the project itself; what is not there, or no text, or may change, stays a link
+    let html = preview(&dev, &link).await;
+    assert!(html.contains(">src/main.rs:1-2</a>"), "{html}");
+    let missing = "0123456789012345678901234567890123456789";
+    for at in [
+        "main/src/main.rs#L1".to_string(),
+        format!("{}/src/main.rs#L1", &sha[..8]),
+        format!("{missing}/src/main.rs#L1"),
+        format!("{sha}/src/none.rs#L1"),
+        format!("{sha}/src#L1"),
+        format!("{sha}/src/main.rs#L400"),
+        format!("{sha}/logo.bin#L1"),
+        format!("{sha}/src/main.rs"),
+    ] {
+        let html = preview(&dev, &format!("{blob}/{at}")).await;
+        assert!(html.contains("<a href=") && !html.contains("snippet"), "{at}: {html}");
+    }
+    assert!(!preview(&dev, &format!("Here: {link}")).await.contains("snippet"), "not alone on its line");
+
+    // so many lines, then all of them; so many snippets
+    let html = preview(&dev, &format!("{blob}/{sha}/src/long.rs#L5-900")).await;
+    assert_eq!(html.matches("data-line=").count(), 30, "{html}");
+    assert!(html.contains("data-line=\"34\"") && html.contains("src/long.rs#L5-50\" data-count=\"46\""), "{html}");
+    let many: Vec<String> = (1..=12).map(|n| format!("{blob}/{sha}/src/long.rs#L{n}")).collect();
+    let html = preview(&dev, &many.join("\n\n")).await;
+    assert_eq!(html.matches("<div class=\"snippet\">").count(), 10);
+    assert!(html.contains(&format!("{}</a></p>", many[11])), "{html}");
+
+    // comments show them too; the email about one has the link
+    let mr_or_issue = owner.ok_post(&format!("/api/v1/projects/{proj}/issues"), json!({ "title": "Here" })).await;
+    let notes = format!("/api/v1/projects/{proj}/issues/{}/notes", mr_or_issue["iid"]);
+    dev.ok_post(&notes, json!({ "body": format!("@rita\n\n{link}") })).await;
+    let read = owner.ok_get(&notes).await;
+    let note = read.as_array().unwrap().iter().find(|n| n["system"] == false).unwrap();
+    assert!(note["body_html"].as_str().unwrap().contains("class=\"snippet\""), "{note}");
+    assert_eq!(note["body"], format!("@rita\n\n{link}"), "stored as written");
+    wait_jobs(&srv.state).await;
+    let mails = srv.state.mailer.sent();
+    let mail = mails.iter().find(|m| m.to == ["rita@example.com"] && m.body.contains("mentioned you")).expect("an email");
+    assert!(mail.body.contains(&link) && !mail.body.contains("println"), "{}", mail.body);
+}

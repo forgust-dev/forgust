@@ -330,7 +330,7 @@ pub async fn show(State(state): State<AppState>, Viewer(v): Viewer, Path((id, ii
         can_approve: me.is_some() && level >= forgust_db::access::REPORTER && m.author_id != me && m.state == "opened",
         can_edit,
         can_comment_internal: crate::auth::authz::allows(&v, &role, ProjectAction::ReadInternal, &p),
-        description_html: crate::services::refs::render(&state, &p, &m.description, &m.target_branch, true, v.search_viewer()).await,
+        description_html: crate::services::refs::render(&state, &p, &m.description, &m.target_branch, true, &v).await,
         versions,
         approvals,
         merge_request: m,
@@ -673,7 +673,7 @@ pub async fn notes(
     let members = can_project(&state, &v, ProjectAction::ReadInternal, &p).await?;
     let notes = mrdb::notes(&state.db, m.id, members).await?;
     let bodies: Vec<&str> = notes.iter().map(|n| n.body.as_str()).collect();
-    let mut html = crate::services::refs::render_many(&state, &p, &bodies, &m.target_branch, true, v.search_viewer()).await.into_iter();
+    let mut html = crate::services::refs::render_many(&state, &p, &bodies, &m.target_branch, true, &v).await.into_iter();
     for n in notes {
         let version = n.diff_id.and_then(|d| versions.iter().find(|v| v.id == d)).map(|v| v.version);
         let (position, outdated) = match (n.head_sha.is_some() && n.parent_id.is_none(), target) {
