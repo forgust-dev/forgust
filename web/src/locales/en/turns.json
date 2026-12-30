@@ -193,7 +193,10 @@
       "unreviewed_you": "were asked {{when}}",
       "reviewed": "commented",
       "approved": "approved",
-      "requested_changes": "asked for changes"
+      "requested_changes": "asked for changes",
+      "reviewed_you": "commented",
+      "approved_you": "approved",
+      "requested_changes_you": "asked for changes"
     },
     "since_approved_one": "{{count}} commit since you approved",
     "since_approved_many": "{{count}} commits since you approved",

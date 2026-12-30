@@ -550,7 +550,7 @@ export function Reviews({ m, me, onAgain }: { m: Mr; me?: number; onAgain?: (r: 
   return (
     <ul className="path-people">
       {all.map(({ id, username, name, did, at, note, asked }) => {
-        const says = t(`path.did.${(did === "unreviewed" && id === me ? "unreviewed_you" : did) as "approved"}`, { when: ago(at), defaultValue: did });
+        const says = t(`path.did.${(id === me ? `${did}_you` : did) as "approved"}`, { when: ago(at), defaultValue: did });
         return (
           <li key={id}>
             <Avatar name={name || username} username={username} ok={did === "approved"} />

@@ -191,9 +191,12 @@
     "did": {
       "unreviewed": "demandée {{when}}",
       "unreviewed_you": "demandée {{when}}",
-      "reviewed": "commentée",
-      "approved": "approuvée",
-      "requested_changes": "modifications demandées"
+      "reviewed": "a commenté",
+      "approved": "a approuvé",
+      "requested_changes": "a demandé des modifications",
+      "reviewed_you": "avez commenté",
+      "approved_you": "avez approuvé",
+      "requested_changes_you": "avez demandé des modifications"
     },
     "since_approved_one": "{{count}} commit depuis votre approbation",
     "since_approved_many": "{{count}} de commits depuis votre approbation",
