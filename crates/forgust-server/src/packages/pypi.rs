@@ -422,9 +422,9 @@ async fn read_form(state: &AppState, p: &Project, form: &mut Multipart, key: &st
                 let mut hash = sha2::Sha256::new();
                 // published already (a job run again): compared, not stored, so it takes no room
                 if let Some(there) = pdb::stored(&state.db, p.id, PYPI, &name).await? {
-                    let mut size = 0;
+                    let mut size = 0u64;
                     while let Some(chunk) = field.chunk().await.map_err(broken)? {
-                        size += chunk.len() as u64;
+                        size = size.saturating_add(chunk.len() as u64);
                         hash.update(&chunk);
                     }
                     *sent = Some(Sent { name, size, sha256: hex::encode(hash.finalize()), stored: Err(there.sha256) });
@@ -453,7 +453,7 @@ async fn read_form(state: &AppState, p: &Project, form: &mut Multipart, key: &st
         };
         let mut text = Vec::new();
         while let Some(chunk) = field.chunk().await.map_err(broken)? {
-            if text.len() + chunk.len() > MAX_FIELD {
+            if text.len().saturating_add(chunk.len()) > MAX_FIELD {
                 return Err(Refused::bad("a field of the form is too long"));
             }
             text.extend_from_slice(&chunk);

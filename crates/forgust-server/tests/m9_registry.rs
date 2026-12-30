@@ -557,6 +557,41 @@ async fn cleanup_policies_and_garbage_collection(pool: sqlx::PgPool) {
     assert_eq!(reg.req(Method::GET, &format!("/v2/{IMAGE}/manifests/stable")).send().await.unwrap().status(), 200);
 }
 
+/// Indexes of indexes, each level twice as large with nothing more stored.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_index_larger_than_any_number(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    org_project(&owner).await;
+    let pw = password("olivia");
+    let reg = Reg::login(&srv.base, Some(("olivia", &pw)), IMAGE).await;
+    let (_, config) = reg.blob(IMAGE, b"{}").await;
+    let image = image_manifest(&(config, 2), &[]);
+    assert_eq!(reg.put_manifest(IMAGE, "one", OCI_MANIFEST, &image).await.status(), 201);
+    // where some sixty levels get to
+    sqlx::query("UPDATE registry_manifests SET total_size = $1").bind(i64::MAX - 1).execute(&srv.state.db).await.unwrap();
+    let media_type = "application/vnd.oci.image.index.v1+json";
+    let index =
+        json!({ "schemaVersion": 2, "mediaType": media_type, "manifests": [{ "digest": digest(&serde_json::to_vec(&image).unwrap()) }] });
+    assert_eq!(reg.put_manifest(IMAGE, "all", media_type, &index).await.status(), 201);
+    let size: i64 = sqlx::query_scalar("SELECT max(total_size) FROM registry_manifests").fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(size, i64::MAX);
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_page_past_all_pages_is_empty(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let dir = srv.work_dir("pages");
+    seed_repo(&dir).await;
+    push_files(&srv, &dir, "olivia", "acme/platform/api", "main", &[("a.txt", "a")], "feat: a").await;
+    for path in ["v4/projects/{}/registry/repositories?", "v4/projects/{}/issues?", "v1/projects/{}/repository/commits?"] {
+        let path = format!("/api/{}page={}", path.replace("{}", &project.to_string()), i64::MAX);
+        assert_eq!(owner.ok_get(&path).await, json!([]), "{path}");
+    }
+}
+
 /// A real client: skopeo (containers/image, as podman and buildah use) copies
 /// a multi-arch image from Docker Hub into Forgust and reads it back. Opt in
 /// with `FORGUST_TEST_SKOPEO=quay.io/skopeo/stable:<version>` (needs Docker and

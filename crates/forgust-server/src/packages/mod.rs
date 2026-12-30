@@ -2,6 +2,12 @@
 //! `/api/v4/projects/{id}/packages/pypi`. What a file says of itself is read from the file, never
 //! believed of whoever sends it; a file name is used once, so what was installed is never replaced.
 
+// whoever may publish sends these (no `indexing_slicing`: it takes a JSON value's keys for an array's)
+#![cfg_attr(
+    not(test),
+    warn(clippy::arithmetic_side_effects, clippy::expect_used, clippy::panic, clippy::string_slice, clippy::unwrap_used)
+)]
+
 pub mod pypi;
 pub mod python;
 

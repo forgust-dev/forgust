@@ -1,6 +1,12 @@
 //! The container registry (ADR-0022): the OCI Distribution API at `/v2/`, with
 //! GitLab's token flow at `/jwt/auth`.
 
+// clients reach this directly (no `indexing_slicing`: it takes a JSON value's keys for an array's)
+#![cfg_attr(
+    not(test),
+    warn(clippy::arithmetic_side_effects, clippy::expect_used, clippy::panic, clippy::string_slice, clippy::unwrap_used)
+)]
+
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
@@ -160,6 +166,7 @@ struct Claims {
 
 /// A compact JWT signed with the server's link key (HS256 over a prefixed
 /// input: only Forgust itself reads these tokens).
+#[allow(clippy::expect_used, reason = "the claims are plain fields")]
 fn sign(state: &AppState, claims: &Claims) -> String {
     let head = URL_SAFE_NO_PAD.encode(br#"{"alg":"HS256","typ":"JWT"}"#);
     let body = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).expect("serializable"));
@@ -199,6 +206,7 @@ async fn resolve(state: &AppState, name: &str) -> RegResult<Option<(Project, Str
 }
 
 /// The Distribution spec's repository name grammar (lower case components).
+#[allow(clippy::unwrap_used, reason = "the pattern is written here")]
 fn valid_name(name: &str) -> bool {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let re = RE
@@ -295,7 +303,8 @@ async fn token(State(state): State<AppState>, Query(q): Query<TokenQuery>, ip: C
             user: principal.user().map(|u| u.id),
             impersonator: principal.impersonator(),
         };
-        let claims = Claims { iss: "forgust".into(), aud: SERVICE.into(), sub, uid, admin, by, iat: now, exp: now + ttl, access };
+        let claims =
+            Claims { iss: "forgust".into(), aud: SERVICE.into(), sub, uid, admin, by, iat: now, exp: now.saturating_add(ttl), access };
         let t = sign(&state, &claims);
         let issued = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         Ok(axum::Json(json!({ "token": t, "access_token": t, "expires_in": ttl, "issued_at": issued })).into_response())
@@ -507,6 +516,12 @@ async fn repository(state: &AppState, t: &Target) -> RegResult<Option<rdb::Repos
     Ok(rdb::repository(&state.db, t.project.id, &t.image).await?)
 }
 
+/// A header made of numbers, or of a digest checked valid: never of what a client sent as is.
+#[allow(clippy::expect_used, reason = "digits, hex and punctuation")]
+fn ascii(s: &str) -> HeaderValue {
+    HeaderValue::from_str(s).expect("ascii")
+}
+
 fn loc(t: &Target, tail: &str) -> HeaderValue {
     HeaderValue::from_str(&format!("/v2/{}/{tail}", t.name)).unwrap_or(HeaderValue::from_static("/v2/"))
 }
@@ -545,15 +560,15 @@ async fn get_blob(state: &AppState, t: &Target, digest: &str, headers: &HeaderMa
             Ok(None) => {}
             Ok(Some((start, end))) => {
                 let stream = state.blobs.get_range_stream(&blob_key(digest), start, end).await?;
-                let mut r = blob_response(digest, end - start, Body::from_stream(stream));
+                let mut r = blob_response(digest, end.saturating_sub(start), Body::from_stream(stream));
                 *r.status_mut() = StatusCode::PARTIAL_CONTENT;
-                let range = format!("bytes {start}-{}/{size}", end - 1);
-                r.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&range).expect("ascii"));
+                let range = format!("bytes {start}-{}/{size}", end.saturating_sub(1));
+                r.headers_mut().insert(header::CONTENT_RANGE, ascii(&range));
                 return Ok(r);
             }
             Err(()) => {
                 let mut r = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
-                r.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{size}")).expect("ascii"));
+                r.headers_mut().insert(header::CONTENT_RANGE, ascii(&format!("bytes */{size}")));
                 return Ok(r);
             }
         }
@@ -588,8 +603,8 @@ fn upload_response(t: &Target, id: uuid::Uuid, size: i64) -> Response {
     let mut r = StatusCode::ACCEPTED.into_response();
     let h = r.headers_mut();
     h.insert(header::LOCATION, loc(t, &format!("blobs/uploads/{id}")));
-    h.insert(header::RANGE, HeaderValue::from_str(&format!("0-{}", (size - 1).max(0))).expect("ascii"));
-    h.insert("Docker-Upload-UUID", HeaderValue::from_str(&id.to_string()).expect("ascii"));
+    h.insert(header::RANGE, ascii(&format!("0-{}", size.saturating_sub(1).max(0))));
+    h.insert("Docker-Upload-UUID", ascii(&id.to_string()));
     h.insert(header::CONTENT_LENGTH, HeaderValue::from_static("0"));
     r
 }
@@ -597,7 +612,7 @@ fn upload_response(t: &Target, id: uuid::Uuid, size: i64) -> Response {
 fn created_blob(t: &Target, digest: &str) -> Response {
     let mut r = StatusCode::CREATED.into_response();
     r.headers_mut().insert(header::LOCATION, loc(t, &format!("blobs/{digest}")));
-    r.headers_mut().insert("Docker-Content-Digest", HeaderValue::from_str(digest).expect("hex"));
+    r.headers_mut().insert("Docker-Content-Digest", ascii(digest));
     r.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from_static("0"));
     r
 }
@@ -658,10 +673,10 @@ async fn upload_status(state: &AppState, t: &Target, id: &str) -> RegResult<Resp
 /// Stream a request body into the upload's next part, hashing it.
 async fn append(state: &AppState, project_id: i64, u: &rdb::Upload, body: Body) -> RegResult<i64> {
     let blob_limit = state.cfg.registry.max_blob_bytes;
+    let already = u.size.max(0) as u64;
     // what the quota leaves (the upload's earlier parts are not counted yet)
     let room = crate::services::quotas::room(state, project_id).await?;
-    let limit = room.as_ref().map_or(blob_limit, |r| blob_limit.min(u.size.max(0) as u64 + r.left));
-    let already = u.size.max(0) as u64;
+    let limit = room.as_ref().map_or(blob_limit, |r| blob_limit.min(already.saturating_add(r.left)));
     let (stream, hashed) = crate::blob::hashing(
         body.into_data_stream().map_err(std::io::Error::other).boxed(),
         Some(limit.saturating_sub(already)),
@@ -672,7 +687,7 @@ async fn append(state: &AppState, project_id: i64, u: &rdb::Upload, body: Body) 
         Ok(n) => n as i64,
         Err(e) => {
             let _ = state.blobs.delete(&key).await;
-            if already + hashed.bytes() > limit {
+            if already.saturating_add(hashed.bytes()) > limit {
                 if let Some(r) = room.filter(|_| limit < blob_limit) {
                     return Err(RegError::new(StatusCode::FORBIDDEN, "DENIED", r.message()));
                 }
@@ -690,7 +705,7 @@ async fn append(state: &AppState, project_id: i64, u: &rdb::Upload, body: Body) 
         let _ = state.blobs.delete(&key).await;
         return Err(RegError::new(StatusCode::RANGE_NOT_SATISFIABLE, "BLOB_UPLOAD_INVALID", "the upload changed meanwhile"));
     }
-    Ok(u.size + written)
+    Ok(u.size.saturating_add(written))
 }
 
 /// `PATCH`: the next chunk (`Content-Range: <start>-<end>` must start at the upload's size).
@@ -812,6 +827,7 @@ fn is_index(media_type: &str) -> bool {
     media_type.ends_with("manifest.list.v2+json") || media_type.ends_with("image.index.v1+json")
 }
 
+#[allow(clippy::unwrap_used, reason = "the pattern is written here")]
 fn valid_tag(tag: &str) -> bool {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     RE.get_or_init(|| regex::Regex::new(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$").unwrap()).is_match(tag)
@@ -822,8 +838,8 @@ fn manifest_response(payload: &[u8], media_type: &str, digest: &str, head: bool)
     let h = r.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_str(media_type).unwrap_or(HeaderValue::from_static("application/json")));
     h.insert(header::CONTENT_LENGTH, HeaderValue::from(payload.len()));
-    h.insert("Docker-Content-Digest", HeaderValue::from_str(digest).expect("hex"));
-    h.insert(header::ETAG, HeaderValue::from_str(&format!("\"{digest}\"")).expect("hex"));
+    h.insert("Docker-Content-Digest", ascii(digest));
+    h.insert(header::ETAG, ascii(&format!("\"{digest}\"")));
     r
 }
 
@@ -833,8 +849,8 @@ fn blob_response(digest: &str, size: u64, body: Body) -> Response {
     let h = r.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
     h.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
-    h.insert("Docker-Content-Digest", HeaderValue::from_str(digest).expect("hex"));
-    h.insert(header::ETAG, HeaderValue::from_str(&format!("\"{digest}\"")).expect("hex"));
+    h.insert("Docker-Content-Digest", ascii(digest));
+    h.insert(header::ETAG, ascii(&format!("\"{digest}\"")));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("max-age=31536000"));
     r
 }
@@ -887,7 +903,8 @@ async fn put_manifest(state: &AppState, t: &Target, reference: &str, headers: &H
         if let Some(d) = children.iter().find(|c| !known.iter().any(|m| m.digest == **c)) {
             return Err(no_manifest(d));
         }
-        let size = body.len() as i64 + known.iter().map(|m| m.total_size).sum::<i64>();
+        // indexes of indexes: each may double it, with nothing more stored
+        let size = known.iter().fold(body.len() as i64, |size, m| size.saturating_add(m.total_size));
         (Vec::new(), children, size, known)
     } else {
         let mut blobs = Vec::new();
@@ -908,7 +925,7 @@ async fn put_manifest(state: &AppState, t: &Target, reference: &str, headers: &H
         if let Some(d) = blobs.iter().find(|b| !linked.contains(b)) {
             return Err(no_blob(d));
         }
-        let size = body.len() as i64 + rdb::blob_sizes(&state.db, &blobs).await?;
+        let size = rdb::blob_sizes(&state.db, &blobs).await?.saturating_add(body.len() as i64);
         (blobs, Vec::new(), size, Vec::new())
     };
     let subject = doc["subject"]["digest"].as_str().map(str::to_string);
@@ -950,7 +967,7 @@ async fn put_manifest(state: &AppState, t: &Target, reference: &str, headers: &H
     let mut r = StatusCode::CREATED.into_response();
     let h = r.headers_mut();
     h.insert(header::LOCATION, loc(t, &format!("manifests/{digest}")));
-    h.insert("Docker-Content-Digest", HeaderValue::from_str(&digest).expect("hex"));
+    h.insert("Docker-Content-Digest", ascii(&digest));
     if let Some(s) = subject
         && let Ok(v) = HeaderValue::from_str(&s)
     {
@@ -987,7 +1004,7 @@ async fn list_tags(state: &AppState, t: &Target, uri: &Uri) -> RegResult<Respons
     let q: Page = Query::try_from_uri(uri).map(|q| q.0).unwrap_or_default();
     let n = q.n.unwrap_or(1000).clamp(1, 10_000);
     let repo = repository(state, t).await?.ok_or_else(RegError::name_unknown)?;
-    let tags = rdb::tags(&state.db, repo.id, q.last.as_deref().unwrap_or(""), n + 1).await?;
+    let tags = rdb::tags(&state.db, repo.id, q.last.as_deref().unwrap_or(""), n.saturating_add(1)).await?;
     let more = tags.len() as i64 > n;
     let names: Vec<&str> = tags.iter().take(n as usize).map(|t| t.name.as_str()).collect();
     let mut r = axum::Json(json!({ "name": t.name, "tags": names })).into_response();
@@ -1206,7 +1223,7 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
     let mut tx = state.db.begin().await?;
     rdb::delete_empty_repositories(&mut tx).await?;
     tx.commit().await?;
-    if manifests + blobs > 0 {
+    if manifests > 0 || blobs > 0 {
         tracing::info!(manifests, blobs, "registry garbage collected");
     }
     Ok(())
@@ -1361,7 +1378,7 @@ pub async fn cleanup(state: &AppState, project_id: i64, by: Option<&Principal>) 
         let mut left: usize = part.iter().map(|m| m.tags.len()).sum();
         for batch in part.iter().collect::<Vec<_>>().chunks(500) {
             let gone = rdb::delete_unmoved(&mut *tx, batch).await?;
-            left -= gone.len();
+            left = left.saturating_sub(gone.len());
             removed.extend(gone.into_iter().map(|(repository, tag)| format!("{}:{tag}", names[&repository])));
         }
         // an image pushed again meanwhile stays: so do the signatures, until the next cleanup

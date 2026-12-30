@@ -713,7 +713,7 @@ pub async fn commits(
     let p = readable(&state, &v, &id).await?;
     let (_, commit) = commit_of(&state, &p, q.git_ref.as_deref()).await?;
     let per_page = q.per_page.clamp(1, 100);
-    let skip = (q.page.max(1) - 1) * per_page;
+    let skip = q.page.saturating_sub(1).saturating_mul(per_page);
     let path = q.path.trim_matches('/').to_string();
     let not = match q.not.as_deref().filter(|n| !n.is_empty()) {
         Some(_) if !path.is_empty() => return Err(ApiError::bad("`not` and `path` cannot be asked together")),
@@ -723,7 +723,9 @@ pub async fn commits(
     let of = [&commit, not.as_deref().unwrap_or_default(), &path, &skip.to_string(), &per_page.to_string()];
     cached(&state, ResponseCache::key(p.id, "log", &of), || async {
         let mut log = match &not {
-            Some(not) => state.storage.log_between(p.id, not, &commit, skip + per_page).await?.into_iter().skip(skip).collect(),
+            Some(not) => {
+                state.storage.log_between(p.id, not, &commit, skip.saturating_add(per_page)).await?.into_iter().skip(skip).collect()
+            }
             None => state.storage.log(p.id, &commit, if path.is_empty() { None } else { Some(&path) }, skip, per_page).await?,
         };
         crate::services::people::link_commits(&state, &mut log).await;
@@ -935,7 +937,7 @@ pub(super) fn page_refs(refs: Vec<RefInfo>, prefix: &str, q: &RefsQuery, heavy: 
     }
     let total = filtered.len();
     let per = q.per_page.clamp(1, if heavy { 100 } else { 1000 });
-    (filtered.into_iter().skip((q.page.max(1) - 1) * per).take(per).collect(), total)
+    (filtered.into_iter().skip(q.page.saturating_sub(1).saturating_mul(per)).take(per).collect(), total)
 }
 
 /// These branches as they are answered. `details`: with what is known of each, a walk of their history, given the merge

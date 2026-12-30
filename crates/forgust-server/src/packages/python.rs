@@ -56,8 +56,8 @@ pub fn version(v: &str) -> Option<Version> {
 /// What two spellings of one version share: `1.0` and `1.0.0` are the same.
 pub fn version_key(v: &Version) -> String {
     let release = v.release();
-    let kept = release.iter().rposition(|n| *n != 0).map_or(1, |i| i + 1);
-    v.clone().with_release(&release[..kept]).to_string()
+    let kept = release.iter().rposition(|n| *n != 0).map_or(1, |i| i.saturating_add(1));
+    v.clone().with_release(release.get(..kept).unwrap_or(release)).to_string()
 }
 
 /// Of a package's versions, the one an install picks: the newest that is not yanked, a
@@ -93,11 +93,13 @@ pub fn file_name(name: &str) -> Result<FileName, String> {
     }
     let (kind, package, v) = if let Some(stem) = name.strip_suffix(".whl") {
         let parts: Vec<&str> = stem.split('-').collect();
+        let wrong = || format!("`{name}` is not a wheel's file name (name-version-python-abi-platform.whl)");
         // name-version[-build]-python-abi-platform
         if !matches!(parts.len(), 5 | 6) || parts.iter().any(|p| p.is_empty()) {
-            return Err(format!("`{name}` is not a wheel's file name (name-version-python-abi-platform.whl)"));
+            return Err(wrong());
         }
-        (Kind::Wheel, parts[0], parts[1])
+        let [package, v, ..] = parts[..] else { return Err(wrong()) };
+        (Kind::Wheel, package, v)
     } else if let Some(stem) = name.strip_suffix(".tar.gz") {
         let (package, v) =
             stem.rsplit_once('-').ok_or_else(|| format!("`{name}` is not a source distribution's file name (name-version.tar.gz)"))?;
