@@ -1225,7 +1225,8 @@ async fn run_first(c: &Caller, name: &str, a: &Value, more: &mut bool) -> R {
             Ok(v)
         }
         "list_releases" => {
-            call_api(api::releases::list(st(c), viewer(c), Path(project_arg(a)?), q(json!({ "per_page": 30 }))?).await).await
+            let (page, details) = (q(json!({ "per_page": 30 }))?, q(json!({}))?);
+            call_api(api::releases::list(st(c), viewer(c), crate::auth::ClientIp(None), Path(project_arg(a)?), page, details).await).await
         }
         "list_issues" => {
             let assignee = match s(a, "assignee_username") {
@@ -1694,7 +1695,8 @@ async fn run_more(c: &Caller, name: &str, a: &Value) -> R {
             call_api(api::issues::create_label(st(c), signed(c), Path(project_arg(a)?), j(body)?).await).await
         }
         "get_release" => {
-            call_api(api::releases::show(st(c), viewer(c), Path((project_arg(a)?, s(a, "tag").ok_or("tag is required")?))).await).await
+            let at = Path((project_arg(a)?, s(a, "tag").ok_or("tag is required")?));
+            call_api(api::releases::show(st(c), viewer(c), ClientIp(c.ip), at, q(json!({ "details": true }))?).await).await
         }
         "create_release" => {
             let body = json!({ "tag_name": s(a, "tag_name").ok_or("tag_name is required")?, "name": s(a, "name"), "description": s(a, "description"),

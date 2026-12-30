@@ -149,11 +149,11 @@ test("a pipeline, its job and an environment: one head too, the facts under it",
   try {
     await page.goto(`${P}/-/environments`);
     const row = page.getByRole("region", { name: `Environment e2e-head/${n}` });
-    await row.getByRole("link", { name: String(n), exact: true }).click();
+    await row.getByRole("link", { name: `e2e-head/${n}`, exact: true }).click();
     const e = await head(page);
     expect(e.size).toBe(titleSize(page));
-    expect(e.actions[0]).toBe("Stop");
-    await e.h.getByRole("button", { name: "Stop", exact: true }).click();
+    expect(e.actions[0]).toBe("Stop environment");
+    await e.h.getByRole("button", { name: "Stop environment" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Stop environment" }).click();
     await expect(e.h.locator(".mr-state", { hasText: "Stopped" })).toBeVisible();
     await e.h.getByRole("button", { name: `Delete environment e2e-head/${n}` }).click();

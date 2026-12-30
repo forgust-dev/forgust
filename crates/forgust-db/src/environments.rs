@@ -5,6 +5,7 @@ use serde::Serialize;
 use sqlx::{PgConnection, PgExecutor};
 
 use crate::Result;
+use crate::people::UserBrief;
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct Environment {
@@ -62,9 +63,8 @@ pub async fn by_name(e: impl PgExecutor<'_>, project_id: i64, name: &str) -> Res
     .await
 }
 
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone)]
 pub struct EnvironmentSummary {
-    #[serde(flatten)]
     pub environment: Environment,
     /// The newest one, whatever became of it: it may wait, run or have failed.
     pub last_deployment: Option<Deployment>,
@@ -189,6 +189,41 @@ pub async fn went(e: impl PgExecutor<'_>, environments: &[i64], each: i64) -> Re
     .await
 }
 
+/// A deployment that went through, or failed.
+#[derive(Debug, Clone)]
+pub struct Lately {
+    pub environment_id: i64,
+    pub iid: i64,
+    pub git_ref: String,
+    pub tag: bool,
+    pub sha: String,
+    /// It went through; else it failed.
+    pub went: bool,
+    pub at: DateTime<Utc>,
+}
+
+/// What was deployed in these environments since `from`, or failed to be, the oldest first, after what ran in each
+/// before: among the last `each` of each.
+pub async fn lately(e: impl PgExecutor<'_>, environments: &[i64], from: DateTime<Utc>, each: i64) -> Result<Vec<Lately>> {
+    sqlx::query_as!(
+        Lately,
+        r#"WITH d AS (
+               SELECT e.id AS environment_id, d.id, d.iid, d.ref, d.tag, d.sha, d.status = 'success' AS went, d.at
+                 FROM unnest($1::bigint[]) AS e(id)
+                CROSS JOIN LATERAL (SELECT id, iid, ref, tag, sha, status, coalesce(finished_at, created_at) AS at FROM deployments
+                                     WHERE environment_id = e.id AND status IN ('success', 'failed') ORDER BY id DESC LIMIT $3) d)
+           SELECT environment_id AS "environment_id!", iid AS "iid!", ref AS "git_ref!", tag AS "tag!", sha AS "sha!", went AS "went!", at AS "at!"
+             FROM d
+            WHERE at >= $2 OR id = (SELECT max(b.id) FROM d b WHERE b.environment_id = d.environment_id AND b.went AND b.at < $2)
+            ORDER BY environment_id, id"#,
+        environments,
+        from,
+        each
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// After a successful deployment: where it is, how to stop it, when.
 pub async fn deployed(
     e: impl PgExecutor<'_>,
@@ -302,6 +337,70 @@ pub async fn deployments(e: impl PgExecutor<'_>, environment_id: i64, limit: i64
     .await
 }
 
+/// One of an environment's deployments, by its number.
+pub async fn deployment(e: impl PgExecutor<'_>, environment_id: i64, iid: i64) -> Result<Option<Deployment>> {
+    sqlx::query_as!(
+        Deployment,
+        r#"SELECT d.id, d.iid, d.environment_id, d.build_id, d.ref AS git_ref, d.tag, d.sha, d.status, d.user_id,
+                  u.username AS "username?", d.created_at, d.finished_at
+             FROM deployments d LEFT JOIN users u ON u.id = d.user_id WHERE d.environment_id = $1 AND d.iid = $2"#,
+        environment_id,
+        iid
+    )
+    .fetch_optional(e)
+    .await
+}
+
+/// What went through last in an environment: what runs there, while it is available.
+pub async fn last_success(e: impl PgExecutor<'_>, environment_id: i64) -> Result<Option<Deployment>> {
+    sqlx::query_as!(
+        Deployment,
+        r#"SELECT d.id, d.iid, d.environment_id, d.build_id, d.ref AS git_ref, d.tag, d.sha, d.status, d.user_id,
+                  u.username AS "username?", d.created_at, d.finished_at
+             FROM deployments d LEFT JOIN users u ON u.id = d.user_id
+            WHERE d.environment_id = $1 AND d.status = 'success' ORDER BY d.id DESC LIMIT 1"#,
+        environment_id
+    )
+    .fetch_optional(e)
+    .await
+}
+
+/// Whether something is being deployed to an environment, or is about to by itself: its job runs, or waits for a runner
+/// or for its turn. One that waits for someone, or for the jobs before it, leaves the place free.
+pub async fn is_busy(e: impl PgExecutor<'_>, environment_id: i64) -> Result<bool> {
+    let busy = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM deployments d LEFT JOIN ci_builds b ON b.id = d.build_id
+                           WHERE d.environment_id = $1 AND d.status IN ('created', 'running', 'blocked')
+                             AND (d.status = 'running' OR b.status IN ('pending', 'running', 'waiting_for_resource'))) AS "busy!""#,
+        environment_id
+    );
+    busy.fetch_one(e).await
+}
+
+/// The job that made a deployment, as it was last run.
+pub struct LastAttempt {
+    pub deployment_id: i64,
+    pub build_id: i64,
+    pub status: String,
+}
+
+/// The last attempt of the job of each of these deployments: what to run again to deploy the same once more. None for
+/// a job from before workflows, which cannot run any more, and for one that was deleted.
+pub async fn last_attempts(e: impl PgExecutor<'_>, deployment_ids: &[i64]) -> Result<Vec<LastAttempt>> {
+    sqlx::query_as!(
+        LastAttempt,
+        r#"SELECT d.id AS "deployment_id!", x.id AS "build_id!", x.status AS "status!"
+             FROM deployments d
+             JOIN ci_builds b ON b.id = d.build_id
+             JOIN ci_builds x ON x.pipeline_id = b.pipeline_id AND x.name = b.name AND NOT x.retried
+             LEFT JOIN ci_job_definitions f ON f.id = x.definition_id
+            WHERE d.id = ANY($1) AND coalesce(x.spec, f.spec) ? 'forgust_workflow'"#,
+        deployment_ids
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// The deployment a job makes, with its environment's id.
 pub async fn of_build(e: impl PgExecutor<'_>, build_id: i64) -> Result<Option<Deployment>> {
     sqlx::query_as!(
@@ -374,6 +473,48 @@ pub async fn unprotect(e: impl PgExecutor<'_>, project_id: i64, id: i64) -> Resu
         > 0)
 }
 
+/// The merge request a review app shows.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct Shown {
+    pub iid: i64,
+    pub title: String,
+    /// opened, merged or closed
+    pub state: String,
+    pub author: Option<UserBrief>,
+    /// Who wrote it where it was imported from, when they have no account here.
+    pub imported_author: Option<String>,
+}
+
+/// The merge request each of these deployments shows, by its environment: the one of its pipeline, else the last one
+/// made from the branch it deployed.
+pub async fn shown(e: impl PgExecutor<'_>, deployment_ids: &[i64]) -> Result<Vec<(i64, Shown)>> {
+    let rows = sqlx::query!(
+        r#"WITH d AS (
+               SELECT d.environment_id, d.project_id, d.ref, d.tag, p.merge_request_id
+                 FROM deployments d LEFT JOIN ci_builds b ON b.id = d.build_id LEFT JOIN ci_pipelines p ON p.id = b.pipeline_id
+                WHERE d.id = ANY($1)),
+           its AS (
+               SELECT environment_id, merge_request_id AS id FROM d WHERE merge_request_id IS NOT NULL
+               UNION ALL
+               SELECT d.environment_id, m.id FROM d JOIN merge_requests m ON m.project_id = d.project_id AND m.source_branch = d.ref
+                WHERE d.merge_request_id IS NULL AND NOT d.tag)
+           SELECT DISTINCT ON (its.environment_id) its.environment_id AS "environment_id!", m.iid, m.title, m.state, m.imported_author,
+                  u.id AS "author_id?", u.username AS "username?", u.name AS "name?"
+             FROM its JOIN merge_requests m ON m.id = its.id LEFT JOIN users u ON u.id = m.author_id
+            ORDER BY its.environment_id, m.state = 'opened' DESC, m.id DESC"#,
+        deployment_ids
+    )
+    .fetch_all(e)
+    .await?;
+    let author =
+        |id: Option<i64>, username: Option<String>, name: Option<String>| Some(UserBrief { id: id?, username: username?, name: name? });
+    let shown = |iid, title, state, author, imported_author| Shown { iid, title, state, author, imported_author };
+    let rows = rows.into_iter();
+    Ok(rows
+        .map(|r| (r.environment_id, shown(r.iid, r.title, r.state, author(r.author_id, r.username, r.name), r.imported_author)))
+        .collect())
+}
+
 /// Where deployments come from: the pipeline of their job, and its merge
 /// request (as [`crate::merge_requests::of_pipeline`] finds it).
 pub struct DeploymentOrigin {
@@ -382,12 +523,15 @@ pub struct DeploymentOrigin {
     pub merge_request: Option<crate::merge_requests::MrRef>,
     /// How long its job ran, in seconds: the wait for someone to start it or for a runner apart.
     pub job_duration: Option<f64>,
+    /// Whether its job waits for someone to start it.
+    pub to_start: bool,
 }
 
 pub async fn origins(e: impl PgExecutor<'_>, deployment_ids: &[i64]) -> Result<Vec<DeploymentOrigin>> {
     let rows = sqlx::query!(
         r#"SELECT d.id AS "id!", p.iid AS "pipeline_iid?", m.iid AS "mr_iid?", m.title AS "mr_title?", m.state AS "mr_state?",
-                  b.started_at AS "job_started_at?", b.finished_at AS "job_finished_at?"
+                  b.started_at AS "job_started_at?", b.finished_at AS "job_finished_at?",
+                  coalesce(d.status = 'blocked' AND b.status = 'manual', false) AS "to_start!"
              FROM deployments d
              LEFT JOIN ci_builds b ON b.id = d.build_id
              LEFT JOIN ci_pipelines p ON p.id = b.pipeline_id
@@ -417,6 +561,7 @@ pub async fn origins(e: impl PgExecutor<'_>, deployment_ids: &[i64]) -> Result<V
                 (Some(start), Some(end)) => Some((end - start).num_milliseconds().max(0) as f64 / 1000.0),
                 _ => None,
             },
+            to_start: r.to_start,
         })
         .collect())
 }

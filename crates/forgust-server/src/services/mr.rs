@@ -499,7 +499,7 @@ pub async fn branch_rights(state: &AppState, principal: &Principal, p: &Project,
 }
 
 /// Whether the rules matching a branch let a role merge into it (or, with `or_push`, push to it).
-fn branch_allows(matching: &[&forgust_db::protected_branches::ProtectedBranch], level: i16, or_push: bool) -> bool {
+pub fn branch_allows(matching: &[&forgust_db::protected_branches::ProtectedBranch], level: i16, or_push: bool) -> bool {
     let allows = |lvl: i16| lvl > 0 && level >= lvl.max(DEVELOPER);
     level >= DEVELOPER
         && (matching.is_empty() || matching.iter().any(|r| allows(r.merge_access_level) || (or_push && allows(r.push_access_level))))

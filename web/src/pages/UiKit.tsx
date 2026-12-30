@@ -18,7 +18,8 @@ import { TimeStrip, type Part } from "./project/ci/TimeStrip";
 import { JobsClock } from "./project/ci/Timeline";
 import { DecisionRow } from "./project/decisions";
 import { useChangeRows } from "./project/changes";
-import { EnvRow } from "./project/ci/Environments";
+import { EnvLine, Way } from "./project/ci/Environments";
+import { LastWeeks } from "./project/ci/LastWeeks";
 import { ColumnChart, Distribution, LineChart, Timeline, percent, span } from "../components/charts";
 import * as charts from "../components/charts";
 import { ActivityCard, CodeGlance, InstallCard } from "./project/Overview";
@@ -348,54 +349,100 @@ const FLOW = (() => {
   } satisfies Partial<FlowProps>;
 })();
 
-/** What production runs while the line above waits to be deployed there, and the test site, where it failed. */
-const SHOP_ENVS = (["production", "testing"] as const).map((name, i): S["EnvironmentRow"] => {
-  const ran = (iid: number, ref: string, sha: string, status: string, at: string): S["Deployment"] => ({ id: iid, iid, environment_id: i, ref, tag: ref !== "main", sha: sha.padEnd(40, "0"), status, username: "carol", created_at: at, finished_at: at });
-  return {
-    id: i,
+/** What production runs while the line above waits to be deployed there, the test site, where it failed, and a review app. */
+const SHOP_ENVS = (() => {
+  const at = (days: number, hour = 10) => new Date(new Date().setHours(hour, 20, 0, 0) - days * 86_400_000).toISOString();
+  /** A tag starts with a v, here. */
+  const from = (ref: string) => ({ ref, tag: ref.startsWith("v"), version: ref.startsWith("v") ? ref : null });
+  const ran = (iid: number, ref: string, sha: string, status: string, when: string): S["Deployed"] => ({ id: iid, iid, environment_id: 0, ...from(ref), sha: sha.padEnd(40, "0"), status, username: "carol", created_at: when, finished_at: when });
+  const env = (id: number, name: string, its: Partial<S["EnvironmentRow"]>): S["EnvironmentRow"] => ({
+    id,
     project_id: 1,
     name,
     slug: name,
     tier: name,
     state: "available",
-    external_url: `https://${i ? "test.shop" : "shop"}.example.com`,
-    created_at: "2026-11-02T10:00:00Z",
-    updated_at: "2026-11-02T10:00:00Z",
-    live: i ? ran(19, "main", "00e687a3", "success", "2026-12-22T09:20:00Z") : ran(17, "v1.4.0", "2ec41cea", "success", "2026-12-21T10:20:00Z"),
-    last_deployment: i ? ran(20, "main", "5d0c91e2", "failed", "2026-12-22T15:24:00Z") : ran(21, "main", "5d0c91e2", "blocked", "2026-12-22T15:26:00Z"),
-    to_start: !i,
-    behind: i ? { commits: 6, breaking: 1 } : { commits: 9, breaking: 1 },
+    external_url: `https://${name}.shop.example.com`,
+    created_at: at(50),
+    updated_at: at(50),
+    to_start: false,
     can_stop: true,
-  };
-});
+    review_app: false,
+    ...its,
+  });
+  const production = env(1, "production", {
+    live: ran(19, "v1.4.0", "2ec41cea", "success", at(9)),
+    last_deployment: ran(23, "main", "5d0c91e2", "blocked", at(8)),
+    to_start: true,
+    behind: { commits: 9, breaking: 1 },
+    next: { can_start: true, commits: 9, behind: 0, breaking: 1, already: { id: 2, name: "staging", since: at(8) } },
+  });
+  const staging = env(2, "staging", {
+    live: ran(22, "main", "5d0c91e2", "success", at(8)),
+    last_deployment: ran(24, "main", "00e687a3", "failed", at(0, 1)),
+    behind: { commits: 6, breaking: 0 },
+    next: { can_start: false, commits: 6, behind: 0, breaking: 0 },
+  });
+  const review = env(3, "review/gift-cards", {
+    tier: "development",
+    review_app: true,
+    live: ran(4, "gift-cards", "77ab01d9", "success", at(1)),
+    last_deployment: ran(4, "gift-cards", "77ab01d9", "success", at(1)),
+    merge_request: { iid: 27, title: "Gift cards at the checkout", state: "opened", author: { id: 3, name: "Carol Diaz", username: "carol" } },
+    auto_stop_at: at(-3),
+  });
+  const lately = (environment_id: number, iid: number, ref: string, sha: string, when: string, success = true): S["RecentDeployment"] => ({ environment_id, iid, ...from(ref), sha, success, at: when });
+  const recent = [
+    lately(1, 14, "v1.3.0", "a1", at(20)),
+    lately(1, 19, "v1.4.0", "a2", at(9)),
+    lately(2, 13, "v1.3.0", "a1", at(20)),
+    // three times the same day
+    lately(2, 15, "main", "31fa0c8d", at(12, 7)),
+    lately(2, 16, "main", "9c02be57", at(12, 11)),
+    lately(2, 17, "main", "b84f02c7", at(12, 16)),
+    lately(2, 18, "v1.4.0", "a2", at(10)),
+    lately(2, 20, "main", "c40de9b1", at(9), false),
+    lately(2, 22, "main", "5d0c91e2", at(8)),
+    lately(2, 24, "main", "00e687a3", at(0, 1), false),
+  ];
+  return { production, staging, review, recent };
+})();
 
-/** Its rows, then the card of what waits: a step ahead, then a step back. */
+/** The way to production and what ran there lately, a review app, then the card of what waits: a step ahead, then a step back. */
 function DeployDemo() {
   const changeRows = useChangeRows("#ui");
+  const carol: S["Person"] = { name: "Carol Diaz", username: "carol", email: "carol@example.com", time: Date.now() / 1000 - 7200 };
   const change = (merge_request: number, title: string) => ({ merge_request, title, commit: `${merge_request}`.padEnd(40, "0"), breaking: /^\w+!:/.test(title) });
   const ahead = { commits: 9, behind: 0, total: 7, breaking: 1, changes: [change(30, "feat!: refunds by the API"), change(27, "feat: gift cards"), change(37, "fix: the total on a phone"), change(31, "fix: refunds of half a cent")], updates: [29, 28] };
   const back = { commits: 0, behind: 3, total: 3, breaking: 1, changes: [change(24, "feat!: prices with their taxes"), change(25, "fix: a cart kept for a month"), change(23, "perf: the catalog is read once")], updates: [] };
   const start = (
     <button type="button" className="btn run">
-      Start
+      Deploy
     </button>
   );
   return (
     <div className="ui-kit-rows">
-      <div className="list rows env-list">
-        {SHOP_ENVS.map((e) => (
-          <EnvRow key={e.id} web="#ui" branch="main" e={e} onStop={() => {}} />
-        ))}
+      <Way
+        web="#ui"
+        main="main"
+        last={{ id: "00e687a3".padEnd(40, "0"), subject: "Merge branch 'half-a-cent' into 'main'", body: "", parents: [], author: carol, committer: carol }}
+        stops={[[SHOP_ENVS.staging], [SHOP_ENVS.production]]}
+        onDeploy={() => Promise.resolve()}
+      />
+      <LastWeeks web="#ui" envs={[SHOP_ENVS.production, SHOP_ENVS.staging]} recent={SHOP_ENVS.recent} />
+      <div className="list rows">
+        <EnvLine web="#ui" main="main" e={SHOP_ENVS.review} onStop={() => {}} />
       </div>
-      <DecideCard label="Example: a step ahead" eyebrow="Waiting for you" title="Deploy #21 to production" sub="deploy is a manual job, it runs when someone starts it." actions={start} rowsTitle="What it brings: 9 commits, 1 breaking" {...changeRows(ahead, "v1.4.0", "main")} />
-      <DecideCard label="Example: a step back" eyebrow="Waiting for you" title="Deploy #22 to production" sub="rollback is a manual job, it runs when someone starts it." actions={start} rowsTitle="Goes back 3 commits: what it takes away" {...changeRows(back, "v1.4.0", "v1.3.0")} />
+      <DecideCard label="Example: a step ahead" eyebrow="Waiting for you" title="Deploy 5d0c91e2 to production" sub="deploy is a manual job, it runs when someone starts it." actions={start} rowsTitle="What it brings: 9 commits, 1 breaking" {...changeRows(ahead, "v1.4.0", "main")} />
+      <DecideCard label="Example: a step back" eyebrow="Waiting for you" title="Deploy v1.3.0 to production" sub="rollback is a manual job, it runs when someone starts it." actions={start} rowsTitle="Goes back 3 commits: what it takes away" {...changeRows(back, "v1.4.0", "v1.3.0")} />
     </div>
   );
 }
 
 /** How far three changes of the shop got: on its way, in production, then taken back from there. */
 const REACHED = ((): S["GraphReach"][] => {
-  const place = (tier: string, since?: string, not?: Partial<S["ReachEnvironment"]>): S["ReachEnvironment"] => ({ id: tier.length, name: tier, tier, here: !!since, since, ...not });
+  const PLACES = ["production", "production-eu", "staging", "testing"];
+  const place = (tier: string, since?: string, not?: Partial<S["ReachEnvironment"]>): S["ReachEnvironment"] => ({ id: PLACES.indexOf(tier), name: tier, tier, here: !!since, since, ...not });
   const change = (sha: string, at: string, ...environments: S["ReachEnvironment"][]): S["GraphReach"] => ({ branch: "main", commit: sha.padEnd(40, "0"), at, releases: true, environments });
   return [
     change("00e687a3", "2026-12-22T09:02:00Z", place("production", undefined, { next: "to_start" }), { ...place("production"), id: 1, name: "production-eu" }, place("staging", "2026-12-22T09:20:00Z")),
@@ -958,7 +1005,7 @@ export function UiKit() {
         <CommitsDemo />
       </Section>
 
-      <Section title="Environments" description="What runs there first, how far behind the default branch it is, then what is on its way (EnvRow): a deployment that waits or failed never hides what runs. What takes the place of something else says what it brings, change by change (useChangeRows): what breaks first, the dependency updates on one line, then the way to all of it; one that goes back says what it takes away.">
+      <Section title="Environments" description="The way to production (Way): the default branch, then a card for each environment, by tier: what runs there first, since when, how far behind the branch it is, then what comes to it, at its foot. One foot is dark, the closest to production that waits for the one reading, who may start it. Under it, what ran where these last two weeks (LastWeeks): a block for each version, by its name, those of a same day too short for theirs counted in one; a red dot for a deployment that failed, a dashed square for what waits or is on its way. A review app is a line (EnvLine), by the merge request it shows. What takes the place of something else says what it brings, change by change (useChangeRows): what breaks first, the dependency updates on one line, then the way to all of it; one that goes back says what it takes away.">
         <DeployDemo />
       </Section>
 

@@ -4,6 +4,7 @@
 //! What git says of commits is kept by their ids; what the database says is read each time.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -66,9 +67,14 @@ impl Line {
 
     /// What its `newest` commits are, change by change: a merge request is one, however many it put there.
     fn changes(&self, newest: usize) -> Vec<Change> {
+        self.changes_among(0..newest)
+    }
+
+    /// What its commits at these places are, change by change.
+    fn changes_among(&self, among: Range<usize>) -> Vec<Change> {
         let mut changes: Vec<Change> = Vec::new();
         let mut places: HashMap<usize, usize> = HashMap::new();
-        for (c, by) in self.commits.iter().zip(&self.by).take(newest) {
+        for (c, by) in self.commits.iter().zip(&self.by).take(among.end).skip(among.start) {
             let breaking = is_breaking(&c.subject, &c.body);
             if let Some(at) = by.and_then(|m| places.get(&m)) {
                 changes[*at].breaking |= breaking;
@@ -189,6 +195,13 @@ pub struct Changes {
     /// What comes with it, or, when nothing does, what goes away: the first to look at first, the newest first among
     /// those alike, a thousand commits read.
     pub told: Vec<Change>,
+}
+
+impl Changes {
+    /// How many of them are breaking.
+    pub fn breaking(&self) -> usize {
+        self.told.iter().filter(|c| c.breaking).count()
+    }
 }
 
 /// How far behind a branch one of its commits is.
@@ -571,10 +584,16 @@ impl Branch<'_> {
         Ok(far.into_iter().map(|(commit, commits)| (commit, Behind { commits, breaking: line.breaking(commits) })).collect())
     }
 
+    /// The commits of its own line `other` does not have, and those of the line of `other` it does not have.
+    pub async fn sides(&self, other: &str) -> ApiResult<(Vec<String>, Vec<String>)> {
+        let (all, there) = (TrunkFilter::default(), Branch { head: other, ..*self });
+        tokio::try_join!(self.without(Some(other), &all), there.without(Some(self.head), &all))
+    }
+
     /// What changes where it takes the place of the one at `other`.
     pub async fn changes(&self, other: &str) -> ApiResult<Changes> {
-        let (all, there) = (TrunkFilter::default(), Branch { head: other, ..*self });
-        let (comes, goes) = tokio::try_join!(self.without(Some(other), &all), there.without(Some(self.head), &all))?;
+        let there = Branch { head: other, ..*self };
+        let (comes, goes) = self.sides(other).await?;
         let (side, newest) = if comes.is_empty() { (&there, goes.len()) } else { (self, comes.len()) };
         let mut told = match newest {
             0 => Vec::new(),
@@ -582,6 +601,54 @@ impl Branch<'_> {
         };
         told.sort_by_key(Change::rank);
         Ok(Changes { commits: comes.len(), behind: goes.len(), told })
+    }
+
+    /// What changes at each of these steps, from one commit (the second of a pair) to another (the first), as
+    /// [`Branch::changes`] tells it. Nothing of a commit git no longer has: it costs its step that detail, not the page.
+    pub async fn steps(&self, pairs: &[(&str, &str)]) -> ApiResult<Vec<Option<Changes>>> {
+        let places = match pairs.is_empty() {
+            true => HashMap::new(),
+            false => self.places().await?,
+        };
+        // on the branch's line, one read tells them all
+        let on = |(now, before): &(&str, &str)| {
+            let (now, before) = (*places.get(*now)?, *places.get(*before)?);
+            (now.max(before) <= MANY).then_some((now, before))
+        };
+        let line = match pairs.iter().filter_map(on).map(|(now, before)| now.max(before)).max().unwrap_or(0) {
+            0 => Line::default(),
+            furthest => self.line(self.head, furthest).await?,
+        };
+        let line = &line;
+        let read = |pair: (&str, &str)| {
+            let (on, (head, other)) = (on(&pair), (pair.0.to_string(), pair.1.to_string()));
+            async move {
+                let Some((now, before)) = on else { return Branch { head: &head, ..*self }.changes(&other).await.ok() };
+                let mut told = line.changes_among(now.min(before)..now.max(before));
+                told.sort_by_key(Change::rank);
+                Some(Changes { commits: before.saturating_sub(now), behind: now.saturating_sub(before), told })
+            }
+        };
+        let reads: Vec<_> = pairs.iter().copied().map(read).collect();
+        Ok(stream::iter(reads).buffered(AT_ONCE).collect().await)
+    }
+
+    /// Whether each of these commits goes back from the head: the head has more that it has not than the other way round.
+    /// Nothing of one git no longer has.
+    pub async fn goes_back(&self, commits: &[&str], places: &HashMap<String, usize>) -> HashMap<String, bool> {
+        let read = |commit: &str| {
+            let (on, commit) = (places.get(self.head).zip(places.get(commit)).map(|(head, it)| it > head), commit.to_string());
+            async move {
+                let back = match on {
+                    Some(back) => back,
+                    None => self.sides(&commit).await.ok().map(|(takes, brings)| takes.len() >= brings.len())?,
+                };
+                Some((commit, back))
+            }
+        };
+        let asked: HashSet<&str> = commits.iter().copied().collect();
+        let reads: Vec<_> = asked.into_iter().map(read).collect();
+        stream::iter(reads).buffered(AT_ONCE).filter_map(async |c| c).collect().await
     }
 
     /// How it stands beside the one at `other`.

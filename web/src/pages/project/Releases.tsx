@@ -1,17 +1,22 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+/* The releases: the last one whole, with its files and where it runs; under it the others, each saying what it brought. */
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, useQuery, useQueryClient } from "../../api/query";
-import { BookOpen, ExternalLink, FileArchive, Image, Link2, Package, Paperclip, Pencil, Plus, Tag, Trash2, Clock } from "lucide-react";
-import { api, enc, qs, refLink, type S } from "../../api/client";
-import { ago, moment, size } from "../../words";
-import { AS_TYPED, AuthorLink, Badge, Empty, ErrorBox, Field, FieldGroup, ListHead, Pager, Q, StateBadge, useListed } from "../../components/ui";
+import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "../../api/query";
+import { ArrowLeftRight, BookOpen, ChevronDown, ChevronLeft, ChevronRight, Clock, Download, ExternalLink, File, FileArchive, Image, Link2, Package, Paperclip, Pencil, Plus, Tag, Trash2 } from "lucide-react";
+import { api, compareLink, enc, qs, refLink, type S } from "../../api/client";
+import { ago, dayTime, moment, size } from "../../words";
+import { AS_TYPED, AuthorLink, Empty, ErrorBox, Field, FieldGroup, ListHead, Pager, Q, ShowMore, StateBadge, useListed, useWaiting } from "../../components/ui";
 import { DateTimeField } from "../../components/DateField";
 import { RefField, useTagPage, useTags } from "./Code";
-import { DecisionCard, useUnreleasedDecision } from "./decisions";
+import { ChangeList, FirstChanges, tagAt, useCommits } from "./changes";
+import { DecisionCard, latestOf, useUnreleasedDecision } from "./decisions";
 import { Combobox, Select } from "../../components/controls";
 import { Choice, CreatePage, MarkdownField } from "../../components/Create";
+import { LongText } from "../../components/LongText";
 import { composing } from "../../shell/platform";
+import { useCiLive } from "../../shell/live";
+import { useOneColumn } from "../../shell/media";
 import { useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import type { Ctx } from "./Project";
@@ -19,155 +24,125 @@ import { immutableReleasesQuery } from "./immutableReleases";
 import { Markdown } from "../../components/Markdown";
 import { DetailHead } from "../../components/DetailHead";
 import { usePageTitle } from "../../shell/title";
+import { Environments, NEXT, placesOf, reachQuery } from "./reach";
+
+type Release = S["ReleaseDto"];
 
 /** What a release's link leads to: its icon there (LinkIcon). */
 const LINK_TYPES = ["other", "package", "image", "runbook"] as const;
 
-function LinkIcon({ type }: { type: string }) {
-  const Icon = type === "package" ? Package : type === "image" ? Image : type === "runbook" ? BookOpen : ExternalLink;
-  return <Icon size={14} className="faint" />;
+type To = { name: string; url: string; link_type: string };
+/** A file to download, rather than a page to read: one kept here, a package, or what its address names. */
+const isFile = (l: To) => l.url.startsWith("/") || l.link_type === "package" || l.url.split(/[?#]/)[0].endsWith(`/${encodeURIComponent(l.name)}`);
+
+function LinkIcon({ l }: { l: To }) {
+  const { t } = useTranslation("code");
+  const type = l.link_type;
+  const Icon = type === "package" ? Package : type === "image" ? Image : type === "runbook" ? BookOpen : isFile(l) ? File : Link2;
+  const word = type === "other" ? undefined : t(`link_type.${type as "package"}`, { defaultValue: type });
+  return (
+    <span className="downloads-kind" title={word} role={word && "img"} aria-label={word}>
+      <Icon size={14} aria-hidden />
+    </span>
+  );
 }
 
-/** Notes, assets and sources of one release. */
-function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?: boolean }) {
+const pageOf = (ctx: Ctx, tag: string) => `${ctx.web}/-/releases/${enc(tag)}`;
+/** What a release's commit is asked by: its tag, whatever branch has that name too. */
+const farOf = (ctx: Ctx, tag: string) => reachQuery(ctx, { commit: `refs/tags/${tag}` });
+
+const PER_PAGE = 50;
+const listOf = (ctx: Ctx, page: number) =>
+  queryOptions({
+    queryKey: ["releases", ctx.p.id, "list", page],
+    queryFn: () => api.get<Release[]>(`/projects/${ctx.p.id}/releases${qs({ details: true, per_page: PER_PAGE, page })}`),
+  });
+const releaseOf = (ctx: Ctx, tag: string) =>
+  queryOptions({ queryKey: ["releases", ctx.p.id, tag], queryFn: () => api.get<S["ReleaseDetail"]>(`/projects/${ctx.p.id}/releases/${enc(tag)}${qs({ details: true })}`) });
+
+/** Delete a release, once asked: true when it is gone. */
+function useDelete(ctx: Ctx) {
   const { t } = useTranslation("code");
-  const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
-  const page = `${ctx.web}/-/releases/${enc(r.tag_name)}`;
-  const remove = async () => {
-    if (!(await confirm({ title: t("releases.delete_title", { name: r.name }), body: t(r.immutable ? "releases.delete_body_immutable" : "releases.delete_body", { tag: r.tag_name }), action: t("releases.delete_action"), danger: true }))) return;
+  return async (r: Release) => {
+    const body = t(r.immutable ? "releases.delete_body_immutable" : "releases.delete_body", { tag: r.tag_name });
+    if (!(await confirm({ title: t("releases.delete_title", { name: r.name }), body, action: t("releases.delete_action"), danger: true }))) return false;
     try {
       await api.del(`/projects/${ctx.p.id}/releases/${enc(r.tag_name)}`);
-      toast.ok(t("releases.deleted", { name: r.name }));
-      qc.invalidateQueries({ queryKey: ["releases", ctx.p.id] });
-      qc.invalidateQueries({ queryKey: ["tags", ctx.p.id] });
-      if (single) nav(`${ctx.web}/-/releases`);
     } catch (e) {
       toast.error(e);
+      return false;
     }
+    toast.ok(t("releases.deleted", { name: r.name }));
+    qc.invalidateQueries({ queryKey: ["releases", ctx.p.id] });
+    qc.invalidateQueries({ queryKey: ["tags", ctx.p.id] });
+    return true;
   };
-  // its notes, without a first heading that only says its name again
-  const notes = useMemo(() => withoutHeading(r.description_html ?? "", r.name), [r.description_html, r.name]);
-  const refs = (
+}
+
+/** Whether it is the last one, or not out yet. */
+function State({ r }: { r: Release }) {
+  const { t } = useTranslation("code");
+  if (r.upcoming_release)
+    return (
+      <StateBadge tone="warn" icon={Clock}>
+        {t("releases.upcoming")}
+      </StateBadge>
+    );
+  return r.latest ? (
+    <StateBadge tone="ok" icon={Tag}>
+      {t("releases.latest")}
+    </StateBadge>
+  ) : null;
+}
+
+const TagLink = ({ ctx, tag }: { ctx: Ctx; tag: string }) => {
+  const { t } = useTranslation("code");
+  return (
+    <Link className="ref-chip small" to={refLink(ctx.web, "tree", tag)} title={t("releases.tag")}>
+      <Tag size={11} /> {tag}
+    </Link>
+  );
+};
+
+/** What it is made from, and who released it, when. */
+function Facts({ ctx, r }: { ctx: Ctx; r: Release }) {
+  const { t } = useTranslation("code");
+  return (
     <>
-      <Link className="ref-chip small" to={refLink(ctx.web, "tree", r.tag_name)} title={t("releases.tag")}>
-        <Tag size={11} /> {r.tag_name}
-      </Link>
+      <TagLink ctx={ctx} tag={r.tag_name} />
       {r.commit && (
         <Link className="sha" to={`${ctx.web}/-/commit/${r.commit.id}`} title={r.commit.title}>
           {r.commit.short_id}
         </Link>
       )}
-    </>
-  );
-  const upcoming = r.upcoming_release ? (
-    <StateBadge tone="warn" icon={Clock}>
-      {t("releases.upcoming")}
-    </StateBadge>
-  ) : null;
-  const immutable = r.immutable ? (
-    <span title={t("releases.immutable_hint")}>
-      <Badge>{t("releases.immutable")}</Badge>
-    </span>
-  ) : null;
-  const when = (
-    <span title={moment(r.released_at)}>
-      {r.author_username ? (
-        <Trans
-          t={t}
-          i18nKey={r.upcoming_release ? "releases.releases_by" : "releases.released_by"}
-          values={{ when: ago(r.released_at) }}
-          components={{ who: <AuthorLink x={{ author_username: r.author_username, author_name: r.author_name }} name /> }}
-        />
-      ) : (
-        t(r.upcoming_release ? "releases.releases" : "releases.released", { when: ago(r.released_at) })
+      {r.immutable && (
+        <span className="badge" title={t("releases.immutable_hint")}>
+          {t("releases.immutable")}
+        </span>
       )}
-    </span>
-  );
-  const facts = (
-    <div className="row wrap small muted" style={{ gap: 10 }}>
-      {refs}
-      {upcoming}
-      {immutable}
-      {when}
-    </div>
-  );
-  const iconBtn = single ? "icon-btn bordered" : "icon-btn";
-  const actions = r.can_change && (
-    <div className="row" style={{ gap: 4 }}>
-      <Link className={iconBtn} to={`${page}/edit`} title={t("releases.edit")} aria-label={t("releases.edit_named", { name: r.name })}>
-        <Pencil size={15} />
-      </Link>
-      <button className={iconBtn} title={t("releases.delete")} aria-label={t("releases.delete_named", { name: r.name })} onClick={remove}>
-        <Trash2 size={15} />
-      </button>
-    </div>
-  );
-  const body = (
-    <>
-      {r.description ? <Markdown className="markdown" html={notes} /> : null}
-      <section className="release-assets" aria-label={t("releases.assets")}>
-        <h3 className="small muted">
-          {t("releases.assets")} <span className="section-count">{r.links.length + r.sources.length}</span>
-        </h3>
-        <ul>
-          {r.links.map((l) => (
-            <li key={l.id}>
-              <LinkIcon type={l.link_type} />
-              <a href={l.direct_asset_url ?? l.href} rel="noopener noreferrer">
-                {l.name}
-              </a>
-              {l.link_type !== "other" && <Badge>{t(`link_badge.${l.link_type as "package"}`, { defaultValue: l.link_type })}</Badge>}
-            </li>
-          ))}
-          {r.sources.map((s) => (
-            <li key={s.format}>
-              <FileArchive size={14} className="faint" />
-              <a href={s.url}>{t("releases.source", { format: s.format })}</a>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <span title={moment(r.released_at)}>
+        {r.author_username ? (
+          <Trans
+            t={t}
+            i18nKey={r.upcoming_release ? "releases.releases_by" : "releases.released_by"}
+            values={{ when: ago(r.released_at) }}
+            components={{ who: <AuthorLink x={{ author_username: r.author_username, author_name: r.author_name }} name /> }}
+          />
+        ) : (
+          t(r.upcoming_release ? "releases.releases" : "releases.released", { when: ago(r.released_at) })
+        )}
+      </span>
     </>
   );
-  // its own page: its name heads the page, the card holds its notes and assets
-  if (single)
-    return (
-      <>
-        <DetailHead
-          state={
-            <>
-              {upcoming}
-              {refs}
-              {immutable}
-              {when}
-            </>
-          }
-          title={r.name}
-          edit={r.can_change && { label: t("releases.edit_named", { name: r.name }), title: t("releases.edit"), to: `${page}/edit` }}
-          remove={r.can_change && { label: t("releases.delete_named", { name: r.name }), title: t("releases.delete"), onClick: remove }}
-        />
-        <article className="card release" aria-label={t("releases.named", { name: r.name })}>
-          {body}
-        </article>
-      </>
-    );
-  return (
-    <article className="card release" aria-label={t("releases.named", { name: r.name })}>
-      <header className="release-head">
-        <div className="grow" style={{ minWidth: 0 }}>
-          <h2 className="release-title">
-            <Link to={page}>{r.name}</Link>
-          </h2>
-          {facts}
-        </div>
-        {actions}
-      </header>
-      {body}
-    </article>
-  );
+}
+
+/** Its notes, without a first heading that only says its name again. */
+function Notes({ r }: { r: Release }) {
+  const html = useMemo(() => withoutHeading(r.description_html ?? "", r.name), [r.description_html, r.name]);
+  return <Markdown className="markdown" html={html} />;
 }
 
 /** Rendered notes without their first heading when it says `name` again (the page or card heads them). */
@@ -179,60 +154,198 @@ function withoutHeading(html: string, name: string) {
   return doc.body.innerHTML;
 }
 
-/** The page's emphasized card, for those who release: what is not released yet (useUnreleasedDecision). */
-/** An older release, in one line: the latest one gets the full card. */
-function ReleaseRow({ ctx, r }: { ctx: Ctx; r: S["ReleaseDto"] }) {
-  const { t } = useTranslation("code");
-  const assets = r.links.length + r.sources.length;
+/** What one comes to download: its files and links, `most` of them at first, then the code at its tag. */
+function Downloads({ r, most = Infinity }: { r: Release; most?: number }) {
+  const { t } = useTranslation(["code", "common"]);
+  const [all, setAll] = useState(false);
+  // never a button for a single one
+  const shown = all || r.links.length <= most + 1 ? r.links : r.links.slice(0, most);
   return (
-    <div className="item">
-      <span className="row-icon faint">
-        <Package size={16} />
-      </span>
-      <div className="grow" style={{ minWidth: 0 }}>
+    <section className="downloads" aria-label={t("releases.files")}>
+      {r.links.length > 0 && (
+        <>
+          <h3>
+            {t("releases.files")} <span className="section-count">{r.links.length}</span>
+          </h3>
+          <ul>
+            {shown.map((l) => (
+              <li key={l.id}>
+                <a href={l.direct_asset_url ?? l.href} rel="noopener noreferrer" title={l.name}>
+                  <LinkIcon l={l} />
+                  <span className="ellipsis">{l.name}</span>
+                  {isFile(l) ? <Download size={14} aria-hidden /> : <ExternalLink size={14} aria-hidden />}
+                </a>
+              </li>
+            ))}
+          </ul>
+          {shown.length < r.links.length && <ShowMore says={t("common:more_files", { count: r.links.length - shown.length })} onClick={() => setAll(true)} />}
+        </>
+      )}
+      {r.sources.length > 0 && (
+        <p className="downloads-source">
+          <FileArchive size={14} aria-hidden />
+          <span className="grow">{t("releases.source_code")}</span>
+          {r.sources.map((s) => (
+            <a key={s.format} href={s.url} aria-label={t("releases.source", { format: s.format })}>
+              {s.format}
+            </a>
+          ))}
+        </p>
+      )}
+    </section>
+  );
+}
+const hasDownloads = (r: Release) => r.links.length > 0 || r.sources.length > 0;
+
+/** The environments a release got to, and when; then those it has still to get to, with what became of the deployment
+ *  that would bring it, production last. */
+function Reached({ ctx, tag }: { ctx: Ctx; tag: string }) {
+  const { t } = useTranslation(["code", "common"]);
+  const [all, setAll] = useState(false);
+  const far = useQuery(farOf(ctx, tag)).data;
+  if (!far?.environments.length) return null;
+  const [main, others] = placesOf(far);
+  const shown = all ? [...main, ...others] : main;
+  const there = shown.filter((e) => e.here).sort((a, b) => (a.since ?? "").localeCompare(b.since ?? ""));
+  // the server's order starts with production
+  const left = shown.filter((e) => !e.here).reverse();
+  return (
+    <section className="reached" aria-label={t("releases.environments")}>
+      <h3>{t("releases.environments")}</h3>
+      <ul>
+        {[...there, ...left].map((e) => {
+          const next = e.next && NEXT[e.next];
+          const says = e.here ? e.since && dayTime(Date.parse(e.since)) : next ? t(`common:${next.says}`) : e.until ? t("common:reach.rolled_back", { when: dayTime(Date.parse(e.until)) }) : t("common:reach.not_yet");
+          const tone = e.here ? undefined : (next?.tone ?? (!next && e.until ? "warn" : undefined));
+          return (
+            <li key={e.id} className={e.here ? undefined : "not"}>
+              <Link to={`${ctx.web}/-/environments/${e.id}`}>
+                <span className="ellipsis">{e.name}</span>
+                {says && <span className={tone && `tone-${tone}`}>{says}</span>}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      {!all && others.length > 0 && <ShowMore says={t("common:reach.more", { count: others.length })} onClick={() => setAll(true)} />}
+    </section>
+  );
+}
+
+/** What it brought since the release before it, into their comparison. */
+function Since({ ctx, r }: { ctx: Ctx; r: Release }) {
+  const commits = useCommits();
+  const b = r.brought;
+  return b?.since && b.commits ? <Link to={compareLink(ctx.web, b.since, r.tag_name)}>{commits(b.commits, b.breaking, b.since)}</Link> : null;
+}
+
+/** The last release: its notes, and beside them its files and where it runs. */
+function LatestCard({ ctx, r }: { ctx: Ctx; r: Release }) {
+  const { t } = useTranslation("code");
+  const remove = useDelete(ctx);
+  const far = useQuery({ ...farOf(ctx, r.tag_name), enabled: !!r.commit && ctx.p.can_read_code }).data;
+  const runs = !!far?.environments.length;
+  return (
+    <article className={`card release-latest${hasDownloads(r) || runs ? "" : " alone"}`} aria-label={t("releases.named", { name: r.name })}>
+      <div className="release-latest-main">
+        <header className="release-head">
+          <div className="grow">
+            <h2 className="release-title">
+              <Link to={pageOf(ctx, r.tag_name)}>{r.name}</Link>
+              <State r={r} />
+            </h2>
+            <div className="row-meta">
+              <Facts ctx={ctx} r={r} />
+              <Since ctx={ctx} r={r} />
+            </div>
+          </div>
+          {r.can_change && (
+            <div className="row" style={{ gap: 4 }}>
+              <Link className="icon-btn" to={`${pageOf(ctx, r.tag_name)}/edit`} title={t("releases.edit")} aria-label={t("releases.edit_named", { name: r.name })}>
+                <Pencil size={15} />
+              </Link>
+              <button className="icon-btn" title={t("releases.delete")} aria-label={t("releases.delete_named", { name: r.name })} onClick={() => remove(r)}>
+                <Trash2 size={15} />
+              </button>
+            </div>
+          )}
+        </header>
+        {r.description && (
+          <LongText more={t("releases.all_notes")} less={t("releases.fewer_notes")}>
+            <Notes r={r} />
+          </LongText>
+        )}
+      </div>
+      {(hasDownloads(r) || runs) && (
+        <div className="release-latest-side">
+          {hasDownloads(r) && <Downloads r={r} most={4} />}
+          {runs && <Reached ctx={ctx} tag={r.tag_name} />}
+        </div>
+      )}
+    </article>
+  );
+}
+
+/** Whether a release's name says its tag already: "Forgust 0.16.0" for v0.16.0. */
+const named = (r: Release) => r.name.toLowerCase().includes(r.tag_name.replace(/^v(?=\d)/i, "").toLowerCase());
+
+/** Another release, in a line: what it brought, unfolded under it, and where it runs. */
+function ReleaseRow({ ctx, r }: { ctx: Ctx; r: Release }) {
+  const { t } = useTranslation(["code", "common"]);
+  const [open, setOpen] = useState(false);
+  const b = r.brought;
+  const when = ago(r.released_at);
+  return (
+    <div className="item release-row">
+      <div className="grow">
         <div className="row-title">
-          <Link to={`${ctx.web}/-/releases/${enc(r.tag_name)}`} className="ellipsis">
+          <Link to={pageOf(ctx, r.tag_name)} className="ellipsis">
             {r.name}
           </Link>
-          {r.upcoming_release && (
-            <StateBadge tone="warn" icon={Clock}>
-              {t("releases.upcoming")}
-            </StateBadge>
+          {!named(r) && <TagLink ctx={ctx} tag={r.tag_name} />}
+          <State r={r} />
+          {!!b?.breaking && (
+            <span className="pill" title={t("common:changes.breaking_tip")}>
+              {t("common:changes.breaking_n", { count: b.breaking })}
+            </span>
           )}
+          <Environments web={ctx.web} of={r.environments} />
         </div>
-        <div className="row-meta">
-          <span>{r.tag_name}</span>
-          {r.immutable && <span>{t("releases.immutable")}</span>}
-          {r.commit && <span>{r.commit.short_id}</span>}
-          {r.author_username && <span>{t("releases.by", { name: r.author_username })}</span>}
-          <span className="row-when" title={moment(r.released_at)}>
-            {ago(r.released_at)}
-          </span>
-          <span>{t("releases.assets_count", { count: assets })}</span>
+        <div className="release-says">
+          {b?.changes.length ? <FirstChanges of={b.changes} /> : b && !b.since ? t("releases.first") : r.author_username && t("releases.by", { name: r.author_name || r.author_username })}
         </div>
       </div>
-      <span className="row-time" title={moment(r.released_at)}>
-        {ago(r.released_at)}
+      {r.links.length > 0 && <span className="release-count">{t("releases.files_count", { count: r.links.length })}</span>}
+      {b?.since && b.commits > 0 ? (
+        <button type="button" className="btn small flow-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {t("common:changes.commits", { count: b.commits })} <ChevronDown size={13} aria-hidden />
+        </button>
+      ) : (
+        <span className="release-no-fold" />
+      )}
+      <span className="row-when" title={moment(r.released_at)}>
+        {when}
       </span>
+      <span className="row-time" title={moment(r.released_at)}>
+        {when}
+      </span>
+      {open && b?.since && <ChangeList ctx={ctx} from={tagAt(b.since)} to={tagAt(r.tag_name)} />}
     </div>
   );
 }
 
-const PER_PAGE = 50;
-
 export function Releases({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation(["code", "common"]);
+  // a deployment done, the environments of each are read again
+  useCiLive(ctx.p.id);
   const [page, setPage] = useState(1);
-  const read = (n: number) => ({
-    // the first page is the Overview's too
-    queryKey: n === 1 ? ["releases", ctx.p.id] : ["releases", ctx.p.id, "page", n],
-    queryFn: () => api.get<S["ReleaseDto"][]>(`/projects/${ctx.p.id}/releases${qs({ per_page: PER_PAGE, page: n })}`),
-  });
-  const newest = useQuery(read(1));
-  const q = useQuery({ ...read(page), placeholderData: keepPreviousData });
+  const newest = useQuery(listOf(ctx, 1));
+  const q = useQuery({ ...listOf(ctx, page), placeholderData: keepPreviousData });
   const listed = useListed(q, page);
-  // newest first; an upcoming release is not the latest one out
-  const latest = newest.data?.find((r) => !r.upcoming_release) ?? newest.data?.[0];
+  const latest = latestOf(newest.data);
+  // nothing is out yet: the one that comes last
+  const top = latest ?? newest.data?.[0];
+  const far = useWaiting(useQuery({ ...farOf(ctx, top?.tag_name ?? ""), enabled: !!top?.commit && ctx.p.can_read_code }));
   // what waits to be released comes first: the list waits for it, rather than move down when it comes
   const unreleased = useUnreleasedDecision(ctx, latest);
   return (
@@ -244,21 +357,23 @@ export function Releases({ ctx }: { ctx: Ctx }) {
           </Link>
         )}
       </ListHead>
-      <Q q={q} hold={unreleased.pending}>
+      <Q q={q} hold={unreleased.pending || far}>
         {(list) => {
-          const rest = list.filter((r) => r.id !== latest?.id);
+          const first = listed === 1;
+          const rest = first ? list.filter((r) => r.id !== top?.id) : list;
           return (
             <>
-              {listed === 1 && unreleased.decision && <DecisionCard d={unreleased.decision} />}
+              {first && unreleased.decision && <DecisionCard d={unreleased.decision} />}
               {list.length === 0 ? (
                 <Empty>{t(ctx.p.can_push ? "releases.none_create" : "releases.none")}</Empty>
               ) : (
                 <>
-                  {listed === 1 && latest && <ReleaseCard ctx={ctx} r={latest} />}
+                  {first && top && <LatestCard key={top.id} ctx={ctx} r={top} />}
                   {rest.length > 0 && (
                     <section className="stack" style={{ gap: 8, marginTop: 10 }} aria-label={t("releases.others")}>
                       <h2 className="section-title">
-                        {t("releases.others")}{listed === 1 && list.length < PER_PAGE && <span className="section-count"> {rest.length}</span>}
+                        {t("releases.others")}
+                        {first && list.length < PER_PAGE && <span className="section-count"> {rest.length}</span>}
                       </h2>
                       <div className="list rows">
                         {rest.map((r) => (
@@ -286,14 +401,100 @@ export function Releases({ ctx }: { ctx: Ctx }) {
   );
 }
 
+/** A release's page: its notes whole; beside them its files, where it got to and what it brought. */
 export function ReleasePage({ ctx, tag }: { ctx: Ctx; tag: string }) {
   const { t } = useTranslation("code");
-  const q = useQuery({ queryKey: ["releases", ctx.p.id, tag], queryFn: () => api.get<S["ReleaseDto"]>(`/projects/${ctx.p.id}/releases/${enc(tag)}`) });
+  useCiLive(ctx.p.id);
+  const q = useQuery(releaseOf(ctx, tag));
+  const far = useWaiting(useQuery(farOf(ctx, tag)));
   usePageTitle(q.data && t("releases.page_title", { name: q.data.name }));
   return (
     <div className="stack list-page">
-      <Q q={q}>{(r) => <ReleaseCard ctx={ctx} r={r} single />}</Q>
+      <Q q={q} hold={far}>
+        {(r) => <ReleaseView ctx={ctx} r={r} />}
+      </Q>
     </div>
+  );
+}
+
+function ReleaseView({ ctx, r }: { ctx: Ctx; r: S["ReleaseDetail"] }) {
+  const { t } = useTranslation("code");
+  const nav = useNavigate();
+  const remove = useDelete(ctx);
+  const commits = useCommits();
+  const one = useOneColumn();
+  const reached = useQuery(farOf(ctx, r.tag_name)).data?.environments.length;
+  const b = r.brought;
+  const beside = (of: S["ReleaseName"] | null | undefined, name: "older" | "newer", icon: ReactNode) =>
+    of && (
+      <Link className={`btn ${name}`} to={pageOf(ctx, of.tag_name)} title={of.name} aria-label={t(`releases.${name}`, { tag: of.tag_name })}>
+        {name === "older" && icon}
+        <span className="ellipsis">{of.tag_name}</span>
+        {name === "newer" && icon}
+      </Link>
+    );
+  const others = (r.older || r.newer) && (
+    <nav className="release-beside" aria-label={t("releases.others")}>
+      {beside(r.older, "older", <ChevronLeft size={14} aria-hidden />)}
+      {beside(r.newer, "newer", <ChevronRight size={14} aria-hidden />)}
+    </nav>
+  );
+  return (
+    <>
+      <DetailHead
+        state={
+          <>
+            <State r={r} />
+            <Facts ctx={ctx} r={r} />
+          </>
+        }
+        title={r.name}
+        edit={r.can_change && { label: t("releases.edit_named", { name: r.name }), title: t("releases.edit"), to: `${pageOf(ctx, r.tag_name)}/edit` }}
+        remove={
+          r.can_change && {
+            label: t("releases.delete_named", { name: r.name }),
+            title: t("releases.delete"),
+            onClick: async () => {
+              if (await remove(r)) nav(`${ctx.web}/-/releases`);
+            },
+          }
+        }
+      />
+      <div className={one ? "stack" : "mr-layout with-panel"}>
+        <div className="mr-main">
+          {r.description ? (
+            <article className="card release" aria-label={t("releases.named", { name: r.name })}>
+              <Notes r={r} />
+            </article>
+          ) : (
+            <Empty>{t("releases.no_notes")}</Empty>
+          )}
+          {!one && others}
+        </div>
+        <aside className="mr-aside">
+          {hasDownloads(r) && (
+            <div className="side-card">
+              <Downloads r={r} />
+            </div>
+          )}
+          {!!reached && (
+            <div className="side-card">
+              <Reached ctx={ctx} tag={r.tag_name} />
+            </div>
+          )}
+          {b?.since && b.commits > 0 && (
+            <section className="side-card release-since">
+              <h3>{t("releases.since", { tag: b.since })}</h3>
+              <p>{commits(b.commits, b.breaking)}</p>
+              <Link className="btn small" to={compareLink(ctx.web, b.since, r.tag_name)}>
+                <ArrowLeftRight size={13} aria-hidden /> {t("releases.see_changes")}
+              </Link>
+            </section>
+          )}
+        </aside>
+        {one && others}
+      </div>
+    </>
   );
 }
 
@@ -301,11 +502,7 @@ type PendingLink = { key: string; id?: number; name: string; url: string; direct
 
 /** New release, or `tag`'s release edited. */
 export function ReleaseForm({ ctx, tag }: { ctx: Ctx; tag?: string }) {
-  const existing = useQuery({
-    queryKey: ["releases", ctx.p.id, tag],
-    queryFn: () => api.get<S["ReleaseDto"]>(`/projects/${ctx.p.id}/releases/${enc(tag!)}`),
-    enabled: !!tag,
-  });
+  const existing = useQuery({ ...releaseOf(ctx, tag ?? ""), enabled: !!tag });
   if (tag) return <Q q={existing}>{(r) => <Form ctx={ctx} r={r} />}</Q>;
   return <Form ctx={ctx} />;
 }
@@ -498,7 +695,7 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
           <div className="list release-files">
             {links.map((l) => (
               <div className="item" key={l.key}>
-                <LinkIcon type={l.link_type} />
+                <LinkIcon l={l} />
                 <span className="grow ellipsis">
                   {l.name} {l.size != null && <span className="faint small">{size(l.size)}</span>}
                   {!l.url.startsWith("/-/") && <span className="faint small"> · {l.url}</span>}

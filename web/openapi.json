@@ -4677,7 +4677,7 @@
           {
             "name": "details",
             "in": "query",
-            "description": "Also how far behind the default branch each is (`behind`).",
+            "description": "Also how far behind the default branch each is (`behind`), what is on its way there (`next`), whose work a review\napp shows (`merge_request`), and the versions of what was deployed from a branch.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -4700,12 +4700,35 @@
         }
       }
     },
+    "/api/v1/projects/{id}/environments/recent": {
+      "get": {
+        "tags": [
+          "ci"
+        ],
+        "summary": "What ran where in the last two weeks, but in review apps: the deployments that went through or failed, from the oldest,\nafter the one that ran before them. A thousand of each environment at most.",
+        "operationId": "recent",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RecentDeployment"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/environments/{env_id}": {
       "get": {
         "tags": [
           "ci"
         ],
-        "summary": "One environment: its last 100 deployments, whether it is protected and whether you may stop it.",
+        "summary": "One environment: its last 100 deployments and what each brought, whether it is protected and whether you may stop it.",
         "operationId": "show",
         "responses": {
           "200": {
@@ -4727,6 +4750,26 @@
         "operationId": "delete",
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/environments/{env_id}/deployments/{deployment_iid}/again": {
+      "post": {
+        "tags": [
+          "ci"
+        ],
+        "summary": "Deploy again what an environment ran before: the job of that deployment runs once more, as you. What came after it is taken\naway (a roll back), or, for one that was rolled back, what it had comes back.",
+        "operationId": "deploy_again",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobDto"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -7998,6 +8041,17 @@
         ],
         "summary": "Releases, newest first.",
         "operationId": "list",
+        "parameters": [
+          {
+            "name": "details",
+            "in": "query",
+            "description": "Also what each release brought since the one before it, and the environments that run it.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -8047,14 +8101,25 @@
         "tags": [
           "releases"
         ],
-        "summary": "One release by its tag: notes, links, and the tagged commit and source archives for those who read the code.",
+        "summary": "One release by its tag: notes, links, those beside it, and the tagged commit and source archives for those who read the code.",
         "operationId": "show",
+        "parameters": [
+          {
+            "name": "details",
+            "in": "query",
+            "description": "Also what each release brought since the one before it, and the environments that run it.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReleaseDto"
+                  "$ref": "#/components/schemas/ReleaseDetail"
                 }
               }
             }
@@ -13218,6 +13283,14 @@
           }
         }
       },
+      "Again": {
+        "type": "string",
+        "description": "Which way deploying an older deployment again goes.",
+        "enum": [
+          "back",
+          "forward"
+        ]
+      },
       "AiDescription": {
         "type": "object",
         "description": "`/describe`'s latest suggestion.",
@@ -13470,6 +13543,28 @@
           }
         }
       },
+      "Already": {
+        "type": "object",
+        "description": "An environment that has what another one waits for, since then.",
+        "required": [
+          "id",
+          "name",
+          "since"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Approval": {
         "type": "object",
         "required": [
@@ -13607,17 +13702,22 @@
         "required": [
           "name",
           "status",
-          "deployment"
+          "deployment",
+          "can_deploy"
         ],
         "properties": {
+          "can_deploy": {
+            "type": "boolean",
+            "description": "Whether you may deploy there (a protected one asks for more than push access)."
+          },
           "deployment": {
-            "$ref": "#/components/schemas/Deployment",
+            "$ref": "#/components/schemas/Deployed",
             "description": "Its last deployment, the one to run again or to start (the Overview's For you)."
           },
           "live": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Deployment",
+                "$ref": "#/components/schemas/Deployed",
                 "description": "What runs there meanwhile, which it would take the place of; none when nothing went through yet."
               },
               {
@@ -14827,16 +14927,30 @@
         "required": [
           "since",
           "commits",
-          "back"
+          "back",
+          "breaking",
+          "changes"
         ],
         "properties": {
           "back": {
             "type": "boolean",
             "description": "Whether it went back."
           },
+          "breaking": {
+            "type": "integer",
+            "description": "How many breaking changes are among them: a merge request is one.",
+            "minimum": 0
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphChange"
+            },
+            "description": "The first two of these changes: what breaks, then what is new, then what is repaired."
+          },
           "commits": {
             "type": "integer",
-            "description": "How many commits of the default branch it came with, or went back.",
+            "description": "How many commits it came with, or went back, a merge being one.",
             "minimum": 0
           },
           "since": {
@@ -17619,6 +17733,26 @@
           }
         }
       },
+      "Deployed": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Deployment"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The tag it was deployed from, else the version its commit is tagged with. None for a commit that is none."
+              }
+            }
+          }
+        ],
+        "description": "A deployment, and what it is called."
+      },
       "Deployment": {
         "type": "object",
         "required": [
@@ -17693,21 +17827,40 @@
       "DeploymentRow": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/Deployment"
+            "$ref": "#/components/schemas/Deployed"
           },
           {
             "type": "object",
+            "required": [
+              "to_start",
+              "can_run"
+            ],
             "properties": {
-              "brought": {
+              "again": {
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/Brought",
-                    "description": "What it changed, once it went through; none for the first of all, and where either of the two runs a\ncommit that is not of the default branch's own line."
+                    "$ref": "#/components/schemas/Again",
+                    "description": "When you may deploy it again (`…/again`), the way that goes from what runs there."
                   },
                   {
                     "type": "null"
                   }
                 ]
+              },
+              "brought": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Brought",
+                    "description": "What it changed, once it went through; none for the first of all, and where each of the two has commits of its own."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "can_run": {
+                "type": "boolean",
+                "description": "Whether you may run its job, when it can run: you may deploy there and run jobs on its ref."
               },
               "job_duration": {
                 "type": [
@@ -17735,6 +17888,17 @@
                 ],
                 "format": "int64",
                 "description": "The pipeline of its job."
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The title of its commit; none for one git no longer has."
+              },
+              "to_start": {
+                "type": "boolean",
+                "description": "Whether it waits for someone to start its job."
               }
             }
           }
@@ -18108,7 +18272,9 @@
             "required": [
               "deployments",
               "protected",
-              "can_stop"
+              "can_stop",
+              "busy",
+              "review_app"
             ],
             "properties": {
               "behind": {
@@ -18122,8 +18288,13 @@
                   }
                 ]
               },
+              "busy": {
+                "type": "boolean",
+                "description": "Whether something is being deployed there, or is about to by itself: nothing is deployed again meanwhile."
+              },
               "can_stop": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Whether you may stop it, and deploy to it."
               },
               "deploy_role": {
                 "type": [
@@ -18136,10 +18307,34 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/DeploymentRow"
-                }
+                },
+                "description": "Its last 100 deployments, the newest first, and what runs there if that is an older one."
+              },
+              "live": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "What runs there, by its number: the newest one that went through. None while none did, or once it is stopped."
+              },
+              "merge_request": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Shown",
+                    "description": "Of a review app: the merge request it shows."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "protected": {
                 "type": "boolean"
+              },
+              "review_app": {
+                "type": "boolean",
+                "description": "Whether it is a review app, as the list says it."
               }
             }
           }
@@ -18148,12 +18343,14 @@
       "EnvironmentRow": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/EnvironmentSummary"
+            "$ref": "#/components/schemas/Environment"
           },
           {
             "type": "object",
             "required": [
-              "can_stop"
+              "to_start",
+              "can_stop",
+              "review_app"
             ],
             "properties": {
               "behind": {
@@ -18169,27 +18366,12 @@
               },
               "can_stop": {
                 "type": "boolean",
-                "description": "Whether you may stop it (a protected one asks for more than push access)."
-              }
-            }
-          }
-        ]
-      },
-      "EnvironmentSummary": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/Environment"
-          },
-          {
-            "type": "object",
-            "required": [
-              "to_start"
-            ],
-            "properties": {
+                "description": "Whether you may stop it, and deploy to it (a protected one asks for more than push access)."
+              },
               "last_deployment": {
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/Deployment",
+                    "$ref": "#/components/schemas/Deployed",
                     "description": "The newest one, whatever became of it: it may wait, run or have failed."
                   },
                   {
@@ -18200,13 +18382,39 @@
               "live": {
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/Deployment",
+                    "$ref": "#/components/schemas/Deployed",
                     "description": "What runs there: the newest one that went through. None while none did, or once it is stopped."
                   },
                   {
                     "type": "null"
                   }
                 ]
+              },
+              "merge_request": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Shown",
+                    "description": "With `details`, of a review app: the merge request it shows."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "next": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/NextDeployment",
+                    "description": "With `details`, but of a review app: its newest deployment, while it waits, runs or has failed."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "review_app": {
+                "type": "boolean",
+                "description": "Whether it is a review app: it shows a branch that is not the default one. Never production, staging nor testing,\nwhatever is tried there for a while."
               },
               "to_start": {
                 "type": "boolean",
@@ -26037,6 +26245,58 @@
           }
         ]
       },
+      "NextDeployment": {
+        "type": "object",
+        "description": "What the newest deployment of an environment does once it goes through, beside what runs there.",
+        "required": [
+          "can_start",
+          "breaking"
+        ],
+        "properties": {
+          "already": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Already",
+                "description": "When it waits for someone: where what it deploys runs already, the closest to production."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "behind": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "breaking": {
+            "type": "integer",
+            "description": "How many breaking changes are among the first ones, or, when it brings none, among the others.",
+            "minimum": 0
+          },
+          "can_start": {
+            "type": "boolean",
+            "description": "Whether you may start it, when it waits for someone (`to_start`): you may deploy there and run jobs on its ref."
+          },
+          "commits": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The commits it brings, and those it takes away. None while nothing runs there, and for what git cannot tell.",
+            "minimum": 0
+          },
+          "confirmation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What its job asks to confirm first, if anything."
+          }
+        }
+      },
       "Note": {
         "type": "object",
         "required": [
@@ -28713,6 +28973,54 @@
           }
         }
       },
+      "RecentDeployment": {
+        "type": "object",
+        "description": "A deployment that went through, or failed.",
+        "required": [
+          "environment_id",
+          "iid",
+          "ref",
+          "tag",
+          "sha",
+          "success",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it did."
+          },
+          "environment_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean",
+            "description": "Whether it went through; else it failed."
+          },
+          "tag": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tag it was deployed from, else the version its commit is tagged with. None for a commit that is none."
+          }
+        }
+      },
       "RecoveryCodesLeft": {
         "type": "object",
         "required": [
@@ -29035,6 +29343,41 @@
           }
         }
       },
+      "ReleaseBrought": {
+        "type": "object",
+        "description": "What a release has that the one before it has not.",
+        "required": [
+          "commits",
+          "breaking",
+          "changes"
+        ],
+        "properties": {
+          "breaking": {
+            "type": "integer",
+            "description": "How many breaking changes are among them: a merge request is one.",
+            "minimum": 0
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphChange"
+            },
+            "description": "The first two of its changes: what breaks, then what is new, then what is repaired."
+          },
+          "commits": {
+            "type": "integer",
+            "description": "The commits it has and `since` has not (20,000 at most), a merge being one: as comparing the two counts them.",
+            "minimum": 0
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tag of the release it comes after, by their numbers. None for the first one."
+          }
+        }
+      },
       "ReleaseCadence": {
         "type": "object",
         "required": [
@@ -29075,6 +29418,39 @@
           }
         }
       },
+      "ReleaseDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ReleaseDto"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "newer": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ReleaseName"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "older": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ReleaseName"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A release, and those right before and after it in the list."
+      },
       "ReleaseDto": {
         "allOf": [
           {
@@ -29087,9 +29463,22 @@
               "links",
               "sources",
               "upcoming_release",
-              "can_change"
+              "can_change",
+              "latest",
+              "environments"
             ],
             "properties": {
+              "brought": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ReleaseBrought",
+                    "description": "With `details`: what it has that the release before it has not. None for a tag that is no version or is gone, and for\nthose who do not read the code."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "can_change": {
                 "type": "boolean",
                 "description": "The viewer may change and delete it (a protected tag's: as its rule says who may create the tag)."
@@ -29107,6 +29496,17 @@
               },
               "description_html": {
                 "type": "string"
+              },
+              "environments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/GraphEnvironment"
+                },
+                "description": "With `details`: the environments that run its commit, for those who read the code."
+              },
+              "latest": {
+                "type": "boolean",
+                "description": "The project's last release: by the numbers of their tags, when these are versions, else by their dates."
               },
               "links": {
                 "type": "array",
@@ -29165,6 +29565,22 @@
             "format": "int64"
           },
           "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ReleaseName": {
+        "type": "object",
+        "description": "A release, by what names it.",
+        "required": [
+          "tag_name",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "tag_name": {
             "type": "string"
           }
         }
@@ -31546,6 +31962,45 @@
             "format": "int64"
           },
           "max_access_level": {
+            "type": "string"
+          }
+        }
+      },
+      "Shown": {
+        "type": "object",
+        "description": "The merge request a review app shows.",
+        "required": [
+          "iid",
+          "title",
+          "state"
+        ],
+        "properties": {
+          "author": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserBrief"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "imported_author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who wrote it where it was imported from, when they have no account here."
+          },
+          "state": {
+            "type": "string",
+            "description": "opened, merged or closed"
+          },
+          "title": {
             "type": "string"
           }
         }

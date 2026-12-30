@@ -50,7 +50,7 @@ const hasProduction = (r: Far) => r.environments.some(inProduction);
 type Not = { says: string; tone?: Tone };
 
 /** The deployment that would bring it there. */
-const NEXT = {
+export const NEXT = {
   to_start: { says: "reach.to_start", tone: "warn" },
   queued: { says: "reach.queued", tone: undefined },
   running: { says: "reach.deploying", tone: "info" },
@@ -65,7 +65,7 @@ const rank = (e: Place) => WAY.indexOf(e.tier);
 
 /** Those a line tells: where it is, and where it has still to get to, closer to production than it is; of more
  *  than it has room for, production and staging, or the closest to them that has it. Then the others. */
-function placesOf({ environments: all }: Far): [Place[], Place[]] {
+export function placesOf({ environments: all }: Far): [Place[], Place[]] {
   const got = Math.max(-1, ...all.filter((e) => e.here).map(rank));
   const told = all.filter((e) => e.here || inProduction(e) || rank(e) > got);
   // the server's order: production first, then the closest to it

@@ -10,6 +10,7 @@ use forgust_db::contributions::PushedBranch;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use super::environments::{Deployed, Names};
 use super::project_for;
 use crate::auth::Viewer;
 use crate::auth::authz::{ProjectAction, allows, project_role};
@@ -53,9 +54,11 @@ pub struct AttentionEnvironment {
     /// `failed` or `blocked`.
     pub status: String,
     /// Its last deployment, the one to run again or to start (the Overview's For you).
-    pub deployment: forgust_db::environments::Deployment,
+    pub deployment: Deployed,
     /// What runs there meanwhile, which it would take the place of; none when nothing went through yet.
-    pub live: Option<forgust_db::environments::Deployment>,
+    pub live: Option<Deployed>,
+    /// Whether you may deploy there (a protected one asks for more than push access).
+    pub can_deploy: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -108,11 +111,20 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
         }
         let mut conn = state.db.acquire().await?;
         let envs = forgust_db::environments::list(&mut conn, p.id, Some("available")).await?;
+        drop(conn);
         let prod = || envs.iter().filter(|e| e.environment.tier == "production");
         let with = |status: &str| prod().find(|e| e.last_deployment.as_ref().is_some_and(|d| d.status == status));
-        Ok::<_, ApiError>(with("failed").or_else(|| with("blocked")).and_then(|e| {
-            let d = e.last_deployment.clone()?;
-            Some(AttentionEnvironment { name: e.environment.name.clone(), status: d.status.clone(), live: e.live.clone(), deployment: d })
+        let Some((e, d)) = with("failed").or_else(|| with("blocked")).and_then(|e| Some((e, e.last_deployment.clone()?))) else {
+            return Ok::<_, ApiError>(None);
+        };
+        let can_deploy = super::environments::deploy_rule(&state, &v, &p).await?(&e.environment.name);
+        let names = Names::of(&state, &p, e.live.iter().chain([&d]).map(|d| d.sha.as_str()).collect()).await;
+        Ok(Some(AttentionEnvironment {
+            name: e.environment.name.clone(),
+            status: d.status.clone(),
+            live: e.live.clone().map(|d| names.deployed(d)),
+            deployment: names.deployed(d),
+            can_deploy,
         }))
     };
     let findings = async {

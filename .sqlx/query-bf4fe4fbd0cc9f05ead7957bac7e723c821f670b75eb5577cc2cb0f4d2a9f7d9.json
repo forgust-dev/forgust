@@ -1,0 +1,87 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH d AS (\n               SELECT e.id AS environment_id, d.id, d.iid, d.ref, d.tag, d.sha, d.status = 'success' AS went, d.at\n                 FROM unnest($1::bigint[]) AS e(id)\n                CROSS JOIN LATERAL (SELECT id, iid, ref, tag, sha, status, coalesce(finished_at, created_at) AS at FROM deployments\n                                     WHERE environment_id = e.id AND status IN ('success', 'failed') ORDER BY id DESC LIMIT $3) d)\n           SELECT environment_id AS \"environment_id!\", iid AS \"iid!\", ref AS \"git_ref!\", tag AS \"tag!\", sha AS \"sha!\", went AS \"went!\", at AS \"at!\"\n             FROM d\n            WHERE at >= $2 OR id = (SELECT max(b.id) FROM d b WHERE b.environment_id = d.environment_id AND b.went AND b.at < $2)\n            ORDER BY environment_id, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "environment_id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "iid!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "deployments",
+            "name": "iid"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "git_ref!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "deployments",
+            "name": "ref"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "tag!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "deployments",
+            "name": "tag"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "sha!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "deployments",
+            "name": "sha"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "went!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "bf4fe4fbd0cc9f05ead7957bac7e723c821f670b75eb5577cc2cb0f4d2a9f7d9"
+}

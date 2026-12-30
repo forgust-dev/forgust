@@ -8474,38 +8474,440 @@ button.time-part:hover {
   color: var(--text);
 }
 
-/* environments: the review apps' folders fold, their environments sit under them;
-   a deployment's ref, and the one live now */
-.list.rows > .list-group > .item {
-  gap: 12px;
-  padding: 11px 16px;
+/* environments: the way to production, from the default branch on, an environment a card: side by side where there is
+   room, else one under the other, what each says on one line where there is room for that (`--facts`, `--fact`) */
+.env-way-box {
+  container: way / inline-size;
 }
-.env-folder {
-  width: 100%;
-  border-right: 0;
-  border-bottom: 0;
-  border-left: 0;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+.env-way {
+  display: grid;
+  gap: 4px 10px;
 }
-.list > .list-group > .env-folder:hover {
-  background: var(--row-hover);
+.env-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
 }
-.env-folder svg {
+.env-arrow svg {
+  transform: rotate(var(--turn, 90deg));
+}
+/* where one of them holds several, each card keeps its height */
+.env-way.uneven {
+  align-items: start;
+}
+.env-way.uneven > .env-arrow {
+  align-self: start;
+  margin-top: var(--level, 0);
+}
+/* several environments of a tier */
+.env-stop {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+.env-stop > .flow-fold {
+  justify-self: start;
+  align-self: start;
+}
+@container way (min-width: 540px) {
+  .env-way.of-1 {
+    --turn: 0deg;
+    --level: 48px;
+    grid-template-columns: minmax(0, 0.72fr) auto minmax(0, 1fr);
+  }
+  .env-way.of-1 > .env-stop:first-child {
+    grid-column: 1 / -1;
+  }
+}
+@container way (min-width: 640px) {
+  .env-way.long {
+    --facts: 28% 32% minmax(0, 1fr) auto;
+    --fact: auto;
+  }
+}
+@container way (640px <= width < 820px) {
+  .env-way.of-2 {
+    --facts: 28% 32% minmax(0, 1fr) auto;
+    --fact: auto;
+  }
+}
+@container way (640px <= width < 1100px) {
+  .env-way.of-3 {
+    --facts: 28% 32% minmax(0, 1fr) auto;
+    --fact: auto;
+  }
+}
+@container way (min-width: 820px) {
+  .env-way.of-2 {
+    --turn: 0deg;
+    --level: 48px;
+    grid-template-columns: minmax(0, 0.72fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+}
+@container way (min-width: 1100px) {
+  .env-way.of-3 {
+    --turn: 0deg;
+    --level: 48px;
+    grid-template-columns: minmax(0, 0.72fr) auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+}
+.env-place {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.env-facts {
+  display: grid;
+  grid-template-columns: var(--facts, minmax(0, 1fr) auto);
+  align-content: start;
+  align-items: center;
+  gap: 8px 16px;
+  min-width: 0;
+  padding: 16px 18px;
+}
+.env-facts > :not(header) {
+  grid-column: var(--fact, 1 / -1);
+}
+/* the way to its site ends its first line */
+.env-facts > .btn {
+  grid-row: 1;
+  grid-column: -2 / -1;
+}
+.env-branch {
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+}
+/* on the first line of a name that takes several */
+.env-way header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.env-way header > :is(svg, .row-icon) {
+  display: flex;
   flex: none;
+  align-items: center;
+  height: 26px;
+  margin: 0;
 }
-.list.rows > .list-group > .env-row.in-folder {
-  padding-left: 44px;
+.env-way header > .pill {
+  margin-top: 3px;
 }
-/* what comes next there is read before the facts of what runs */
-.row-meta > .env-next {
+.env-way h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: 650 16px/26px var(--sans);
+  overflow-wrap: anywhere;
+}
+.env-way h2 > a {
+  color: inherit;
+}
+.env-way h2 > a:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+.env-runs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+.env-behind {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+:is(.env-behind, .env-branch) > a:not(.sha) {
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+:is(.env-behind, .env-branch) > a:not(.sha):hover {
+  color: var(--accent);
+}
+.env-commit {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+/* what comes to it, at the card's foot: in the tone of what it does; dark, the page's one card of what waits for you */
+.env-coming {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: auto;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  background: var(--bg-subtle);
+  font-size: 13px;
+}
+.env-coming.runs {
+  background: var(--info-soft);
+}
+.env-coming.failed {
+  background: var(--danger-soft);
+}
+.env-coming > .grow {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+.env-coming > .grow > :not(.env-coming-what) {
+  display: block;
+  width: fit-content;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.env-coming > .grow > a:hover {
+  color: var(--accent);
+}
+.env-coming-what {
+  display: block;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.env-coming.waits > .grow > .env-coming-what {
+  font-weight: 600;
+}
+.env-coming.first {
+  border-color: var(--emph-border);
+  background: var(--emph-bg);
+  color: var(--emph-text);
+}
+.env-coming.first .sha {
+  background: var(--emph-row);
+  color: var(--emph-text);
+}
+.env-coming.first > .grow > :not(.env-coming-what) {
+  color: var(--emph-muted);
+}
+.env-coming.first > .grow > a:not(.sha) {
+  color: var(--emph-link);
+}
+.env-coming.first .btn.run {
+  border-color: var(--emph-btn-bg);
+  background: var(--emph-btn-bg);
+  color: var(--emph-btn-text);
+  font-weight: 700;
+}
+.env-coming.first .btn.run:hover {
+  filter: brightness(0.94);
+}
+/* the other environments, a line each: what comes there is read before the facts of what runs */
+.env-lines {
+  gap: 8px;
+}
+.env-lines > .flow-fold {
+  align-self: flex-start;
+}
+.env-line > .grow {
+  min-width: 0;
+}
+.env-next {
   color: var(--text);
 }
-.row-meta > .env-next.st-failed {
+.env-next.runs {
+  color: var(--info);
+}
+.env-next.failed {
   color: var(--danger);
+}
+/* on a phone it has the whole width, and what to do about it is under it */
+@media (max-width: 600px) {
+  .list > .item.env-line {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .env-line > .grow {
+    flex-basis: calc(100% - 52px);
+  }
+  .env-line .row-title > .ellipsis {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .env-line > .grow + .btn {
+    margin-left: 36px;
+  }
+}
+/* the last two weeks: a lane for each environment, its name before it, a block for each version */
+.env-weeks-box {
+  gap: 8px;
+}
+.env-weeks-box > .flow-fold {
+  align-self: flex-start;
+}
+/* what the lanes' marks say */
+.env-weeks-key {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 16px;
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.env-weeks-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.env-weeks-key .dot {
+  background: var(--danger);
+}
+.env-weeks-key .env-ran {
+  position: static;
+  min-width: 20px;
+  height: 18px;
+  border-radius: 3px;
+  font-size: 12px;
+  font-style: normal;
+}
+.env-weeks {
+  --lane-name: 150px;
+  /* what waits or is on its way stands after now */
+  --lane-next: 38px;
+  padding: 12px 18px 16px;
+}
+.env-days {
+  padding-right: var(--lane-next);
+  padding-left: calc(var(--lane-name) + 16px);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.env-days > div {
+  position: relative;
+  height: 24px;
+}
+.env-days span {
+  position: absolute;
+  white-space: nowrap;
+}
+.env-lane {
+  display: grid;
+  grid-template-columns: var(--lane-name) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 16px;
+  padding: 13px 0;
+  border-top: 1px solid var(--border);
+}
+.env-lane:last-child {
+  padding-bottom: 6px;
+}
+.env-lane-name {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.env-lane-name:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+.env-lane-ran {
+  position: relative;
+  height: 40px;
+  margin-right: var(--lane-next);
+}
+.env-ran {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font: 500 12.5px/1 var(--mono);
+  font-variant-ligatures: none;
+  white-space: nowrap;
+}
+/* too narrow for a name */
+.env-ran:empty {
+  padding: 0;
+  border-radius: 3px;
+}
+.env-ran.several {
+  justify-content: center;
+  padding: 0;
+  font-family: var(--sans);
+}
+.env-ran:hover {
+  background: var(--border-strong);
+  color: var(--text);
+  text-decoration: none;
+}
+.env-ran.runs {
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-weight: 650;
+}
+.env-ran.runs:hover {
+  background: color-mix(in srgb, var(--ok) 22%, var(--bg));
+}
+.env-failed {
+  position: absolute;
+  bottom: -10px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+/* what takes a pointer around it */
+.env-failed::after {
+  content: "";
+  position: absolute;
+  inset: -4px -6px -6px;
+}
+.env-lane-next {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 40px;
+  border: 1.5px dashed currentColor;
+  border-radius: var(--radius);
+  color: var(--text-muted);
+}
+.env-lane-next.waits {
+  color: var(--warn);
+}
+.env-lane-next.runs {
+  color: var(--info);
+}
+@media (max-width: 760px) {
+  .env-weeks {
+    --lane-name: 0px;
+    padding-inline: 14px;
+  }
+  .env-days {
+    padding-left: 0;
+  }
+  .env-lane {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+/* the first of what a version changed, one after the other */
+.first-changes > span + span::before {
+  content: "·";
+  margin-inline: 6px;
+  color: var(--text-faint);
 }
 /* what a deployment or a release brought, change by change: its title, then whether it breaks */
 .change-title {
@@ -8530,9 +8932,75 @@ button.time-part:hover {
     overflow-wrap: anywhere;
   }
 }
-/* in the deployment's row, under its line, which does not move */
-.list > .item.deploy-row:has(> .change-list) {
+/* a deployment: its version, by whom, then what it brought; its changes unfold under its line, which does not move */
+.list > .item.deploy-row {
   flex-wrap: wrap;
+}
+.deploy-row > .grow {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.deploy-row .row-title {
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+.deploy-by {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.deploy-by > a {
+  color: inherit;
+}
+.deploy-by > a:hover {
+  color: var(--accent);
+}
+.deploy-by > * + *::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--text-faint);
+}
+.deploy-says {
+  overflow: hidden;
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.deploy-says a {
+  color: inherit;
+}
+.deploy-says a:hover {
+  color: var(--accent);
+}
+.deploy-row > .flow-fold {
+  justify-content: space-between;
+  min-width: 108px;
+}
+.deploy-row > .change-list {
+  padding: 4px 0 2px 28px;
+}
+/* the one its address names */
+.list > .item.deploy-row.named {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+@media (max-width: 760px) {
+  .deploy-row > .grow {
+    flex-basis: calc(100% - 28px);
+  }
+  .deploy-says {
+    white-space: normal;
+  }
+  .deploy-row > .grow + .btn {
+    margin-left: 28px;
+  }
+  .deploy-row > .flow-fold {
+    min-width: 0;
+  }
 }
 .change-list {
   display: grid;
@@ -8561,19 +9029,6 @@ button.time-part:hover {
 }
 .change-list .change-title > a:hover {
   color: var(--accent);
-}
-/* on a phone what it runs has the whole width, and what to do about it is under it */
-@media (max-width: 600px) {
-  .list .item.env-row {
-    flex-wrap: wrap;
-    row-gap: 8px;
-  }
-  .env-row > .grow {
-    flex-basis: calc(100% - 28px);
-  }
-  .env-row > .grow + .btn {
-    margin-left: 28px;
-  }
 }
 .list > .item.deploy-row.live {
   background: color-mix(in srgb, var(--ok-soft) 55%, var(--bg));
@@ -10253,7 +10708,8 @@ input[type="search"]::-webkit-search-cancel-button:hover {
 .list.rows {
   border-radius: var(--radius-lg);
 }
-.list.rows > .item {
+.list.rows > .item,
+.list.rows > .list-group > .item {
   gap: 12px;
   padding: 11px 16px;
 }
@@ -12408,7 +12864,7 @@ a.flow-block:hover {
     box-shadow: inset 0 -1px 0 var(--border);
   }
   .mr-row-route,
-  .row-time:not(.kept) {
+  .row-time {
     display: none;
   }
   .row-when {
@@ -15024,40 +15480,220 @@ span.ide-deleted {
   gap: 14px;
   padding: 16px 18px;
 }
+/* the last one: its notes, and beside them what one comes for */
+.release-latest {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+.release-latest.alone {
+  grid-template-columns: minmax(0, 1fr);
+}
+.release-latest-main,
+.release-latest-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px 20px;
+}
+.release-latest-main > .flow-fold {
+  align-self: flex-start;
+}
+.release-latest-side {
+  gap: 22px;
+  border-left: 1px solid var(--border);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  background: var(--bg-subtle);
+}
+@media (max-width: 1000px) {
+  .release-latest {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .release-latest-side {
+    border-top: 1px solid var(--border);
+    border-left: 0;
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  }
+}
+@media (max-width: 600px) {
+  .release-latest-main,
+  .release-latest-side {
+    padding: 16px;
+  }
+}
 .release-head {
   display: flex;
   align-items: flex-start;
   gap: 10px;
 }
+.release-head > .grow {
+  min-width: 0;
+}
 .release-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
   margin: 0 0 6px;
-  font-size: 1.15rem;
+  font-size: 1.35rem;
   overflow-wrap: anywhere;
 }
 .release-title a {
+  min-width: 0;
   color: inherit;
 }
-.release-head .pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+/* a text too long for where it is, folded: it fades where the rest starts */
+.long-text {
+  --fold: 372px;
 }
-.release-assets h3 {
-  margin: 0 0 6px;
-  font-weight: 500;
+.long-text > div {
+  display: flow-root;
 }
-.release-assets ul {
-  list-style: none;
+.long-text.folded {
+  max-height: var(--fold);
+  overflow: hidden;
+  mask-image: linear-gradient(#000 78%, transparent);
+}
+@media (max-width: 600px) {
+  .long-text {
+    --fold: 300px;
+  }
+}
+/* a release's files, each a line that downloads it, and the code at its tag; the environments it got to */
+:is(.downloads, .reached, .release-since) h3 {
+  margin: 0 0 4px;
+  font: 600 13px/1.5 var(--sans);
+}
+:is(.downloads, .reached) ul {
   margin: 0;
   padding: 0;
+  font-size: 13px;
+  list-style: none;
 }
-.release-assets li {
+:is(.downloads, .reached) li > a {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 0;
+  min-height: 32px;
+  color: var(--text);
+}
+:is(.downloads, .reached) li > a:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+:is(.downloads, .reached) li > a > .ellipsis {
+  flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+}
+:is(.downloads, .reached) > .flow-fold {
+  margin-top: 6px;
+}
+.downloads svg {
+  flex: none;
+  color: var(--text-faint);
+}
+.downloads-kind {
+  display: inline-flex;
+  flex: none;
+}
+.downloads-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin: 0;
+  font-size: 13px;
+}
+.downloads > :is(ul, .flow-fold) + .downloads-source {
+  margin-top: 6px;
+}
+.downloads-source > a {
+  padding: 6px 4px;
+}
+.reached li > a > :not(.ellipsis) {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.reached li.not > a > .ellipsis {
+  color: var(--text-muted);
+}
+.reached li > a > .tone-warn {
+  color: var(--warn);
+}
+.reached li > a > .tone-info {
+  color: var(--info);
+}
+.reached li > a > .tone-danger {
+  color: var(--danger);
+}
+.release-since p {
+  margin: 0 0 10px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+/* the one before it and the one after, under its notes */
+.release-beside {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+.release-beside > .btn {
+  min-width: 0;
+}
+.release-beside > .newer {
+  margin-left: auto;
+}
+.stack > .release-beside {
+  margin-top: 0;
+}
+/* another one, in a line: what it brought first, how many files, its commits to unfold under it */
+.list > .item.release-row {
+  flex-wrap: wrap;
+}
+.release-row > .grow {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.release-says {
+  overflow: hidden;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.release-count,
+.release-row > .row-when {
+  color: var(--text-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.release-row > :is(.flow-fold, .release-no-fold) {
+  justify-content: space-between;
+  min-width: 108px;
+}
+.release-row > .change-list {
+  padding: 4px 0 2px;
+}
+@media (max-width: 760px) {
+  .release-row > .grow {
+    flex-basis: 100%;
+  }
+  .release-row .row-title {
+    flex-wrap: wrap;
+    gap: 2px 8px;
+  }
+  .release-says {
+    white-space: normal;
+  }
+  .release-count,
+  .release-no-fold {
+    display: none;
+  }
+  .release-row > .flow-fold {
+    min-width: 0;
+  }
 }
 /* in a release's form: its files and links, and one being added */
 .release-files {

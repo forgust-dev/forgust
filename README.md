@@ -115,7 +115,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Markdown as GitHub renders it, with Mermaid and math
 - [Smart View](crates/forgust-assay): the code's main parts first, what each needs, what the code runs with and is deployed with, also on the project's Overview; then every block, whatever its languages, with what is broken now and who to ask, the CI jobs, the test coverage, the tests and the open findings of each; on a merge request, a drawing of what it changes to an API (OpenAPI, Protocol Buffers, GraphQL) or to the database (SQL migrations), the blocks it may break and who to ask; and in a line wherever it helps: beside a folder, at the end of a finding, in the list of merge requests and in their diff
 - Protected branches, push rules, signed commits
-- Releases, immutable if you want (their tag and files can't change), and install commands for public projects
+- Releases: what each one brought and where it runs, immutable if you want (their tag and files can't change), and install commands for public projects
 
 ### 🔍 Code review
 - Threaded line comments and one-click suggestions
@@ -146,7 +146,8 @@ Then open **http://localhost:8080**. To run it on a server:
 - Jobs without an image run on the machine itself, where there is no Docker: one command makes it a runner
 - Live logs, artifacts, caches, test and coverage reports
 - Where the time went: a job's, step by step, and a pipeline's jobs on one clock
-- Schedules, with what each did in the last week and will do in the next, and environments: what runs in each, how far behind the default branch it is, and what the next deployment brings, breaking changes first
+- Schedules, with what each did in the last week and will do in the next
+- Environments, on their way to production: what runs in each and how far behind the default branch it is, what the next deployment brings, breaking changes first, what ran where these last two weeks, and a roll back that says what it takes away
 - `[skip ci]` in a commit message: no pipeline for its push or merge request
 - Pages
 - A container registry, for images and Helm charts: each image with all its tags, what is in it, the job and commit it came from, and a cleanup that shows what it would remove
