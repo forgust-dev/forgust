@@ -123,21 +123,23 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
             />
           )}
           <SearchField value={typed} onChange={setTyped} placeholder={t("filter.search")} />
-          <Segmented
-            label={t("turns:view.label")}
-            value={view}
-            onChange={(v) => {
-              keepView(v);
-              set("view", v);
-              // the open ones alone are on it, all of them
-              if (v === "board") for (const k of ["state", "show"]) set(k, "");
-            }}
-            options={[
-              { value: "list", label: t("turns:view.list") },
-              { value: "board", label: t("turns:view.board") },
-            ]}
-          />
-          {named && newIssue}
+          <div className="toolbar-acts">
+            <Segmented
+              label={t("turns:view.label")}
+              value={view}
+              onChange={(v) => {
+                keepView(v);
+                set("view", v);
+                // the open ones alone are on it, all of them
+                if (v === "board") for (const k of ["state", "show"]) set(k, "");
+              }}
+              options={[
+                { value: "list", label: t("turns:view.list") },
+                { value: "board", label: t("turns:view.board") },
+              ]}
+            />
+            {named && newIssue}
+          </div>
         </div>
       </div>
       <Q q={q}>

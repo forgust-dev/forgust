@@ -229,7 +229,7 @@ paths:
 - At 900 px and less the menu is a bar at the bottom (`useNarrow`); at 1000 px and less a page's two columns are one (`useOneColumn`, styles.css), a section's title and its settings too: between the two the menu is open and takes 224 px, so a second column would leave the first narrower than on a phone
 - What depends on the room a thing has, not on the window, asks its container (`refs`, `blob`, `commits`, `storage`, `md-tabs`…)
 - `.hide-narrow` and `.narrow-only` (600 px) win over any class that lays the element out
-- Where the room is short, what names a thing is the last to be cut: a branch's marks go under its name, a merge request's source branch gives way before its target, the breadcrumbs that don't fit go whole and the last one stays, a filter row's search gives way, then its filters, never its button
+- Where the room is short, what names a thing is the last to be cut: a branch's marks go under its name, a merge request's source branch gives way before its target, the breadcrumbs that don't fit go whole and the last one stays, a filter row's search gives way, then its filters, never its button (with the switch of how the list shows, if any, it goes to the next line whole: `.toolbar-acts`)
 - A section that starts a page and has its name (SSH keys) leaves it to the page's title while that shows (`PageName`)
 
 # From a page to the next

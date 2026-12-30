@@ -13777,32 +13777,44 @@ a.label-chip:hover {
 }
 .toolbar-end {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  /* no wider than the list: where the room is short the search gives way, then the filters */
   max-width: 100%;
   margin-left: auto;
   margin-bottom: 6px;
 }
-.toolbar-end > .search-field {
-  min-width: 140px;
-}
-.toolbar-end > .select {
-  min-width: 120px;
-}
-.toolbar-end > .btn {
+.toolbar-end > :is(.btn, .toolbar-acts) {
   flex: none;
 }
-/* beside the tabs, the search gives way before the row breaks, and has back what is left */
+/* how a list shows, and its main action: they go to the next line together */
+.toolbar-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+/* where the room is short the search gives way, then the filters, before the row breaks; what is left is the search's.
+   Its width is what it asks for to stand beside the tabs */
 @media (min-width: 761px) {
   .toolbar-end:has(> .search-field) {
     flex: 1 1 auto;
     justify-content: flex-end;
   }
   .toolbar-end > .search-field {
-    flex: 1 4 auto;
+    flex: 1 1 140px;
     width: 170px;
     max-width: 280px;
+  }
+  .toolbar-end > .select {
+    flex: 9 1 120px;
+    max-width: 170px;
+  }
+}
+/* the menu open and the list at its narrowest: they fill their line */
+@media (min-width: 901px) and (max-width: 1000px) {
+  .toolbar-end > .search-field {
+    max-width: none;
   }
 }
 /* no tabs' rule to stand on */
@@ -14010,8 +14022,10 @@ a.label-row-count:hover {
 }
 @media (max-width: 760px) {
   .toolbar-end {
-    flex-wrap: wrap;
     width: 100%;
+    margin-left: 0;
+  }
+  .toolbar-acts {
     margin-left: 0;
   }
   /* on a line of its own where the filters leave it no room to read what one types; the filters
@@ -15580,11 +15594,10 @@ span.ide-deleted {
   font-size: 13px;
 }
 
-/* on a phone, how they are shown and what makes one take the two ends of their line */
+/* on a phone, how they are shown stands beside the tabs where it has room */
 @media (max-width: 600px) {
-  .list-toolbar > .toolbar-end:has(> .segmented) {
+  .list-toolbar > .toolbar-end:has(> .toolbar-acts) {
     flex: 1 1 auto;
-    justify-content: space-between;
     width: auto;
   }
 }
