@@ -79,7 +79,7 @@ export function useDeploy(ctx: Ctx) {
     const back = way === "back";
     const body = (
       <>
-        <p>{t("decide.job_again")}</p>
+        {live && <p>{t("decide.job_again", { live: versionOf(live), version })}</p>}
         {said}
       </>
     );

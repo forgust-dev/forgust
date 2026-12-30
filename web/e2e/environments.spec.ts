@@ -77,7 +77,7 @@ test("what runs in production, what the next deployment brings, and the way back
     await expect(card).toHaveCount(0);
     await expect(page.locator(".detail-head")).toContainText("up to date with main");
     await expect(deployments).toHaveCount(1);
-    await expect(deployments.first()).toContainText("The first one here");
+    await expect(deployments.first()).toContainText("The first deployment here");
 
     // seven commits later the next one waits: what it brings, what breaks first, how many more and the way to all
     const titles = ["feat!: another way", "feat: its colors", "feat: its sizes", "fix: its name", "fix: its number", "docs: say so", "chore: tidy up"];
@@ -122,7 +122,7 @@ test("what runs in production, what the next deployment brings, and the way back
     // back to the first one: what goes is said before
     await deployments.nth(1).getByRole("button", { name: "Roll back to it" }).click();
     await expect(asked).toContainText(`Roll back production to ${first}?`);
-    await expect(asked).toContainText("This takes 7 commits away from production:");
+    await expect(asked).toContainText("7 commits will no longer be in production:");
     await expect(asked.locator(".change-title > a")).toHaveText(titles.slice(0, 3));
     await expect(asked.getByRole("link", { name: "And more: see all 7 commits", exact: true })).toHaveAttribute("href", all);
     await asked.getByRole("button", { name: "Cancel" }).click();
@@ -132,7 +132,7 @@ test("what runs in production, what the next deployment brings, and the way back
     // one at a time
     await expect(deployments).toHaveCount(3);
     await runner.finish(await runner.next(), "success");
-    await expect(deployments.first()).toContainText(`Rolled back from ${second()}`);
+    await expect(deployments.first()).toContainText(`A roll back from ${second()}`);
     await deployments.first().getByRole("button", { name: "went back 7 commits" }).click();
     await expect(deployments.first().locator(".change-title > a")).toHaveText(titles.slice(0, 6));
     await expect(deployments.first().getByRole("link", { name: "And more: see all 7 commits", exact: true })).toHaveAttribute("href", all);
@@ -174,7 +174,7 @@ test("the way to production: where what waits runs already, and one card that as
     await runner.finish(await runner.next(), "success");
     await expect(staging).toContainText("up to date with main");
     await expect(production).toContainText(`${sha} waits to be deployed`);
-    await expect(production).toContainText(/In staging since today \d\d:\d\d/);
+    await expect(production).toContainText(/Deployed to staging today \d\d:\d\d/);
     await production.getByRole("button", { name: "Deploy" }).click();
     await runner.finish(await runner.next(), "success");
     await expect(production).toContainText("up to date with main");

@@ -164,10 +164,11 @@ function Branch({ web, name, last }: { web: string; name: string; last: S["Commi
   );
 }
 
-/** How an environment stands: the deployment that runs or failed now, else what is there. */
+/** How an environment stands: a deployment on its way now, else what runs there, whatever failed since (which is said
+ *  beside it: what runs there still does). */
 function EnvIcon({ e, size }: { e: EnvRow; size: number }) {
   const newest = e.last_deployment;
-  const told = newest && (newest.status === "running" || newest.status === "failed") ? newest : (e.live ?? newest);
+  const told = newest?.status === "running" ? newest : (e.live ?? newest);
   return told ? (
     <span className={`row-icon st-${told.status}`}>
       <StatusIcon status={told.status} size={size} />
@@ -259,7 +260,7 @@ function Step({ web, live, d, next }: { web: string; live: Deployment; d: Deploy
   const away = commits(takes, brings ? 0 : next.breaking);
   return (
     <Link to={brings ? compareLink(web, runsAt(live), runsAt(d)) : compareLink(web, runsAt(d), runsAt(live))}>
-      {!takes ? commits(brings, next.breaking) : brings ? t("env.brings_takes", { brings: commits(brings, next.breaking), takes: away }) : t("env.takes", { commits: away })}
+      {!takes ? t("env.brings", { commits: commits(brings, next.breaking) }) : brings ? t("env.brings_takes", { brings: commits(brings, next.breaking), takes: away }) : t("env.takes", { commits: away })}
     </Link>
   );
 }
@@ -320,11 +321,12 @@ export function EnvLine({ web, main, e, onStop }: { web: string; main?: string |
           {mr && mr.state !== "opened" && <StateOf look={mrLook(mr.state)} />}
           {mr && <Link to={page}>{e.name}</Link>}
           {!mr && d && <Version web={web} main={main} d={d} />}
-          {d ? <WhenBy at={whenOf(d)} name={d.username} /> : <span>{t("env.nothing_yet")}</span>}
+          {d ? <WhenBy at={whenOf(d)} name={d.username} deployed={!!live} /> : <span>{t("env.nothing_yet")}</span>}
           <BehindFact web={web} main={main} d={live} behind={e.behind} />
           {how && (
             <Link className={`env-next ${how}`} to={page}>
-              {mr ? t(`env.its_${how}`) : <Trans t={t} i18nKey={COMING[how]} values={{ version: versionOf(newest!) }} components={{ v: <span className="nowrap" /> }} />}
+              {/* its day tells a newer one that failed from the one that runs */}
+              {mr ? (how === "failed" && live ? t("env.its_failed_when", { when: ago(whenOf(newest!)) }) : t(`env.its_${how}`)) : <Trans t={t} i18nKey={COMING[how]} values={{ version: versionOf(newest!) }} components={{ v: <span className="nowrap" /> }} />}
             </Link>
           )}
           {e.auto_stop_at && e.state === "available" && <span>{t("env.stops", { when: until(e.auto_stop_at) })}</span>}

@@ -8475,7 +8475,7 @@ button.time-part:hover {
 }
 
 /* environments: the way to production, from the default branch on, an environment a card: side by side where there is
-   room, else one under the other, what each says on one line where there is room for that (`--facts`, `--fact`) */
+   room, else one under the other, what each says on one line where there is room for that (`--facts`, `--fact`, `--open`) */
 .env-way-box {
   container: way / inline-size;
 }
@@ -8525,18 +8525,21 @@ button.time-part:hover {
   .env-way.long {
     --facts: 28% 32% minmax(0, 1fr) auto;
     --fact: auto;
+    --open: center;
   }
 }
 @container way (640px <= width < 820px) {
   .env-way.of-2 {
     --facts: 28% 32% minmax(0, 1fr) auto;
     --fact: auto;
+    --open: center;
   }
 }
 @container way (640px <= width < 1100px) {
   .env-way.of-3 {
     --facts: 28% 32% minmax(0, 1fr) auto;
     --fact: auto;
+    --open: center;
   }
 }
 @container way (min-width: 820px) {
@@ -8570,10 +8573,11 @@ button.time-part:hover {
 .env-facts > :not(header) {
   grid-column: var(--fact, 1 / -1);
 }
-/* the way to its site ends its first line */
+/* the way to its site ends the first line of its name, or the one line they all make */
 .env-facts > .btn {
   grid-row: 1;
   grid-column: -2 / -1;
+  align-self: var(--open, start);
 }
 .env-branch {
   border: 1px dashed var(--border-strong);
@@ -15617,6 +15621,9 @@ span.ide-deleted {
 }
 .reached li.not > a > .ellipsis {
   color: var(--text-muted);
+}
+.reached li > a > .tone-ok {
+  color: var(--ok);
 }
 .reached li > a > .tone-warn {
   color: var(--warn);

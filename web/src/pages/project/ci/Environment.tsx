@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Play, Radio, Square, Undo2 } from "lucide-react";
+import { ChevronDown, Play, Radio, RotateCcw, Square, Undo2 } from "lucide-react";
 import { api, type S } from "../../../api/client";
 import { useQuery, useQueryClient } from "../../../api/query";
 import { DetailHead } from "../../../components/DetailHead";
@@ -136,9 +136,11 @@ function Deployments({ ctx, e, apart }: { ctx: Ctx; e: Detail; apart?: Deployed 
     if (hash.startsWith("#deployment-")) document.getElementById(hash.slice(1))?.scrollIntoView({ block: "center" });
   }, [hash]);
   const live = e.deployments.find((d) => d.iid === e.live);
-  // the last one that waits is still to come, unless what runs came after it and did not take its place back
+  // the last one that waits is still to come, unless another one went through since: a roll back is none
   const waits = e.deployments.find((d) => d.to_start);
-  const coming = waits && (!live || waits.iid > live.iid || live.brought?.back) ? waits : undefined;
+  const went = e.deployments.filter((d) => d.status === "success");
+  const before = new Set(went.filter((d) => waits && d.iid < waits.iid).map((d) => d.sha));
+  const coming = waits && went.every((d) => d.iid < waits.iid || before.has(d.sha)) ? waits : undefined;
   const never = (d: Deployed) => (d.to_start && d !== coming) || d.status === "canceled" || d.status === "skipped";
   const list = e.deployments.filter((d) => d !== apart);
   const ran = list.filter((d) => !never(d));
@@ -255,7 +257,7 @@ function DeploymentRow({ ctx, e, d, live, before, first, named }: { ctx: Ctx; e:
           title={e.busy ? t("env.busy") : undefined}
           run={() => deploy({ env: e.name, d, live, way: d.again! })}
         >
-          <Undo2 size={13} aria-hidden /> {t(d.again === "back" ? "env.roll_back" : "env.deploy_again")}
+          {d.again === "back" ? <Undo2 size={13} aria-hidden /> : <RotateCcw size={13} aria-hidden />} {t(d.again === "back" ? "env.roll_back" : "env.deploy_again")}
         </BusyButton>
       )}
       <span className="row-time" title={moment(at)}>

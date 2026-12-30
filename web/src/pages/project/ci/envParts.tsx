@@ -82,10 +82,12 @@ export function Since({ d }: { d: Deployment }) {
   return <span title={moment(whenOf(d))}>{t("env.since", { when: dayTime(Date.parse(whenOf(d))) })}</span>;
 }
 
-/** When, and by whom. */
-export function WhenBy({ at, name }: { at: string; name?: string | null }) {
+/** When, and by whom; `deployed`, once it runs there: a review app's line has its author's face, who may be another. */
+export function WhenBy({ at, name, deployed }: { at: string; name?: string | null; deployed?: boolean }) {
   const { t } = useTranslation("ci");
-  return <span title={moment(at)}>{name ? t("env.when_by", { when: ago(at), name }) : ago(at)}</span>;
+  const when = ago(at);
+  const says = deployed ? (name ? t("env.deployed_by", { when, name }) : t("env.deployed_when", { when })) : name ? t("env.when_by", { when, name }) : when;
+  return <span title={moment(at)}>{says}</span>;
 }
 
 /** How far behind the default branch what runs there is, leading to the commits it does not have. */

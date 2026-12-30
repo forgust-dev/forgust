@@ -441,11 +441,10 @@ function DeployDemo() {
 
 /** How far three changes of the shop got: on its way, in production, then taken back from there. */
 const REACHED = ((): S["GraphReach"][] => {
-  const PLACES = ["production", "production-eu", "staging", "testing"];
-  const place = (tier: string, since?: string, not?: Partial<S["ReachEnvironment"]>): S["ReachEnvironment"] => ({ id: PLACES.indexOf(tier), name: tier, tier, here: !!since, since, ...not });
+  const place = (tier: string, since?: string, not?: Partial<S["ReachEnvironment"]>): S["ReachEnvironment"] => ({ id: ["production", "staging", "testing"].indexOf(tier), name: tier, tier, here: !!since, since, ...not });
   const change = (sha: string, at: string, ...environments: S["ReachEnvironment"][]): S["GraphReach"] => ({ branch: "main", commit: sha.padEnd(40, "0"), at, releases: true, environments });
   return [
-    change("00e687a3", "2026-12-22T09:02:00Z", place("production", undefined, { next: "to_start" }), { ...place("production"), id: 1, name: "production-eu" }, place("staging", "2026-12-22T09:20:00Z")),
+    change("00e687a3", "2026-12-22T09:02:00Z", place("production", undefined, { next: "to_start" }), { ...place("production"), id: 3, name: "production-eu" }, place("staging", "2026-12-22T09:20:00Z")),
     {
       ...change("2ec41cea", "2026-12-21T09:40:00Z", place("production", "2026-12-21T10:20:00Z"), place("staging", "2026-12-21T09:52:00Z"), place("testing", "2026-12-21T09:44:00Z")),
       release: { tag: "v1.4.0", name: "Shop 1.4", released_at: "2026-12-21T10:05:00Z" },

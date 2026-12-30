@@ -197,13 +197,14 @@ function Downloads({ r, most = Infinity }: { r: Release; most?: number }) {
 }
 const hasDownloads = (r: Release) => r.links.length > 0 || r.sources.length > 0;
 
-/** The environments a release got to, and when; then those it has still to get to, with what became of the deployment
- *  that would bring it, production last. */
-function Reached({ ctx, tag }: { ctx: Ctx; tag: string }) {
+/** The environments a release got to, and when, or since when for one that runs it now; then those it has still to get to,
+ *  with what became of the deployment that would bring it, production last. */
+function Reached({ ctx, r }: { ctx: Ctx; r: Release }) {
   const { t } = useTranslation(["code", "common"]);
   const [all, setAll] = useState(false);
-  const far = useQuery(farOf(ctx, tag)).data;
+  const far = useQuery(farOf(ctx, r.tag_name)).data;
   if (!far?.environments.length) return null;
+  const runs = new Set(r.environments.map((e) => e.id));
   const [main, others] = placesOf(far);
   const shown = all ? [...main, ...others] : main;
   const there = shown.filter((e) => e.here).sort((a, b) => (a.since ?? "").localeCompare(b.since ?? ""));
@@ -215,8 +216,10 @@ function Reached({ ctx, tag }: { ctx: Ctx; tag: string }) {
       <ul>
         {[...there, ...left].map((e) => {
           const next = e.next && NEXT[e.next];
-          const says = e.here ? e.since && dayTime(Date.parse(e.since)) : next ? t(`common:${next.says}`) : e.until ? t("common:reach.rolled_back", { when: dayTime(Date.parse(e.until)) }) : t("common:reach.not_yet");
-          const tone = e.here ? undefined : (next?.tone ?? (!next && e.until ? "warn" : undefined));
+          const since = e.since && dayTime(Date.parse(e.since));
+          const live = e.here && since && runs.has(e.id);
+          const says = live ? t("releases.live_since", { when: since }) : e.here ? since : next ? t(`common:${next.says}`) : e.until ? t("common:reach.rolled_back", { when: dayTime(Date.parse(e.until)) }) : t("common:reach.not_yet");
+          const tone = live ? "ok" : e.here ? undefined : (next?.tone ?? (!next && e.until ? "warn" : undefined));
           return (
             <li key={e.id} className={e.here ? undefined : "not"}>
               <Link to={`${ctx.web}/-/environments/${e.id}`}>
@@ -279,7 +282,7 @@ function LatestCard({ ctx, r }: { ctx: Ctx; r: Release }) {
       {(hasDownloads(r) || runs) && (
         <div className="release-latest-side">
           {hasDownloads(r) && <Downloads r={r} most={4} />}
-          {runs && <Reached ctx={ctx} tag={r.tag_name} />}
+          {runs && <Reached ctx={ctx} r={r} />}
         </div>
       )}
     </article>
@@ -425,6 +428,9 @@ function ReleaseView({ ctx, r }: { ctx: Ctx; r: S["ReleaseDetail"] }) {
   const one = useOneColumn();
   const reached = useQuery(farOf(ctx, r.tag_name)).data?.environments.length;
   const b = r.brought;
+  const [files, came] = [hasDownloads(r), !!b?.since && b.commits > 0];
+  // a guest may have nothing of these: the notes take the page
+  const side = files || !!reached || came;
   const beside = (of: S["ReleaseName"] | null | undefined, name: "older" | "newer", icon: ReactNode) =>
     of && (
       <Link className={`btn ${name}`} to={pageOf(ctx, of.tag_name)} title={of.name} aria-label={t(`releases.${name}`, { tag: of.tag_name })}>
@@ -460,7 +466,7 @@ function ReleaseView({ ctx, r }: { ctx: Ctx; r: S["ReleaseDetail"] }) {
           }
         }
       />
-      <div className={one ? "stack" : "mr-layout with-panel"}>
+      <div className={one || !side ? "stack" : "mr-layout with-panel"}>
         <div className="mr-main">
           {r.description ? (
             <article className="card release" aria-label={t("releases.named", { name: r.name })}>
@@ -471,27 +477,29 @@ function ReleaseView({ ctx, r }: { ctx: Ctx; r: S["ReleaseDetail"] }) {
           )}
           {!one && others}
         </div>
-        <aside className="mr-aside">
-          {hasDownloads(r) && (
-            <div className="side-card">
-              <Downloads r={r} />
-            </div>
-          )}
-          {!!reached && (
-            <div className="side-card">
-              <Reached ctx={ctx} tag={r.tag_name} />
-            </div>
-          )}
-          {b?.since && b.commits > 0 && (
-            <section className="side-card release-since">
-              <h3>{t("releases.since", { tag: b.since })}</h3>
-              <p>{commits(b.commits, b.breaking)}</p>
-              <Link className="btn small" to={compareLink(ctx.web, b.since, r.tag_name)}>
-                <ArrowLeftRight size={13} aria-hidden /> {t("releases.see_changes")}
-              </Link>
-            </section>
-          )}
-        </aside>
+        {side && (
+          <aside className="mr-aside">
+            {files && (
+              <div className="side-card">
+                <Downloads r={r} />
+              </div>
+            )}
+            {!!reached && (
+              <div className="side-card">
+                <Reached ctx={ctx} r={r} />
+              </div>
+            )}
+            {came && b?.since && (
+              <section className="side-card release-since">
+                <h3>{t("releases.since", { tag: b.since })}</h3>
+                <p>{commits(b.commits, b.breaking)}</p>
+                <Link className="btn small" to={compareLink(ctx.web, b.since, r.tag_name)}>
+                  <ArrowLeftRight size={13} aria-hidden /> {t("releases.see_changes")}
+                </Link>
+              </section>
+            )}
+          </aside>
+        )}
         {one && others}
       </div>
     </>
