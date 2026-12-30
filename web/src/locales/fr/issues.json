@@ -64,6 +64,7 @@
   "no_labels": "Aucun",
   "mrs": {
     "title": "Merge requests",
+    "others": "Autres merge requests",
     "closes_hint": "Fermera ce ticket une fois fusionnée",
     "mentions_hint": "Mentionne ce ticket",
     "closes": "ferme"

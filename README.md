@@ -118,6 +118,8 @@ Then open **http://localhost:8080**. To run it on a server:
 - Releases, immutable if you want (their tag and files can't change), and install commands for public projects
 
 ### 🔍 Code review
+- The open merge requests by whose turn it is: what waits for you, with the button that does it, and what the others wait for
+- On its page, the steps left before the merge, the next one open; what is new since your last visit under a line
 - Threaded line comments and one-click suggestions
 - Who pushed what, what each push changed, and all that came since your review
 - Approvals, `CODEOWNERS` and merge checks
@@ -128,7 +130,8 @@ Then open **http://localhost:8080**. To run it on a server:
 - AI review with any OpenAI-compatible endpoint: `/review`, `/describe` and `/ask`, with pr-agent's prompts
 
 ### 🗂️ Planning
-- Issues with labels, milestones and templates
+- Issues with labels, milestones and templates, by whose turn it is, or on a board that follows the work by itself: taken, in review, merged, in production
+- From an issue: take it, make its branch, open its merge request, then see how far it got
 - Milestones as a path or a calendar: what is late, what comes next, who has what is left
 - Confidential issues and internal comments
 - Mentions, to-dos and a live inbox

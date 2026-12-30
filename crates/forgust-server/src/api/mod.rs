@@ -39,6 +39,7 @@ pub mod secret_storage;
 pub mod security;
 pub mod smart_view;
 pub mod tests;
+pub mod turns;
 pub mod user;
 
 use axum::extract::{DefaultBodyLimit, Query, State};
@@ -347,9 +348,12 @@ pub fn router() -> Router<AppState> {
         // merge requests (M3)
         .route("/projects/{id}/merge_requests", get(mr::list).post(mr::create))
         .route("/projects/{id}/merge_requests_blocks", get(mr_lines::show))
+        .route("/projects/{id}/merge_requests_by_turn", get(turns::merge_requests))
         .route("/projects/{id}/merge_requests_count", get(mr::count))
         // issues and labels
         .route("/projects/{id}/issues", get(issues::list).post(issues::create))
+        .route("/projects/{id}/issues_board", get(turns::board))
+        .route("/projects/{id}/issues_by_turn", get(turns::issues))
         .route("/projects/{id}/issues/{iid}", get(issues::show).put(issues::update))
         .route("/projects/{id}/issues/{iid}/notes", get(issues::notes).post(issues::create_note))
         .route("/projects/{id}/issues/{iid}/notes/{note_id}", put(issues::edit_note).delete(issues::delete_note))

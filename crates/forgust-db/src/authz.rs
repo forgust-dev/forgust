@@ -3,6 +3,7 @@
 use sqlx::PgExecutor;
 
 use crate::Result;
+use crate::people::UserBrief;
 
 pub async fn project_level(e: impl PgExecutor<'_>, user_id: i64, project_id: i64) -> Result<Option<i16>> {
     sqlx::query_scalar!("SELECT access_level FROM project_authorizations WHERE user_id = $1 AND project_id = $2", user_id, project_id)
@@ -20,6 +21,20 @@ pub async fn at_least(e: impl PgExecutor<'_>, project_id: i64, users: &[i64], le
     )
     .fetch_all(e)
     .await
+}
+
+/// What each of these people may do on a project, an administrator all of it; bots and blocked accounts are left out.
+pub async fn levels(e: impl PgExecutor<'_>, project_id: i64, users: &[i64]) -> Result<Vec<(UserBrief, i16)>> {
+    let rows = sqlx::query!(
+        r#"SELECT u.id, u.username, u.name, CASE WHEN u.is_admin THEN 50::smallint ELSE coalesce(a.access_level, 0::smallint) END AS "level!"
+             FROM users u LEFT JOIN project_authorizations a ON a.user_id = u.id AND a.project_id = $1
+            WHERE u.id = ANY($2) AND u.state = 'active' AND u.user_type = 'human'"#,
+        project_id,
+        users
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows.into_iter().map(|r| (UserBrief { id: r.id, username: r.username, name: r.name }, r.level)).collect())
 }
 
 /// A user's level on a project, and whether its organisation (`root_id`)

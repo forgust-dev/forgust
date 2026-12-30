@@ -41,7 +41,7 @@ fn method_of(s: &str) -> MergeMethod {
     }
 }
 
-const ACTIVE: [&str; 6] = ["created", "pending", "running", "preparing", "waiting_for_resource", "scheduled"];
+pub(super) const ACTIVE: [&str; 6] = ["created", "pending", "running", "preparing", "waiting_for_resource", "scheduled"];
 
 /// What `enable` did.
 #[derive(Debug, Serialize, ToSchema)]

@@ -6,6 +6,7 @@ import { useListAddress } from "../../../components/listAddress";
 import { ErrorBox, ListHead, Q, SearchField, Spinner, useListed, useWaiting } from "../../../components/ui";
 import { useCiLive, useMapLive } from "../../../shell/live";
 import { usePref } from "../../../shell/theme";
+import { useLastVisit, useLooked } from "../../../shell/visits";
 import { RefPicker } from "../Code";
 import { CompareButton } from "../History";
 import { useLiveUpdates } from "../mrQueries";
@@ -13,7 +14,7 @@ import type { Ctx } from "../Project";
 import { useMinute } from "../ci/Status";
 import { Flow, Older } from "./Flow";
 import { askCard, OpenCard } from "./OpenCard";
-import { inHundreds, useBlocks, useGraphLive, useLanding, useLastVisit, useLine, useLooked, useMrBlocksOf, useOpen, useSignaturesOf, useStatuses, useUnfolding } from "./queries";
+import { inHundreds, useBlocks, useGraphLive, useLanding, useLine, useMrBlocksOf, useOpen, useSignaturesOf, useStatuses, useUnfolding, visitsOf } from "./queries";
 import { lineOf } from "./rows";
 
 type View = "list" | "tree";
@@ -30,7 +31,7 @@ export function BranchCommits({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   const [first] = useState(view);
   const block = params.get("block") ?? "";
 
-  const seen = useLastVisit(pid, gitRef);
+  const seen = useLastVisit(visitsOf(pid), gitRef);
   const line = useLine(ctx, gitRef, block, search, seen?.head);
   const branch = line.data?.pages[0].branch;
   const tree = view === "tree" && branch !== false;
@@ -42,7 +43,7 @@ export function BranchCommits({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   const listed = useListed(line, { search, block });
   const read = useMemo(() => line.data && lineOf(line.data.pages), [line.data]);
   const settled = !line.isFetching && !open.isFetching;
-  useLooked(pid, gitRef, branch ? read?.head : undefined);
+  useLooked(visitsOf(pid), gitRef, branch ? read?.head : undefined);
 
   const pages = useMemo(() => line.data?.pages.flatMap((p) => inHundreds(p.commits.map((c) => c.id))) ?? [], [line.data]);
   // those of the branches without a merge request, by their last hundred: a block chosen leaves out the

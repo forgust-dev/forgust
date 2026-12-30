@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Code2, Copy, GitBranch, GitMerge, HardDrive, KeyRound, LayoutDashboard, Loader2, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Archive, Ban, Bell, Check, ChevronDown, CircleCheck, CircleX, Clock, Code2, Copy, GitBranch, GitMerge, HardDrive, KeyRound, LayoutDashboard, Loader2, MessageSquare, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Choice, CreateForm } from "../components/Create";
 import { Avatar, Badge, Card, Commands, CopyCommand, CopyIcon, CopyLabel, Field, FieldGroup, ListHead, Lost, Section, Stat, StateBadge, WaysBack, type Copied, type Tone } from "../components/ui";
@@ -11,6 +11,7 @@ import { LabelChip, LabelLine } from "../components/labels";
 import { Boxes, Choices, Combobox, Menu, RowActions, Segmented, Select, Suggest } from "../components/controls";
 import { TagChips } from "../components/registry";
 import { DecideCard, Ring } from "../components/decide";
+import { PathStep } from "../components/path";
 import { Visibility, VisibilityBadge } from "../components/visibility";
 import { ProjectRow } from "./Dashboard";
 import { Lasted, StatusBadge, StatusIcon } from "./project/ci/Status";
@@ -34,6 +35,7 @@ import { readSmart } from "./project/mrSmart";
 import { Flow, Fold, type FlowProps, type OnMap } from "./project/commits/Flow";
 import { CardBody } from "./project/commits/OpenCard";
 import { ReachLine, ReachSaid } from "./project/reach";
+import { Waits } from "./project/turns";
 import type { Commit, Coming, Line } from "./project/commits/rows";
 import { ApiError, bytes, type S } from "../api/client";
 
@@ -293,16 +295,16 @@ const FLOW = (() => {
     base: left?.padEnd(40, "0"),
     base_at: iso(on(9, 9, 0)),
     commits: own.map(([id, subject, at]) => commit(id, subject, by, at)),
-    status: { approval_rules: [], blockers: [], can_leave_train: false, can_merge: true, conflicts: [], fast_forward: false, merge_trains_enabled: false, pipeline_required: true, pipeline_status: "success", pipelines: [], unresolved_threads: 0, user_can_merge: true, ...status },
+    status: { approval_rules: [], blockers: [], reasons: [], reviews_awaited: 0, can_leave_train: false, can_merge: true, conflicts: [], fast_forward: false, merge_trains_enabled: false, pipeline_required: true, pipeline_status: "success", pipelines: [], unresolved_threads: 0, user_can_merge: true, ...status },
     ...more,
   });
-  const waits = { can_merge: false, blockers: ["merge !35 first: a stack merges from the bottom up"] };
+  const waits: Partial<S["MergeStatus"]> = { can_merge: false, blockers: ["merge !35 first: a stack merges from the bottom up"], reasons: [{ kind: "after", iid: 35 }] };
   const mrs = [
     coming(35, "feat!: a mail for each order", "dave", "order-mail", [["a1c4e7f0", "feat!: a mail for each order", on(0, 10, 15)]], "13875b9a", {}),
     coming(36, "Say thanks in the mail", "dave", "thanks", [["b2d5f8a1", "Say thanks in the mail", on(0, 13, 5)]], undefined, waits, { on: 35 }),
     coming(32, "Show what is left in stock", "bob", "stock-left", [["c3e6a9b2", "Show what is left in stock", on(0, 12, 40)]], "f6f9ba4d", {}),
     coming(33, "Show when it arrives", "carol", "arrives", [["d4f7bac3", "Show when it arrives", on(0, 14, 5)], ["e5a8cbd4", "The days it takes, by carrier", on(1, 16, 0)]], "2ec41cea", { unresolved_threads: 1 }),
-    coming(34, "Wrap it as a gift", "alice", "gift-wrap", [["f6b9dce5", "A ribbon, too", on(1, 11, 30)]], undefined, { can_merge: false }, { draft: true }),
+    coming(34, "Wrap it as a gift", "alice", "gift-wrap", [["f6b9dce5", "A ribbon, too", on(1, 11, 30)]], undefined, { can_merge: false, reasons: [{ kind: "draft" }] }, { draft: true }),
   ];
   const branch = { name: "dark-mail", commits: [commit("a7caedf6", "Try the mail in the dark", "alice", on(0, 15, 2))], base: broke.id, base_at: iso(on(0, 14, 20)) };
   const ran = (c: Commit, status: string, pipeline_iid: number): [string, S["CommitStatus"]] => [c.id, { sha: c.id, status, pipeline_iid, pipelines: [], on_ref: { status, pipeline_iid } }];
@@ -395,10 +397,10 @@ function DeployDemo() {
 
 /** How far three changes of the shop got: on its way, in production, then taken back from there. */
 const REACHED = ((): S["GraphReach"][] => {
-  const place = (tier: string, since?: string, not?: Partial<S["ReachEnvironment"]>): S["ReachEnvironment"] => ({ id: tier.length, name: tier, tier, here: !!since, since, ...not });
+  const place = (tier: string, since?: string, not?: Partial<S["ReachEnvironment"]>): S["ReachEnvironment"] => ({ id: ["production", "staging", "testing"].indexOf(tier), name: tier, tier, here: !!since, since, ...not });
   const change = (sha: string, at: string, ...environments: S["ReachEnvironment"][]): S["GraphReach"] => ({ branch: "main", commit: sha.padEnd(40, "0"), at, releases: true, environments });
   return [
-    change("00e687a3", "2026-12-22T09:02:00Z", place("production", undefined, { next: "to_start" }), { ...place("production"), id: 1, name: "production-eu" }, place("staging", "2026-12-22T09:20:00Z")),
+    change("00e687a3", "2026-12-22T09:02:00Z", place("production", undefined, { next: "to_start" }), { ...place("production"), id: 3, name: "production-eu" }, place("staging", "2026-12-22T09:20:00Z")),
     {
       ...change("2ec41cea", "2026-12-21T09:40:00Z", place("production", "2026-12-21T10:20:00Z"), place("staging", "2026-12-21T09:52:00Z"), place("testing", "2026-12-21T09:44:00Z")),
       release: { tag: "v1.4.0", name: "Shop 1.4", released_at: "2026-12-21T10:05:00Z" },
@@ -420,6 +422,103 @@ function ReachDemo() {
           <ReachSaid web="#ui" reach={r} />
         </div>
       ))}
+    </div>
+  );
+}
+
+/** What a merge request may wait for: a pill for a state among others, grey words for what is only not done yet. */
+const TURNS: S["Turn"][] = [
+  { step: "ready" as const },
+  { step: "ready" as const, whose: [{ id: 2, username: "bob", name: "Bob Nguyen" }] },
+  { step: "changes" as const, people: [{ id: 2, username: "bob", name: "Bob Nguyen" }] },
+  { step: "conflicts" as const },
+  { step: "failed" as const },
+  { step: "running" as const },
+  { step: "draft" as const },
+  { step: "review" as const, whose: [{ id: 3, username: "carol", name: "Carol Diaz" }] },
+  { step: "reviewer" as const },
+  { step: "after" as const, after: 5 },
+].map((t) => ({ yours: false, whose: [], people: [], count: 1, auto: false, ...t }));
+
+/** What is left before a merge request merges, before an issue is in production; then the lists' own words, a discussion
+ *  that is over, and where what is new starts. */
+function StepsDemo() {
+  const edit = (
+    <button type="button" className="link-btn small">
+      <Pencil size={13} aria-hidden /> Edit
+    </button>
+  );
+  return (
+    <div className="ui-kit-rows">
+      <div className="ui-kit-reach">
+        <section className="mr-card ready-card path-card">
+          <div className="readiness-head">
+            <Ring done={2} total={4} title="2 of 4 checks pass" />
+            <div className="grow">
+              <h2 className="mr-card-title">Waiting for your review</h2>
+              <p className="readiness-sub">2 steps left before the merge</p>
+            </div>
+          </div>
+          <ol className="path">
+            <PathStep st="done" name="Pipeline #62 passed" />
+            <PathStep st="bad" name="Conflicts with main" fold={{ says: "2 files", of: <span className="small">web/src/Cart.tsx, web/src/Stock.tsx</span> }} />
+            <PathStep st="now" current name="Review" fold={{ says: "0/1", name: "Reviewers", of: <span className="small">Bob was asked 2 hours ago</span> }}>
+              <div className="path-acts">
+                <button type="button" className="btn run">
+                  Review the changes
+                </button>
+                <button type="button" className="btn">
+                  Approve
+                </button>
+              </div>
+            </PathStep>
+            <PathStep st="todo" name="Merge into main" />
+          </ol>
+        </section>
+        <section className="mr-card path-card">
+          <h2 className="mr-card-title">In progress</h2>
+          <p className="path-sub">Opened by alice 2 days ago</p>
+          <ol className="path">
+            <PathStep
+              st="done"
+              name={
+                <span className="path-who">
+                  <Avatar name="Carol Diaz" username="carol" />
+                  <span>Carol Diaz is on it</span>
+                </span>
+              }
+              aside={edit}
+            />
+            <PathStep st="now" current name="No merge request yet">
+              <div className="path-acts">
+                <button type="button" className="btn small">
+                  <GitBranch size={13} aria-hidden /> Create a branch
+                </button>
+              </div>
+            </PathStep>
+            <PathStep st="run" name="staging" aside={<span className="reach-when tone-info">deploying</span>} />
+            <PathStep st="todo" name="production" aside={<span className="reach-when">not yet</span>} />
+          </ol>
+        </section>
+      </div>
+      <div className="ui-kit-row">
+        {TURNS.map((turn, n) => (
+          <Waits key={n} turn={turn} />
+        ))}
+      </div>
+      <div>
+        <button type="button" className="thread-line" aria-expanded={false}>
+          <Check size={14} className="ic-ok" aria-hidden />
+          <Avatar name="Bob Nguyen" username="bob" />
+          <span className="ellipsis grow">Should a code that expired say so?</span>
+          <span className="mono faint thread-at">cart.py:42</span>
+          <span className="thread-count">
+            <MessageSquare size={13} aria-hidden /> 3
+          </span>
+          <ChevronDown size={14} aria-hidden />
+        </button>
+        <div className="tl-new">2 updates since your last visit</div>
+      </div>
     </div>
   );
 }
@@ -865,7 +964,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break, deletes or leaves no map, green comes, red goes, grey is fine. Over the Smart View it is one sentence (MrSays), whose chips say the same by their edge and choose their block. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care). One that is broken now says by what, the same everywhere (project/broken.tsx): on the pipeline and the job that broke it, with who to ask (BrokenCard, its logo in a tile, BlockTile); across the card that is about it, in a band (BrokenBand). Elsewhere, a line where it helps: in the list of merge requests (SmartLine), in a diff, under what a file other blocks use loses (StillRead), at the end of a finding (BlockName and BlockFaces); beside the files, what a folder is (FolderCard). The main parts (project/parts.tsx), the biggest parts of the default branch: on the Smart View's first tab a card each (PartCard), who knows it on its edge, what goes on with it across its bottom, the loudest first (broken in red with who to ask, what a change may break in amber, who is changing it); on the Overview, in the code's card a click away from the root's files (CodeGlance, Files | Main parts, kept per browser), a row each (PartRows), what is broken across and first.">
+      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break, deletes or leaves no map, green comes, red goes, grey is fine. Over the Smart View it is one sentence (MrSays), whose chips say the same by their edge and choose their block. When a check sees nothing but the Smart View does, the ring of its steps is whole and amber (Ring, care). One that is broken now says by what, the same everywhere (project/broken.tsx): on the pipeline and the job that broke it, with who to ask (BrokenCard, its logo in a tile, BlockTile); across the card that is about it, in a band (BrokenBand). Elsewhere, a line where it helps: in the list of merge requests (SmartLine), in a diff, under what a file other blocks use loses (StillRead), at the end of a finding (BlockName and BlockFaces); beside the files, what a folder is (FolderCard). The main parts (project/parts.tsx), the biggest parts of the default branch: on the Smart View's first tab a card each (PartCard), who knows it on its edge, what goes on with it across its bottom, the loudest first (broken in red with who to ask, what a change may break in amber, who is changing it); on the Overview, in the code's card a click away from the root's files (CodeGlance, Files | Main parts, kept per browser), a row each (PartRows), what is broken across and first.">
         <div className="ui-kit-rows">
           <div className="ui-kit-row">
             <BlockName b={SHOP_API} to="#ui" />
@@ -962,8 +1061,12 @@ export function UiKit() {
         <DeployDemo />
       </Section>
 
-      <Section title="How far a change got" description="Down the card of a merged one (ReachLine): the branch that took it, then its release and the environments that have it, each with its day and time; dashed, those it has still to get to, closer to production than where it is: not yet, or in its tone what became of the deployment that would bring it, or when it was rolled back. Four environments, else production and staging, and the others in a fold that says how many have it. Elsewhere the one thing to say of it, in a sentence (ReachOf): a commit's facts, an issue under the merge request that closed it.">
+      <Section title="How far a change got" description="Down the card of a merged one, a step each (ReachLine): the branch that took it, then its release and the environments that have it, done, with their day and time; then, those it has still to get to, closer to production than where it is: not yet, or in its tone what became of the deployment that would bring it, or when it was rolled back. Four environments, else production and staging, and the others in a fold that says how many have it. Elsewhere the one thing to say of it, in a sentence (ReachOf): a commit's facts, an issue under the merge request that closed it.">
         <ReachDemo />
+      </Section>
+
+      <Section title="What is left, and whose turn it is" description="Down the card of a merge request (dark) and of an issue (light), a step a line (PathStep): done, green; the next one, open, with its buttons, amber for whoever does it, a clock when somebody else does; red what is in the way; an empty circle what comes later, a dashed one what nobody asks for. One step alone is open; its button is white for whoever's turn it is, an outline for the others, to whom the line under the title says whose it is; what another holds is behind a button that says how it stands (0/1, 2 files). In a list, whoever does what comes next has its button, the others what it waits for (Waits): a pill for a state, grey words for what is only not done yet, or for who has to do it. A discussion that is over takes a line, which opens it; an orange line says where what is new since the last visit starts.">
+        <StepsDemo />
       </Section>
 
       <Section title="Charts" description="Numbers over time (components/charts.tsx, drawn by Recharts): columns for counts, side by side, or stacked when they are the parts of a whole (pipelines by outcome); a line for durations and percentages, washed when it is alone; a grey bar per part for a breakdown in its own order, dots on a time line for moments. A series takes the tone of what it counts (opened green, merged violet, closed grey); its legend is round 8 px dots; the axis' values are round; a step's values show in one tip on hover, on a tap, or with the arrow keys. No hex colors, no motion.">

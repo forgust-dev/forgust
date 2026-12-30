@@ -64,6 +64,7 @@
   "no_labels": "None",
   "mrs": {
     "title": "Merge requests",
+    "others": "Other merge requests",
     "closes_hint": "Closes this issue when it merges",
     "mentions_hint": "Mentions this issue",
     "closes": "closes"

@@ -118,7 +118,7 @@ test("Back: a page in memory still is there at once, another arrives whole as fr
     await expect(title).toHaveCount(0);
 
     // a reload forgets it: the page left stays until the list is here
-    await page.route(/\/issues\?/, async (route) => {
+    await page.route(/\/issues_by_turn\?/, async (route) => {
       await new Promise((ok) => setTimeout(ok, 100));
       await route.continue();
     });
@@ -301,7 +301,7 @@ test("while a page is on its way: a double click goes there once, a search that 
       // the next page's code takes its time: meanwhile this one's answer comes, and Ctrl+K searches
       let come = () => {};
       const answer = new Promise<void>((ok) => (come = ok));
-      await page.route(/\/issues\?/, async (route) => {
+      await page.route(/\/issues_by_turn\?/, async (route) => {
         await answer;
         await route.continue();
       });
@@ -310,7 +310,7 @@ test("while a page is on its way: a double click goes there once, a search that 
       await page.route(/\/assets\/.*\.js$/, () => {});
       await page.locator(".sidebar").getByRole("link", { name: "Analytics" }).click();
       await at(page, `${web}/-/analytics`);
-      const came = page.waitForResponse(/\/issues\?/);
+      const came = page.waitForResponse(/\/issues_by_turn\?/);
       come();
       await came;
       await page.keyboard.press("Control+k");
@@ -459,7 +459,7 @@ test("without a network: a server on this very machine is still asked, one that 
     await page.evaluate(() => window.dispatchEvent(new Event("offline")));
     await byMenu(page, "Issues");
     await expect(page.locator(".issue-row")).toHaveText(/The cart forgets/);
-    await page.route(/\/issues\?/, (route) => route.abort());
+    await page.route(/\/issues_by_turn\?/, (route) => route.abort());
     await page.reload();
     await expect(page.locator("main .alert.error")).toHaveText("The server could not be reached. Check your connection.", { timeout: 10_000 });
   } finally {

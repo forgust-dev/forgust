@@ -19,7 +19,7 @@ async function opened({ git, commit, api, project }: Fresh, name: string, files:
 }
 
 const box = (page: Page) => page.locator(".ready-card");
-const clash = (page: Page) => box(page).locator(".checks li.warn");
+const clash = (page: Page) => box(page).locator(".path-notes li");
 
 test("a merge request says which others its merge puts in conflict, to whoever can merge it", async ({ page, browser }) => {
   test.slow();
@@ -85,7 +85,8 @@ test("a merged one says how far it got, and so do its commit and the issue it cl
     await runner.finish(await runner.next(), "success");
     return id;
   };
-  const line = page.locator(".mr-card .reach li");
+  // a step for each place, how it stands said before its name
+  const line = page.locator(".mr-card .path-line");
   const now = /today \d\d:\d\d$/;
   try {
     // what runs before it
@@ -100,17 +101,23 @@ test("a merged one says how far it got, and so do its commit and the issue it cl
 
     // the branch took it: the rest is to come, and comes by itself
     await page.goto(`${web}/-/merge_requests/${iid}`);
-    await expect(line).toHaveText([new RegExp(`^main${sha.slice(0, 8)}${now.source}`), "stagingwaits to be started", "productionwaits to be started"]);
+    const awaited = (place: string) => `Waited for: ${place}waits to be started`;
+    await expect(line).toHaveText([new RegExp(`^Done: main${sha.slice(0, 8)}${now.source}`), awaited("staging"), awaited("production")]);
     await deployed(sha, "staging");
-    await expect(line).toHaveText([/^main/, new RegExp(`^staging${now.source}`), "productionwaits to be started"]);
-    await expect(line.last()).toHaveClass("not tone-warn");
+    await expect(line).toHaveText([/^Done: main/, new RegExp(`^Done: staging${now.source}`), awaited("production")]);
+    await expect(line.last().getByRole("link", { name: "waits to be started" })).toHaveClass(/tone-warn/);
 
-    // whoever waits for it reads as much on the issue, and on the commit
+    // whoever waits for it reads as much on the issue: where it is, then its stops after who had it
     await page.goto(`${web}/-/issues/${issue}`);
-    const says = page.locator(".reach-says");
-    await expect(says).toHaveText("In staging, not in production yet");
+    const card = page.getByRole("region", { name: "How far it got" });
+    const stops = card.locator(".path-step .path-line");
+    await expect(card.getByRole("heading")).toHaveText("In staging");
+    await expect(card).toContainText("Not in production yet");
+    await expect(stops).toHaveText([/You were on it/, new RegExp(`In hello!${iid}$`), /^Done: main/, new RegExp(`^Done: staging${now.source}`), awaited("production")]);
     await deployed(sha, "production");
+    // and on the commit, in a sentence
     await page.goto(`${web}/-/commit/${sha}`);
+    const says = page.locator(".reach-says");
     await expect(says).toHaveText(/^In production since today \d\d:\d\d$/);
 
     // production goes back to what ran before it; the release has it all the same
@@ -118,10 +125,13 @@ test("a merged one says how far it got, and so do its commit and the issue it cl
     await runner.finish(await runner.next(), "success");
     await api("post", `/projects/${project.id}/releases`, { tag_name: "v1", ref: "main", name: "One" });
     await page.goto(`${web}/-/merge_requests/${iid}`);
-    await expect(line).toHaveText([/^main/, /^staging/, /^v1today/, /^productionrolled back today \d\d:\d\d$/]);
+    await expect(line).toHaveText([/^Done: main/, /^Done: staging/, /^Done: v1today/, /^Not done yet: productionrolled back today \d\d:\d\d$/]);
     await line.last().getByRole("link", { name: "rolled back" }).click();
     await expect(page).toHaveURL(/\/-\/environments\/\d+$/);
     await page.goto(`${web}/-/issues/${issue}`);
+    await expect(card.getByRole("heading")).toHaveText("In staging");
+    await expect(card).toContainText(/No longer in production since today \d\d:\d\d/);
+    await page.goto(`${web}/-/commit/${sha}`);
     await expect(says).toHaveText(/^In staging, no longer in production since today \d\d:\d\d$/);
   } finally {
     runner.close();

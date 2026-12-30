@@ -230,17 +230,18 @@ export const useToast = () => useContext(Ctx);
 
 /**
  * Run an action with its outcome in a toast (`done`: a function when only the answer
- * tells what was done), then `refresh` (after a success;
+ * tells what was done; none where what was clicked shows it, a name ticked in a list that
+ * stays open: the toast would cover the next one on a phone), then `refresh` (after a success;
  * with `always`, after a failure too: what failed may have changed things).
  * Resolves to whether it worked.
  */
 export function useAct(refresh: () => void, opts: { always?: boolean } = {}) {
   const toast = useToast();
-  return async (f: () => Promise<unknown>, done: string | (() => string)): Promise<boolean> => {
+  return async (f: () => Promise<unknown>, done?: string | (() => string)): Promise<boolean> => {
     let worked = false;
     try {
       await f();
-      toast.ok(typeof done === "string" ? done : done());
+      if (done) toast.ok(typeof done === "string" ? done : done());
       worked = true;
     } catch (e) {
       toast.error(e);

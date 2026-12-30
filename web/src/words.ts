@@ -96,6 +96,9 @@ export const nextTime = (at: number, now = Date.now()) =>
 /** Several things named in a row: "a, b and c". */
 export const listed = (xs: string[]) => (xs.length < 2 ? xs.join("") : i18next.t("and", { list: xs.slice(0, -1).join(", "), last: xs.at(-1) }));
 
+/** One of two: "a or b". */
+export const either = (a: string, b?: string) => (b ? i18next.t("or", { a, b }) : a);
+
 /** A date and its time, whole: what a relative one says on hover. */
 export const moment = (ts: string) => new Date(ts).toLocaleString(locale());
 
