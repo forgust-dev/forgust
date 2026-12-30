@@ -151,6 +151,29 @@ test("what runs in production, what the next deployment brings, and the way back
     await weeks.getByRole("link", { name: new RegExp(`^${first}, since`) }).click();
     await expect(page).toHaveURL(/#deployment-3$/);
     await expect(deployments.first()).toHaveClass(/named/);
+
+    // one that waits is still to come while what ran before it comes back
+    const came = second();
+    commit("feat: a third way", { "way.txt": "third" });
+    git("push", "-q", "origin", "main");
+    const third = deployments.filter({ hasText: second() });
+    await expect(card).toContainText(`Deploy ${second()} to production`);
+    await deployments.getByRole("button", { name: "Deploy it again" }).click();
+    await asked.getByRole("button", { name: `Deploy ${came} again` }).click();
+    await runner.finish(await runner.next(), "success");
+    await expect(deployments.first()).toContainText(came);
+    await expect(third).toContainText("waits to be deployed");
+    await expect(third.getByRole("button", { name: "Deploy", exact: true })).toBeVisible();
+    // another one went through since: it never ran
+    commit("feat: a fourth way", { "way.txt": "fourth" });
+    git("push", "-q", "origin", "main");
+    await expect(card).toContainText(`Deploy ${second()} to production`);
+    await card.getByRole("button", { name: "Deploy" }).click();
+    await runner.finish(await runner.next(), "success");
+    await expect(card).toHaveCount(0);
+    await expect(third).toHaveCount(0);
+    await page.getByRole("button", { name: "1 other that never ran" }).click();
+    await expect(third).toContainText("waits to be deployed");
   } finally {
     runner.close();
     await remove();
