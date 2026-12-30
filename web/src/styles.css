@@ -13797,7 +13797,8 @@ a.label-chip:hover {
     justify-content: flex-end;
   }
   .toolbar-end > .search-field:has(+ .segmented) {
-    flex: 1 4 170px;
+    flex: 1 4 auto;
+    width: 170px;
     max-width: 280px;
   }
 }
