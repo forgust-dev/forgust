@@ -13,13 +13,13 @@ use anyhow::{Context, Result};
 use forgust_runner_protocol::auth::{NONCE_LEN, normalize_url};
 use forgust_runner_protocol::job::JobId;
 use forgust_runner_protocol::message::{
-    ExecutorInfo, ExecutorKind, Finished, Hello, HostUsage, Platform, RefuseReason, ResumeAction, ResumeJob, Welcome,
+    ExecutorInfo, ExecutorKind, FailureReason, Finished, Hello, HostUsage, Platform, RefuseReason, ResumeAction, ResumeJob, Welcome,
 };
 use forgust_runner_protocol::{CONNECT_PATH, PROTOCOL_VERSION, RunnerMsg, ServerMsg, frame};
 use futures::future::FusedFuture;
 use futures::{FutureExt as _, SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use tokio::sync::{mpsc, watch};
 
@@ -565,10 +565,16 @@ async fn session(
                                 tx.send(send(RunnerMsg::Accept { job: id })).await.context("accepting a job")?;
                                 let (cancel, cancelled) = watch::channel(false);
                                 let log = Log::new(id, jobs.tx.clone());
+                                let said = log.clone();
                                 let run = executor.run(*job, log, Cancel(cancelled));
                                 let done = jobs.tx.clone();
                                 tokio::spawn(async move {
-                                    let result = run.await;
+                                    // in a task of its own: after a panic, its slot is still given back
+                                    let result = tokio::spawn(run).await.unwrap_or_else(|e| {
+                                        error!(job = %id, error = %e, "running a job");
+                                        said.line("the runner failed while it ran this job: its own log says more");
+                                        JobResult::failed(FailureReason::RunnerSystemFailure, None)
+                                    });
                                     let _ = done.send(JobEvent::Freed(id, result));
                                 });
                                 jobs.holding.insert(id, Holding { cancel: cancel.clone(), executor: at, slot: true });

@@ -56,6 +56,11 @@ ipnet = { version = "2", features = ["serde"] }
 [patch.crates-io]
 syntect = { git = "https://github.com/trishume/syntect", rev = "8e5b9a72db01a99037efde3e8852e217947d929d" }
 
+# a number that overflows stops what it was for (a request, a job) rather than being wrong: no cost measured
+# on the server's pages, 3 to 5 % on gzip
+[profile.release]
+overflow-checks = true
+
 [profile.dev]
 debug = "line-tables-only"
 
