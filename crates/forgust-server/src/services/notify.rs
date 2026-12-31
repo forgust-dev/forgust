@@ -43,7 +43,8 @@ pub trait Mailer: Send + Sync + 'static {
     }
 }
 
-/// SMTP via lettre: `smtp://user:pass@host:587` (STARTTLS) or `smtps://…` (TLS).
+/// SMTP via lettre: `smtp://user:pass@host:587?tls=required` (STARTTLS) or `smtps://…` (TLS).
+/// Without `tls`, `smtp://` is in clear.
 pub struct SmtpMailer {
     transport: AsyncSmtpTransport<Tokio1Executor>,
     from: Mailbox,

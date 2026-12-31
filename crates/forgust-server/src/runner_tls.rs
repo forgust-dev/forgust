@@ -110,9 +110,8 @@ impl Authority {
         let issuer = Issuer::from_ca_cert_der(&self.cert, KeyPair::from_pem(&self.key_pem)?)?;
         let cert = params.signed_by(&key, &issuer)?;
         let key = PrivateKeyDer::try_from(key.serialize_der()).map_err(|e| anyhow::anyhow!("{e}"))?;
-        // the provider is named: the workspace has two, and no default. Its
-        // key exchanges start with X25519MLKEM768; the classical ones stay for
-        // the git and curl of jobs' images (a runner takes no other than the first).
+        // its key exchanges start with X25519MLKEM768; the classical ones stay for
+        // the git and curl of jobs' images (a runner takes no other than the first)
         let mut cfg = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .with_protocol_versions(&[&rustls::version::TLS13])?
             .with_no_client_auth()
