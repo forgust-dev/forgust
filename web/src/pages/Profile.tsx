@@ -277,6 +277,7 @@ const KEY_USAGES = ["auth_and_signing", "auth", "signing"] as const satisfies re
 /** Where ssh-keygen puts a public key of this type (`ssh-rsa AAAA…` → `~/.ssh/id_rsa.pub`). */
 const KEY_FILES: Record<string, string> = {
   "ssh-ed25519": "id_ed25519",
+  "ssh-mldsa44-ed25519": "id_mldsa44_ed25519",
   "ssh-rsa": "id_rsa",
   "ecdsa-sha2-nistp256": "id_ecdsa",
   "ecdsa-sha2-nistp384": "id_ecdsa",

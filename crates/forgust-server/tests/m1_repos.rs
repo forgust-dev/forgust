@@ -647,6 +647,65 @@ async fn ssh_host_keys_old_and_post_quantum(pool: sqlx::PgPool) {
     }
 }
 
+/// A post-quantum key (ML-DSA-44 with Ed25519) signs its owner in and signs commits, made by
+/// the crates Forgust uses and, where it knows the type, by OpenSSH.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn post_quantum_keys_sign_in_and_sign_commits(pool: sqlx::PgPool) {
+    use russh::keys::ssh_key::{HashAlg, LineEnding};
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let project = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await["id"].as_i64().unwrap();
+    let work = srv.work_dir("post-quantum");
+    let key = russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::MlDsa44Ed25519).unwrap();
+    let key_path = work.join("id_mldsa44_ed25519");
+    key.write_openssh_file(&key_path, LineEnding::LF).unwrap();
+    owner.ok_post("/api/v1/user/keys", json!({ "title": "laptop", "key": key.public_key().to_openssh().unwrap() })).await;
+
+    let host = russh::keys::PrivateKey::read_openssh_file(srv.state.cfg.server.data_dir.join("ssh_host_ed25519_key")).unwrap();
+    let mut config = russh::client::Config::default();
+    config.preferred.key = vec![russh::keys::Algorithm::Ed25519].into();
+    let mut c = russh::client::connect(config.into(), ("127.0.0.1", srv.ssh_port), OnlyHost(host.public_key().clone())).await.unwrap();
+    let signer = russh::keys::PrivateKeyWithHashAlg::new(key.clone().into(), None);
+    assert!(c.authenticate_publickey("git", signer).await.unwrap().success());
+
+    let repo = work.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    seed_repo(&repo).await;
+    let who = [
+        ("GIT_AUTHOR_NAME", "Alice"),
+        ("GIT_AUTHOR_EMAIL", "alice@example.com"),
+        ("GIT_COMMITTER_NAME", "Alice"),
+        ("GIT_COMMITTER_EMAIL", "alice@example.com"),
+    ];
+    let verified = async |what: &str| {
+        must(git(&repo, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+        let sha = must(git(&repo, &["rev-parse", "HEAD"]).await);
+        let v = owner.ok_get(&format!("/api/v1/projects/{project}/repository/commits/{sha}/signature")).await;
+        assert_eq!((v["verification_status"].as_str(), v["signer"].as_str()), (Some("verified"), Some("alice")), "{what}: {v}");
+    };
+    // a commit, then the same one with its signature, as git writes it: after the headers
+    must(git_env(&repo, &["commit", "-q", "--allow-empty", "-m", "signed"], &who).await);
+    let commit = std::process::Command::new("git").current_dir(&repo).args(["cat-file", "commit", "HEAD"]).output().unwrap().stdout;
+    let sig = key.sign("git", HashAlg::Sha512, &commit).unwrap().to_pem(LineEnding::LF).unwrap();
+    let signed = String::from_utf8(commit).unwrap().replacen("\n\n", &format!("\ngpgsig {}\n\n", sig.trim().replace('\n', "\n ")), 1);
+    let file = work.join("commit");
+    std::fs::write(&file, signed).unwrap();
+    let sha = must(git(&repo, &["hash-object", "-t", "commit", "-w", file.to_str().unwrap()]).await);
+    must(git(&repo, &["reset", "-q", "--hard", &sha]).await);
+    verified("the crates").await;
+
+    if !ssh_knows("key", "ssh-mldsa44-ed25519") {
+        eprintln!("skipping OpenSSH: this one does not know the post-quantum keys");
+        return;
+    }
+    let ssh = format!("ssh -i {} -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", key_path.display());
+    let url = format!("ssh://git@127.0.0.1:{}/alice/app.git", srv.ssh_port);
+    must(git_env(&work, &["ls-remote", &url], &[("GIT_SSH_COMMAND", ssh.as_str())]).await);
+    let signing = format!("user.signingkey={}", key_path.display());
+    must(git_env(&repo, &["-c", "gpg.format=ssh", "-c", &signing, "commit", "-q", "--allow-empty", "-S", "-m", "by OpenSSH"], &who).await);
+    verified("OpenSSH").await;
+}
+
 /// Whether the local ssh client knows `name` (`ssh -Q <what>`).
 fn ssh_knows(what: &str, name: &str) -> bool {
     std::process::Command::new("ssh")
