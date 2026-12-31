@@ -1291,11 +1291,11 @@ pub async fn highlight_diff(state: &AppState, project_id: i64, diff: &mut forgus
         .collect();
     let sides: Vec<_> = futures::stream::iter(wanted).buffered(8).collect().await;
     for (i, old, new) in sides {
-        let f = &mut diff.files[i];
+        let Some(f) = diff.files.get_mut(i) else { continue };
         for h in f.hunks.iter_mut() {
             for l in h.lines.iter_mut() {
                 let pick = |lines: &Option<std::sync::Arc<Vec<String>>>, n: Option<u32>| {
-                    lines.as_ref().zip(n).and_then(|(ls, n)| ls.get(n as usize - 1).cloned())
+                    lines.as_ref().zip(n).and_then(|(ls, n)| ls.get((n as usize).checked_sub(1)?).cloned())
                 };
                 l.html = match l.kind {
                     forgust_storage::DiffLineKind::Del => pick(&old, l.old),

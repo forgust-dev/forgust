@@ -7,6 +7,18 @@
 //! requested page of files, parsed into hunks and lines.
 
 #![forbid(unsafe_code)]
+// whoever pushes writes what is read here
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::arithmetic_side_effects,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 
 #[derive(Debug, Clone)]
 pub struct DiffOptions {
@@ -131,33 +143,31 @@ pub fn parse_numstat_z(out: &[u8]) -> Vec<FileStat> {
 /// Undo git's C-style quoting of paths (`"a/caf\303\251"`).
 fn unquote(s: &str) -> String {
     let s = s.trim_end_matches('\t');
-    if !(s.starts_with('"') && s.ends_with('"') && s.len() >= 2) {
-        return s.to_string();
-    }
-    let inner = &s.as_bytes()[1..s.len() - 1];
+    let Some(inner) = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else { return s.to_string() };
     let mut out = Vec::with_capacity(inner.len());
-    let mut i = 0;
-    while i < inner.len() {
-        if inner[i] == b'\\' && i + 1 < inner.len() {
-            let c = inner[i + 1];
-            match c {
-                b'n' => out.push(b'\n'),
-                b't' => out.push(b'\t'),
-                b'"' => out.push(b'"'),
-                b'\\' => out.push(b'\\'),
-                b'0'..=b'7' if i + 3 < inner.len() + 1 => {
-                    let oct = std::str::from_utf8(&inner[i + 1..(i + 4).min(inner.len())]).unwrap_or("0");
-                    out.push(u8::from_str_radix(oct, 8).unwrap_or(b'?'));
-                    i += 4;
-                    continue;
-                }
-                other => out.push(other),
+    let mut rest = inner.as_bytes();
+    loop {
+        rest = match rest {
+            [] => break,
+            // a byte, as git writes it: three octal digits
+            [b'\\', a @ b'0'..=b'7', b, c, tail @ ..] => {
+                let byte = std::str::from_utf8(&[*a, *b, *c]).ok().and_then(|oct| u8::from_str_radix(oct, 8).ok());
+                out.push(byte.unwrap_or(b'?'));
+                tail
             }
-            i += 2;
-        } else {
-            out.push(inner[i]);
-            i += 1;
-        }
+            [b'\\', c, tail @ ..] => {
+                out.push(match c {
+                    b'n' => b'\n',
+                    b't' => b'\t',
+                    other => *other,
+                });
+                tail
+            }
+            [c, tail @ ..] => {
+                out.push(*c);
+                tail
+            }
+        };
     }
     String::from_utf8_lossy_owned(out)
 }
@@ -200,8 +210,8 @@ pub fn parse_unified_diff(text: &str, max_lines_per_file: usize) -> Vec<DiffFile
             line_count = 0;
             in_hunks = false;
             // best effort; exact paths come from ---/+++ or rename lines
-            let (a, b) = match rest.find(" b/") {
-                Some(i) if !rest.starts_with('"') => (rest[..i].to_string(), rest[i + 1..].to_string()),
+            let (a, b) = match rest.split_once(" b/") {
+                Some((a, b)) if !rest.starts_with('"') => (a.to_string(), format!("b/{b}")),
                 _ => {
                     let mut parts = rest.splitn(2, "\" \"");
                     (parts.next().unwrap_or("").to_string() + "\"", "\"".to_string() + parts.next().unwrap_or(""))
@@ -260,8 +270,7 @@ pub fn parse_unified_diff(text: &str, max_lines_per_file: usize) -> Vec<DiffFile
         if let Some(rest) = line.strip_prefix("@@ ") {
             in_hunks = true;
             // @@ -a,b +c,d @@ section
-            let end = rest.find(" @@").unwrap_or(rest.len());
-            let ranges = &rest[..end];
+            let ranges = rest.split_once(" @@").map_or(rest, |(ranges, _)| ranges);
             let mut it = ranges.split(' ');
             let (os, ol) = parse_range(it.next().unwrap_or("-0").trim_start_matches('-'));
             let (ns, nl) = parse_range(it.next().unwrap_or("+0").trim_start_matches('+'));
@@ -279,32 +288,29 @@ pub fn parse_unified_diff(text: &str, max_lines_per_file: usize) -> Vec<DiffFile
             }
             continue;
         }
-        let (kind, text) = match line.as_bytes().first() {
-            Some(b'+') => (DiffLineKind::Add, &line[1..]),
-            Some(b'-') => (DiffLineKind::Del, &line[1..]),
-            Some(b' ') => (DiffLineKind::Context, &line[1..]),
-            Some(b'\\') => (DiffLineKind::NoNewline, line),
+        let mut chars = line.chars();
+        let (kind, text) = match chars.next() {
+            Some('+') => (DiffLineKind::Add, chars.as_str()),
+            Some('-') => (DiffLineKind::Del, chars.as_str()),
+            Some(' ') => (DiffLineKind::Context, chars.as_str()),
+            Some('\\') => (DiffLineKind::NoNewline, line),
             _ => continue,
         };
         let (o, n) = match kind {
             DiffLineKind::Add => {
-                f.additions += 1;
-                new_no += 1;
-                (None, Some(new_no - 1))
+                f.additions = f.additions.saturating_add(1);
+                (None, Some(new_no))
             }
             DiffLineKind::Del => {
-                f.deletions += 1;
-                old_no += 1;
-                (Some(old_no - 1), None)
+                f.deletions = f.deletions.saturating_add(1);
+                (Some(old_no), None)
             }
-            DiffLineKind::Context => {
-                old_no += 1;
-                new_no += 1;
-                (Some(old_no - 1), Some(new_no - 1))
-            }
+            DiffLineKind::Context => (Some(old_no), Some(new_no)),
             DiffLineKind::NoNewline => (None, None),
         };
-        line_count += 1;
+        old_no = old_no.saturating_add(o.is_some().into());
+        new_no = new_no.saturating_add(n.is_some().into());
+        line_count = line_count.saturating_add(1);
         if line_count > max_lines_per_file {
             if !f.collapsed {
                 f.collapsed = true;
@@ -321,32 +327,33 @@ pub fn parse_unified_diff(text: &str, max_lines_per_file: usize) -> Vec<DiffFile
 }
 
 /// Where a line on the old side of `file` ends up on its new side: `None` when the
-/// line was removed or rewritten (the comment becomes outdated). Lines outside the
-/// hunks move by the size changes of the hunks above them. Requires a file that was
-/// not collapsed.
+/// line was removed or rewritten (the comment becomes outdated), or when its number
+/// would be out of range. Lines outside the hunks move by the size changes of the
+/// hunks above them. Requires a file that was not collapsed.
 pub fn map_old_line_to_new(file: &DiffFile, line: u32) -> Option<u32> {
     if file.status == "deleted" || file.collapsed {
         return None;
     }
     let mut delta: i64 = 0;
+    let moved = |delta: i64| u32::try_from(i64::from(line).saturating_add(delta)).ok();
     for h in &file.hunks {
         if h.old_lines == 0 {
             // pure insertion after old line `old_start`
             if line <= h.old_start {
-                return Some((line as i64 + delta) as u32);
+                return moved(delta);
             }
-            delta += h.new_lines as i64;
+            delta = delta.saturating_add(h.new_lines.into());
             continue;
         }
         if line < h.old_start {
-            return Some((line as i64 + delta) as u32);
+            return moved(delta);
         }
-        if line < h.old_start + h.old_lines {
+        if line < h.old_start.saturating_add(h.old_lines) {
             return h.lines.iter().find(|l| l.old == Some(line)).and_then(|l| if l.kind == DiffLineKind::Context { l.new } else { None });
         }
-        delta += h.new_lines as i64 - h.old_lines as i64;
+        delta = delta.saturating_add(h.new_lines.into()).saturating_sub(h.old_lines.into());
     }
-    Some((line as i64 + delta) as u32)
+    moved(delta)
 }
 
 #[cfg(test)]
@@ -363,6 +370,19 @@ mod tests {
         assert_eq!(map_old_line_to_new(f, 10), None);
         assert_eq!(map_old_line_to_new(f, 11), Some(14));
         assert_eq!(map_old_line_to_new(f, 40), Some(43));
+    }
+
+    #[test]
+    fn a_line_past_the_last_number_maps_to_none() {
+        let text = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -0,0 +1,3 @@\n+a\n+b\n+c\n";
+        let f = &parse_unified_diff(text, 1000)[0];
+        assert_eq!(map_old_line_to_new(f, u32::MAX - 3), Some(u32::MAX));
+        assert_eq!(map_old_line_to_new(f, u32::MAX), None);
+        // a hunk at the end of the numbers
+        let text = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -4294967295,2 +4294967295,2 @@\n a\n-b\n+c\n";
+        let f = &parse_unified_diff(text, 1000)[0];
+        assert_eq!(f.hunks[0].lines.len(), 3);
+        assert_eq!(map_old_line_to_new(f, 1), Some(1));
     }
 
     #[test]
@@ -417,5 +437,11 @@ mod tests {
     #[test]
     fn unquotes_octal() {
         assert_eq!(unquote("\"a/caf\\303\\251\""), "a/café");
+        assert_eq!(unquote(r#""a\tb\"c\\d\n""#), "a\tb\"c\\d\n");
+        // what git does not write is kept as it can be
+        assert_eq!(unquote(r#""a\30""#), "a30");
+        assert_eq!(unquote(r#""a\999\""#), "a999\\");
+        assert_eq!(unquote(r#""\777""#), "?");
+        assert_eq!(unquote("\""), "\"");
     }
 }

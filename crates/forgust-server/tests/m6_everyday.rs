@@ -850,6 +850,25 @@ async fn comments_on_line_ranges(pool: sqlx::PgPool) {
     dev.ok_post(&format!("{mrs}/1/notes/{}/apply_suggestion", s["id"]), json!({})).await;
     let raw = dev.get_bytes(&format!("/api/v1/projects/{proj}/repository/raw?ref=many&path=many.txt")).await.1;
     assert_eq!(String::from_utf8(raw).unwrap(), "1\ntwo\nthree\nfour\n5\n6\n");
+    wait_jobs(&srv.state).await;
+
+    // lines are numbered from 1, on either side
+    for line in [0, -1, i32::MIN] {
+        for side in ["old_line", "new_line"] {
+            let at = json!({ "old_path": "many.txt", "new_path": "many.txt", side: line });
+            assert_eq!(rep.post(&format!("{mrs}/1/notes"), json!({ "body": "x", "position": at })).await.0, 400, "{side} {line}");
+        }
+    }
+    // one kept from before that was checked, or imported, is on no line: its suggestion is refused
+    let at = json!({ "old_path": "many.txt", "new_path": "many.txt", "new_line": 2 });
+    for line in [0, -1] {
+        let s = rep.ok_post(&format!("{mrs}/1/notes"), json!({ "body": "```suggestion:-0+1\nx\n```", "position": at })).await;
+        sqlx::query("UPDATE notes SET new_line = $2 WHERE id = $1").bind(s["id"].as_i64()).bind(line).execute(&srv.state.db).await.unwrap();
+        let notes = rep.ok_get(&format!("{mrs}/1/notes?per_page=100")).await;
+        let note = notes.as_array().unwrap().iter().find(|n| n["id"] == s["id"]).unwrap();
+        assert!(note["position"].is_null(), "{line}: {note}");
+        assert_eq!(dev.post(&format!("{mrs}/1/notes/{}/apply_suggestion", s["id"]), json!({})).await.0, 409, "{line}");
+    }
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

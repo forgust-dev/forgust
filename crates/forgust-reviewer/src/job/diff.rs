@@ -1,6 +1,19 @@
 //! The changes to review: `git diff` in the job's clone, with the files no
 //! model should read taken out.
 
+// whoever pushes writes what is read here
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::arithmetic_side_effects,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
+
 use std::path::Path;
 use std::process::Command;
 
@@ -54,13 +67,7 @@ pub fn git_show(dir: &Path, rev: &str, path: &str, max: usize) -> Option<String>
         return None;
     }
     let mut s = String::from_utf8_lossy_owned(out.stdout);
-    if s.len() > max {
-        let mut cut = max;
-        while !s.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        s.truncate(cut);
-    }
+    s.truncate(s.floor_char_boundary(max));
     Some(s)
 }
 

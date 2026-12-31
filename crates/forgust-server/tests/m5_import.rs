@@ -216,7 +216,9 @@ async fn import_a_gitlab_project(pool: sqlx::PgPool) {
                     { "id": 12, "body": "Because.", "author": jane, "created_at": "2025-01-02T11:00:00Z", "resolved": true }
                 ] },
                 { "id": "d2", "notes": [{ "id": 13, "body": "added 1 commit", "author": jane, "created_at": "2025-01-03T10:00:00Z", "system": true }] },
-                { "id": "d3", "notes": [{ "id": 14, "body": "Looks good", "author": jane, "created_at": "2025-01-04T10:00:00Z" }] },
+                { "id": "d3", "notes": [{ "id": 14, "body": "Looks good", "author": jane, "created_at": "2025-01-04T10:00:00Z",
+                      "position": { "base_sha": v1["base_sha"], "start_sha": v1["start_sha"], "head_sha": v1["head_sha"], "old_path": "a.txt",
+                                    "new_path": "a.txt", "old_line": -1, "new_line": 0, "position_type": "text" } }] },
                 { "id": "d4", "notes": [{ "id": 15, "body": "Between us", "author": jane, "created_at": "2025-01-05T10:00:00Z", "internal": true }] }
             ]),
         ),
@@ -380,6 +382,8 @@ async fn import_a_gitlab_project(pool: sqlx::PgPool) {
     let root = mnotes.iter().find(|n| n["body"] == "Why two?").unwrap();
     assert_eq!(root["new_line"], 2);
     assert_eq!(root["position"]["new_line"], 2, "the thread sits on its line");
+    let nowhere = mnotes.iter().find(|n| n["body"] == "Looks good").unwrap();
+    assert!(nowhere["new_line"].is_null() && nowhere["old_line"].is_null(), "no line 0: {nowhere}");
     assert!(!root["resolved_at"].is_null());
     assert_eq!(root["imported_author"], "Ghost Y (@ghosty)");
     let reply = mnotes.iter().find(|n| n["body"] == "Because.").unwrap();

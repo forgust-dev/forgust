@@ -13,7 +13,7 @@ paths:
 - Untrusted input (reports, archives, uploads, YAML) is bounded: compressed size, inflated size, counts; past a limit keep what was read and say so; a file that can't be read is recorded, not a failed job; XML through the helpers in `ci/reports.rs`
 - A crate takes the workspace's lints (`[lints] workspace = true`) and forbids `unsafe` (`#![forbid(unsafe_code)]`), all but the server, the runner and its agent, where each block says why it is sound (`// SAFETY: …`)
 - No `unwrap()`/`expect()` on what a request or a file can make fail (tests may)
-- Code that reads untrusted input directly (`forgust-oci`, `registry.rs`, `packages/`, `ci/archive.rs`) turns on clippy's arithmetic, slicing and panic lints at its top; new code of that kind does too: `get`, `checked_*`/`saturating_*`, or an error
+- Code that reads untrusted input directly (`forgust-oci`, `forgust-diff`, the reviewer's `job/diff.rs` and `job/patch.rs`, `registry.rs`, `packages/`, `ci/archive.rs`, `services/suggestions.rs`) turns on clippy's arithmetic, slicing and panic lints at its top; new code of that kind does too: `get`, `checked_*`/`saturating_*`, or an error
 - Non-API URLs are matched in `web.rs`'s `fallback`; a project's own pages are under `/-/`, so a new route never claims a path with a `-` segment
 - Integration tests: `#[sqlx::test(migrator = "forgust_db::MIGRATOR")]` with `TestServer` from `tests/common`, in the existing file of the area
 - A new setting goes in `forgust.example.toml`, commented, with its default; a user-visible feature updates the README's feature list
