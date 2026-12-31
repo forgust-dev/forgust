@@ -11063,16 +11063,20 @@ a.row-title:hover,
   font: 12.5px/1.5 var(--sans);
   clip-path: inset(-8px -8px -8px -3px);
 }
+/* each parent on its own, not in an `:is()`: a browser then passes over what is outside a row at once,
+   and does not try the rule on each element of the page (a file or a diff has thousands) */
 /* the dot in the part's padding, out of its flow: a part on two lines has both under its first
    word, and a link's underline leaves the dot out */
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .flow-branch, .flow-fold, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge) {
+.row-meta > :not(svg, .sha, .ref-chip, .flow-branch, .flow-fold, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge),
+.mr-status > :not(svg, .sha, .ref-chip, .flow-branch, .flow-fold, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge) {
   position: relative;
   min-width: 0;
   margin-left: calc(-1 * var(--sep));
   padding-left: var(--sep);
   overflow-wrap: anywhere;
 }
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .flow-branch, .flow-fold, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)::before {
+.row-meta > :not(svg, .sha, .ref-chip, .flow-branch, .flow-fold, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)::before,
+.mr-status > :not(svg, .sha, .ref-chip, .flow-branch, .flow-fold, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)::before {
   content: "·";
   position: absolute;
   left: 0;
@@ -11150,7 +11154,9 @@ a.row-title:hover,
   font-size: 11.5px;
 }
 /* chips side by side in a line of facts: one height, one size */
-:is(.row-meta, .mr-status, .facts-bar) :is(.ref-chip.small, .sha) {
+.row-meta :is(.ref-chip.small, .sha),
+.mr-status :is(.ref-chip.small, .sha),
+.facts-bar :is(.ref-chip.small, .sha) {
   height: 20px;
   padding: 0 6px;
   font-size: 11.5px;
@@ -11866,7 +11872,8 @@ a.flow-block:hover {
 
 /* now, between what is coming and what came; and the two lines across what came: where you left it,
    and what production has. What they say stands on its line */
-:is(.flow-now, .flow-mark)::after {
+.flow-now::after,
+.flow-mark::after {
   content: "";
   position: absolute;
   top: calc(50% - 0.75px);
@@ -11876,7 +11883,8 @@ a.flow-block:hover {
   background: linear-gradient(90deg, var(--line), color-mix(in srgb, var(--line) 34%, transparent) 26%, color-mix(in srgb, var(--line) 8%, transparent));
 }
 @media (forced-colors: active) {
-  :is(.flow-now, .flow-mark)::after {
+  .flow-now::after,
+  .flow-mark::after {
     background: CanvasText;
   }
 }
@@ -12782,7 +12790,9 @@ a.flow-block:hover {
   justify-self: start;
   margin-bottom: -8px;
 }
-:is(.branch-all, .branch-quiet, .branch-back):hover {
+.branch-all:hover,
+.branch-quiet:hover,
+.branch-back:hover {
   color: var(--accent);
   text-decoration: none;
 }
@@ -12850,7 +12860,8 @@ a.flow-block:hover {
   flex: none;
   color: var(--border-strong);
 }
-:is(.turn-comments, .turn-into) {
+.turn-comments,
+.turn-into {
   display: inline-flex;
   align-items: center;
   gap: 4px;
