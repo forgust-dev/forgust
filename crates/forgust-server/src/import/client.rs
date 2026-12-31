@@ -41,11 +41,29 @@ pub struct Http {
     max_list: usize,
 }
 
+/// Why a request failed, down to its cause (a refused certificate, a closed
+/// port): reqwest's own message stops at "error sending request". Without the
+/// URL, which may be a signed one.
+pub fn failure(e: reqwest::Error) -> String {
+    let e = e.without_url();
+    let mut out = e.to_string();
+    let mut cause = std::error::Error::source(&e);
+    while let Some(c) = cause {
+        let said = c.to_string();
+        if !out.ends_with(&said) {
+            out.push_str(": ");
+            out.push_str(&said);
+        }
+        cause = c.source();
+    }
+    out
+}
+
 /// An answer's body, refused past `max` bytes.
 pub async fn body(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>> {
     let path = resp.url().path().to_string();
     let mut out = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| SourceError::Transient(format!("{path}: {e}")))? {
+    while let Some(chunk) = resp.chunk().await.map_err(|e| SourceError::Transient(format!("{path}: {}", failure(e))))? {
         if out.len() + chunk.len() > max {
             return Err(SourceError::Other(format!("{path}: the answer is too large")));
         }
@@ -126,7 +144,7 @@ impl Http {
     pub async fn first<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)], n: usize) -> Result<(T, bool)> {
         let mut url = self.url(path)?;
         url.query_pairs_mut().extend_pairs(query).append_pair(self.page_param, &n.to_string());
-        let failed = |e: reqwest::Error| SourceError::Transient(e.to_string());
+        let failed = |e| SourceError::Transient(format!("{}: {}", url.path(), failure(e)));
         let resp = self.client.get(url.clone()).send().await.map_err(failed)?;
         match resp.status() {
             s if s.is_success() => {}
@@ -148,7 +166,7 @@ impl Http {
                     tokio::time::sleep(Duration::from_secs(2 * tries)).await;
                     continue;
                 }
-                Err(e) => return Err(SourceError::Transient(format!("{}: {e}", url.path()))),
+                Err(e) => return Err(SourceError::Transient(format!("{}: {}", url.path(), failure(e)))),
             };
             let status = resp.status();
             // GitHub: 403 once the quota is spent, or with retry-after (secondary limits)
@@ -394,6 +412,16 @@ mod tests {
         assert_eq!(next_link(&h).unwrap().as_str(), "https://api.github.com/repos/a/b/issues?page=2");
         assert_eq!(link(&h, "last").unwrap().query_pairs().find(|(k, _)| k == "page").unwrap().1, "34");
         assert!(link(&h, "prev").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_says_its_cause() {
+        // a port nobody listens on: taken, then let go
+        let addr = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+        let e = reqwest::Client::new().get(format!("http://{addr}/x?signature=secret")).send().await.unwrap_err();
+        let said = failure(e);
+        assert!(said.contains("refused"), "{said}");
+        assert!(!said.contains("secret"), "{said}");
     }
 
     #[test]
