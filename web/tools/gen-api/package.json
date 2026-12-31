@@ -9,6 +9,7 @@
   "overrides": {
     "openapi-typescript": {
       "typescript": "$typescript"
-    }
+    },
+    "js-yaml": "^4.3.3"
   }
 }
