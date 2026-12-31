@@ -47,7 +47,7 @@ impl LogFrame {
 
 /// Encode a log frame without copying `data` into a [`LogFrame`] first.
 pub fn encode(job: JobId, offset: u64, data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HEADER + data.len());
+    let mut out = Vec::with_capacity(data.len().saturating_add(HEADER));
     out.push(KIND_JOB_LOG);
     // job ids are database ids: never negative
     out.extend_from_slice(&(job.0 as u64).to_be_bytes());
@@ -57,16 +57,20 @@ pub fn encode(job: JobId, offset: u64, data: &[u8]) -> Vec<u8> {
 }
 
 pub fn decode(buf: &[u8]) -> Result<LogFrameRef<'_>, FrameError> {
-    if buf.len() < HEADER {
-        return Err(FrameError::TooShort(buf.len()));
+    let (kind, job, offset, data) = split(buf).ok_or(FrameError::TooShort(buf.len()))?;
+    if kind != KIND_JOB_LOG {
+        return Err(FrameError::UnknownKind(kind));
     }
-    if buf[0] != KIND_JOB_LOG {
-        return Err(FrameError::UnknownKind(buf[0]));
-    }
-    let job = u64::from_be_bytes(buf[1..9].try_into().expect("8 bytes"));
     let job = i64::try_from(job).map_err(|_| FrameError::BadJob)?;
-    let offset = u64::from_be_bytes(buf[9..17].try_into().expect("8 bytes"));
-    Ok(LogFrameRef { job: JobId(job), offset, data: &buf[HEADER..] })
+    Ok(LogFrameRef { job: JobId(job), offset, data })
+}
+
+/// The parts of a frame; None when it is shorter than its header.
+fn split(buf: &[u8]) -> Option<(u8, u64, u64, &[u8])> {
+    let (kind, rest) = buf.split_first()?;
+    let (job, rest) = rest.split_first_chunk()?;
+    let (offset, data) = rest.split_first_chunk()?;
+    Some((*kind, u64::from_be_bytes(*job), u64::from_be_bytes(*offset), data))
 }
 
 #[cfg(test)]
@@ -89,7 +93,10 @@ mod tests {
 
     #[test]
     fn rejects_bad_frames() {
-        assert_eq!(decode(&[1, 2, 3]), Err(FrameError::TooShort(3)));
+        for short in 0..HEADER {
+            assert_eq!(decode(&vec![1; short]), Err(FrameError::TooShort(short)));
+        }
+        assert_eq!(decode(&encode(JobId(1), u64::MAX, b"x")).unwrap().offset, u64::MAX);
         let mut b = encode(JobId(1), 0, b"x");
         b[0] = 9;
         assert_eq!(decode(&b), Err(FrameError::UnknownKind(9)));

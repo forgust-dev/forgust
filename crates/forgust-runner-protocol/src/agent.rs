@@ -82,6 +82,8 @@ pub const KIND_EVENT: u8 = 1;
 pub const KIND_DATA: u8 = 2;
 /// Largest payload of one frame.
 pub const FRAME_MAX: usize = 1 << 20;
+/// What comes before a frame's payload: its kind, and its length (u32, big-endian).
+const HEADER: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -338,13 +340,14 @@ pub enum AgentFrame {
 }
 
 pub fn encode(kind: u8, payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(5 + payload.len());
+    let mut out = Vec::with_capacity(payload.len().saturating_add(HEADER));
     out.push(kind);
     out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
     out.extend_from_slice(payload);
     out
 }
 
+#[allow(clippy::expect_used, reason = "our own types: nothing received makes it fail")]
 pub fn encode_event(ev: &FromAgent) -> Vec<u8> {
     encode(KIND_EVENT, &serde_json::to_vec(ev).expect("events serialize"))
 }
@@ -372,18 +375,16 @@ impl Decoder {
 
     /// The next whole frame, if there is one.
     pub fn next_frame(&mut self) -> Result<Option<AgentFrame>, AgentFrameError> {
-        if self.buf.len() < 5 {
-            return Ok(None);
-        }
-        let len = u32::from_be_bytes(self.buf[1..5].try_into().expect("4 bytes")) as usize;
+        let Some(&[kind, a, b, c, d]) = self.buf.first_chunk::<HEADER>() else { return Ok(None) };
+        let len = u32::from_be_bytes([a, b, c, d]) as usize;
         if len > FRAME_MAX {
             return Err(AgentFrameError::TooLarge(len));
         }
-        if self.buf.len() < 5 + len {
+        let whole = len.saturating_add(HEADER);
+        if self.buf.len() < whole {
             return Ok(None);
         }
-        let kind = self.buf[0];
-        let payload: Vec<u8> = self.buf.drain(..5 + len).skip(5).collect();
+        let payload: Vec<u8> = self.buf.drain(..whole).skip(HEADER).collect();
         match kind {
             KIND_LOG => Ok(Some(AgentFrame::Log(payload))),
             KIND_DATA => Ok(Some(AgentFrame::Data(payload))),

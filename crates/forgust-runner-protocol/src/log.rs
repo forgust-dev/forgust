@@ -17,7 +17,7 @@ pub const STDERR: u8 = b'E';
 /// over between calls: whether the last piece ended without a newline, so
 /// that the next one is marked as its continuation.
 pub fn encode(data: &[u8], stream: u8, time: &str, mid_line: &mut bool) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() + 40);
+    let mut out = Vec::with_capacity(data.len().saturating_add(40));
     for piece in data.split_inclusive(|b| *b == b'\n') {
         out.extend_from_slice(time.as_bytes());
         out.extend_from_slice(b" 00");
@@ -48,16 +48,10 @@ pub struct Line<'a> {
 /// prefix (a log from before timestamps).
 pub fn decode(line: &str) -> Option<Line<'_>> {
     let (time, rest) = line.split_once(' ')?;
-    let t = time.as_bytes();
-    let r = rest.as_bytes();
-    let prefixed = t.len() >= 20
-        && time.ends_with('Z')
-        && t[10] == b'T'
-        && r.len() >= 4
-        && r[..2].iter().all(u8::is_ascii_hexdigit)
-        && matches!(r[2], STDOUT | STDERR)
-        && matches!(r[3], b'+' | b' ');
-    prefixed.then(|| Line { time, stream: r[2], continues: r[3] == b'+', content: &rest[4..] })
+    let [a, b, stream @ (STDOUT | STDERR), mark @ (b'+' | b' '), ..] = rest.as_bytes() else { return None };
+    let prefixed =
+        time.len() >= 20 && time.ends_with('Z') && time.as_bytes().get(10) == Some(&b'T') && a.is_ascii_hexdigit() && b.is_ascii_hexdigit();
+    prefixed.then_some(Line { time, stream: *stream, continues: *mark == b'+', content: rest.get(4..)? })
 }
 
 /// A log without its prefixes, continued lines joined: the text as written.
@@ -114,6 +108,9 @@ mod tests {
     fn lines_without_a_prefix_stay_as_they_are() {
         assert_eq!(decode("plain text\n"), None);
         assert_eq!(decode("2026-12-07 not a time\n"), None);
+        for cut in ["", "0", "00", "00O", "é0O x", "00é x", "00Oé"] {
+            assert_eq!(decode(&format!("{T} {cut}")), None, "{cut}");
+        }
         assert_eq!(plain("old log\nline\n"), "old log\nline\n");
         let line = format!("{T} 01E+x\n");
         let l = decode(&line).unwrap();
