@@ -24,6 +24,9 @@ use crate::trigger::{Event, GitRef};
 
 /// Most jobs one matrix may expand into.
 pub const MAX_MATRIX: usize = 256;
+/// The most a workflow's planned jobs hold, all together: each job of a matrix has its own copy of
+/// what the file says once, and expressions make long texts of short ones.
+const MAX_PLAN: usize = 64 << 20;
 /// A job's timeout when it sets none.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 3600;
 
@@ -394,6 +397,8 @@ pub(crate) struct Planner<'a> {
     /// The jobs the job being planned needs, each with the outputs it
     /// declares: what its `needs.<job>` may read.
     pub(crate) needs: Vec<(String, Vec<String>)>,
+    /// Bytes planned so far. Past [`MAX_PLAN`] (an error, kept once) nothing more is.
+    pub(crate) size: usize,
 }
 
 impl Planner<'_> {
@@ -402,6 +407,19 @@ impl Planner<'_> {
             EvalError::Invalid(m) => Error::invalid(pos, path, m),
             EvalError::Unsupported(m) => Error::unsupported(pos, path, m),
         });
+    }
+
+    /// `bytes` more are planned.
+    fn grow(&mut self, bytes: usize) -> Result<(), EvalError> {
+        self.size = self.size.saturating_add(bytes);
+        match self.full() {
+            true => Err(EvalError::Invalid(format!("the workflow's jobs take more than {} MiB", MAX_PLAN >> 20))),
+            false => Ok(()),
+        }
+    }
+
+    fn full(&self) -> bool {
+        self.size > MAX_PLAN
     }
 
     fn scope<'s>(&'s self, matrix: Option<&'s [(String, String)]>) -> PlanScope<'s> {
@@ -430,21 +448,33 @@ impl Planner<'_> {
     /// A text for the step agent: what is known now filled in, runtime
     /// expressions checked (against what `reads` allows) and kept as source.
     fn runtime_text(&mut self, t: &Text, matrix: Option<&[(String, String)]>, reads: Reads) -> Option<proto::Text> {
+        if self.full() {
+            return None;
+        }
         let needs = self.needs.clone();
         let filled = expr::template(&t.value).map_err(EvalError::Invalid).and_then(|parts| {
             parts
                 .into_iter()
-                .map(|p| match p {
-                    Part::Text(s) => Ok(Piece::Text(s)),
-                    Part::Expr { src, expr } => match (expr.moment().map_err(EvalError::Invalid)?, reads) {
-                        (Moment::Runtime, Reads::Nothing) => Err(EvalError::Invalid(format!(
-                            "`{}` is only known while the job runs, and this value is decided when the pipeline is created",
-                            expr.runtime_part().unwrap_or(src)
-                        ))),
-                        (Moment::Runtime, Reads::Job) => check_runtime(&expr, None, false, &needs).map(|()| Piece::Expr(src)),
-                        (Moment::Runtime, Reads::Steps(ids)) => check_runtime(&expr, Some(ids), false, &needs).map(|()| Piece::Expr(src)),
-                        _ => expr::eval(&expr, &self.scope(matrix)).map(|v| Piece::Text(v.to_string())),
-                    },
+                .map(|p| {
+                    let piece = match p {
+                        Part::Text(s) => Piece::Text(s),
+                        Part::Expr { src, expr } => match (expr.moment().map_err(EvalError::Invalid)?, reads) {
+                            (Moment::Runtime, Reads::Nothing) => {
+                                return Err(EvalError::Invalid(format!(
+                                    "`{}` is only known while the job runs, and this value is decided when the pipeline is created",
+                                    expr.runtime_part().unwrap_or(src)
+                                )));
+                            }
+                            (Moment::Runtime, Reads::Job) => check_runtime(&expr, None, false, &needs).map(|()| Piece::Expr(src))?,
+                            (Moment::Runtime, Reads::Steps(ids)) => {
+                                check_runtime(&expr, Some(ids), false, &needs).map(|()| Piece::Expr(src))?
+                            }
+                            _ => Piece::Text(expr::eval(&expr, &self.scope(matrix))?.to_string()),
+                        },
+                    };
+                    let (Piece::Text(s) | Piece::Expr(s)) = &piece;
+                    self.grow(s.len())?;
+                    Ok(piece)
                 })
                 .collect::<Result<Vec<_>, _>>()
         });
@@ -971,7 +1001,7 @@ pub(crate) fn fresh_id(base: &str, taken: &mut Vec<String>) -> String {
 pub fn concurrency(wf: &Workflow, ctx: &Context) -> Result<Option<(String, bool)>, Errors> {
     let Some(c) = &wf.concurrency else { return Ok(None) };
     let inputs = resolve_inputs(wf, &ctx.inputs, ctx.event == Event::Manual).unwrap_or_default();
-    let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new() };
+    let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new(), size: 0 };
     if p.runs() == Some(false) {
         return Ok(None);
     }
@@ -1010,7 +1040,7 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
         Ok(inputs) => (inputs, None),
         Err(e) => (IndexMap::new(), Some(Error::invalid(Pos::START, "on.manual.inputs", e))),
     };
-    let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new() };
+    let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new(), size: 0 };
     // a workflow that wouldn't run isn't asked for its inputs, unless its `if:` reads them
     let reads_inputs = wf.condition.as_ref().is_some_and(|c| c.expr.uses("inputs"));
     let runs = if refused.is_some() && reads_inputs { None } else { p.runs() };
@@ -1042,7 +1072,7 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
     // planned job → the artifact names its `actions/upload-artifact` steps gave
     let mut uploads: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     let mut out: Vec<PlannedJob> = Vec::new();
-    for job in order {
+    'jobs: for job in order {
         // its paths let none of the changed files through: like a false `if:`
         if !crate::trigger::paths_ok(job.paths.as_deref(), job.paths_ignore.as_deref(), ctx.event.changed()) {
             continue;
@@ -1069,7 +1099,12 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
         };
         let mut names = Vec::new();
         for combo in combos {
-            let Some((mut planned, status, shimmed)) = p.job(job, combo.as_deref()) else { continue };
+            let before = p.size;
+            let made = p.job(job, combo.as_deref());
+            if p.full() {
+                break 'jobs;
+            }
+            let Some((mut planned, status, shimmed)) = made else { continue };
             // a need with no planned job (its `if:` was false) skips this
             // job too, unless it runs whatever happened
             let mut needs = Vec::new();
@@ -1153,6 +1188,12 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
                 ));
                 continue;
             }
+            // all it holds: its texts, counted as they were made, and what was only copied
+            let rest = json_len(&planned).saturating_sub(p.size - before);
+            if let Err(e) = p.grow(rest) {
+                p.fail(e, job.pos, &format!("jobs.{}", job.key));
+                break 'jobs;
+            }
             names.push(planned.name.clone());
             uploads.insert(planned.name.clone(), shimmed.uploaded);
             out.push(planned);
@@ -1168,6 +1209,24 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
         planned_names.insert(job.key.clone(), names);
     }
     if p.errs.is_empty() { Ok(out) } else { Err(with_file(p.errs)) }
+}
+
+/// How long `value` is as JSON, without keeping it.
+fn json_len(value: &impl Serialize) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(buf.len());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    // one that can't be written counts for what was
+    let _ = serde_json::to_writer(&mut count, value);
+    count.0
 }
 
 /// What a planned job's shims leave for [`plan`]: its downloads, whose jobs

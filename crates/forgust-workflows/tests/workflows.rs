@@ -1473,3 +1473,23 @@ jobs:
     let e = plan(&wf, &ctx).unwrap_err().to_string();
     assert!(e.contains("`secrets.REGION`"), "{e}");
 }
+
+#[test]
+fn what_a_plan_holds_is_bounded() {
+    let src = |jobs: usize, rest: &str| {
+        let axis = (0..jobs).map(|i| i.to_string()).collect::<Vec<_>>().join(", ");
+        format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  a:\n    matrix: {{ n: [{axis}] }}\n    steps: [{{ run: x }}]\n{rest}")
+    };
+    // each of the matrix's jobs has 800 KB, of a few lines or of what the file says once
+    let made = (0..2).fold("'0123456789'".to_owned(), |e, _| format!("format('{}', {e})", "{0}".repeat(280)));
+    let long = "x".repeat(400_000);
+    for (rest, at) in [
+        (format!("    env:\n      A: \"${{{{ {made} }}}}\"\n"), "jobs.a.env.A"),
+        (format!("    env:\n      A: &a {long}\n      B: *a\n"), "jobs.a.env."),
+        (format!("    services:\n      s: {{ image: b, command: [&a {long}, *a] }}\n"), "jobs.a"),
+    ] {
+        assert_eq!(plan(&ok(&src(20, &rest)), &push("main")).unwrap().len(), 20, "{at}");
+        let e = plan(&ok(&src(200, &rest)), &push("main")).unwrap_err().to_string();
+        assert!(e.contains(at) && e.matches("more than 64 MiB").count() == 1, "{at}: {}", &e[..e.len().min(500)]);
+    }
+}
