@@ -8,8 +8,9 @@ listen = "0.0.0.0:8080"
 external_url = "http://localhost:8080"
 ssh_listen = "0.0.0.0:2222"
 ssh_external = "localhost:2222"
-# the SSH host key (OpenSSH private key), meant for a secret storage reference (see [secret_storage]);
-# empty: <data_dir>/ssh_host_ed25519_key, made on first start
+# the SSH host keys (OpenSSH private keys, one after the other, each of its own type), meant for a secret
+# storage reference (see [secret_storage]); empty: <data_dir>/ssh_host_ed25519_key and
+# ssh_host_mldsa44_ed25519_key (post-quantum), made on first start
 ssh_host_key = ""
 data_dir = "./data"
 static_dir = "./web/dist"

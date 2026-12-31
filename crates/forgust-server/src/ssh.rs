@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use anyhow::Context as _;
 use bytes::Bytes;
 use chrono::Utc;
 use russh::Preferred;
@@ -33,18 +34,56 @@ pub(crate) fn new_key() -> anyhow::Result<PrivateKey> {
     Ok(PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&seed)))
 }
 
-pub fn load_or_create_host_key(path: &Path) -> anyhow::Result<PrivateKey> {
-    if path.exists() {
-        return Ok(PrivateKey::read_openssh_file(path)?);
+/// The host keys made in the data directory. The client chooses: the one it knows, or its
+/// favourite type on first contact, still Ed25519 for OpenSSH 10.6 unless told otherwise.
+const HOST_KEYS: [(&str, Algorithm); 2] =
+    [("ssh_host_ed25519_key", Algorithm::Ed25519), ("ssh_host_mldsa44_ed25519_key", Algorithm::MlDsa44Ed25519)];
+
+/// The key in the file `path`, made of type `algorithm` when there is none.
+pub fn load_or_create_host_key(path: &Path, algorithm: Algorithm) -> anyhow::Result<PrivateKey> {
+    if !path.exists() {
+        create_host_key(path, algorithm).with_context(|| format!("making the SSH host key {}", path.display()))?;
     }
-    let key = new_key()?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    PrivateKey::read_openssh_file(path).with_context(|| format!("the SSH host key {}", path.display()))
+}
+
+/// Whole or not at all, and the first one wins: processes sharing the data
+/// directory may start together.
+fn create_host_key(path: &Path, algorithm: Algorithm) -> anyhow::Result<()> {
+    use std::io::Write;
+    let key = PrivateKey::random(&mut rand::rng(), algorithm)?.to_openssh(LineEnding::LF)?;
+    let dir = path.parent().context("no directory")?;
+    std::fs::create_dir_all(dir)?;
+    // 0600, as tempfile makes them
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(key.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    match tmp.persist_noclobber(path) {
+        Ok(_) => Ok(()),
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e.error.into()),
     }
-    key.write_openssh_file(path, LineEnding::LF)?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(key)
+}
+
+/// The keys of `server.ssh_host_key`, one after the other. Two of a type are refused:
+/// clients would only ever see the first.
+fn parse_host_keys(pem: &str) -> anyhow::Result<Vec<PrivateKey>> {
+    let mut keys: Vec<PrivateKey> = Vec::new();
+    for block in pem.split_inclusive("-----END OPENSSH PRIVATE KEY-----").map(str::trim).filter(|b| !b.is_empty()) {
+        let key = PrivateKey::from_openssh(block)?;
+        anyhow::ensure!(keys.iter().all(|k| k.algorithm() != key.algorithm()), "two {} keys", key.algorithm());
+        keys.push(key);
+    }
+    Ok(keys)
+}
+
+/// The configured keys and no other (servers that share them must show the same ones),
+/// or those of the data directory.
+fn host_keys(configured: &str, data_dir: &Path) -> anyhow::Result<Vec<PrivateKey>> {
+    if !configured.trim().is_empty() {
+        return parse_host_keys(configured).context("server.ssh_host_key");
+    }
+    HOST_KEYS.into_iter().map(|(file, algorithm)| load_or_create_host_key(&data_dir.join(file), algorithm)).collect()
 }
 
 /// Failed sign-in attempts before a connection is closed, and keys a client may
@@ -62,13 +101,14 @@ fn is_sha1_rsa(alg: &Algorithm) -> bool {
 const NOT_FOUND: &str = "The project you were looking for could not be found or you don't have permission to view it.";
 
 pub async fn serve(state: AppState, listener: tokio::net::TcpListener) -> anyhow::Result<()> {
-    let key = match state.cfg.server.ssh_host_key.trim() {
-        "" => load_or_create_host_key(&state.cfg.server.data_dir.join("ssh_host_ed25519_key"))?,
-        pem => PrivateKey::from_openssh(pem).map_err(|e| anyhow::anyhow!("server.ssh_host_key: {e}"))?,
-    };
+    let keys = host_keys(&state.cfg.server.ssh_host_key, &state.cfg.server.data_dir)?;
+    // for admins to publish, or compare with what a client shows
+    for key in &keys {
+        tracing::info!(algorithm = %key.algorithm(), fingerprint = %key.fingerprint(HashAlg::Sha256), "SSH host key");
+    }
     // it takes no struct literal (`#[non_exhaustive]`)
     let mut config = russh::server::Config::default();
-    config.keys = vec![key];
+    config.keys = keys;
     config.auth_rejection_time = Duration::from_millis(500);
     config.auth_rejection_time_initial = Some(Duration::ZERO);
     config.inactivity_timeout = Some(Duration::from_secs(600));
@@ -539,5 +579,44 @@ mod tests {
             Some(("git-lfs-authenticate upload".into(), "acme/api".into()))
         );
         assert_eq!(parse_command("git-upload-pack '../etc'"), None);
+    }
+
+    fn algorithms(keys: &[PrivateKey]) -> Vec<Algorithm> {
+        keys.iter().map(|k| k.algorithm()).collect()
+    }
+
+    #[test]
+    fn a_post_quantum_host_key_joins_the_one_there_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let old = load_or_create_host_key(&dir.path().join("ssh_host_ed25519_key"), Algorithm::Ed25519).unwrap();
+        let keys = host_keys("", dir.path()).unwrap();
+        assert_eq!(algorithms(&keys), [Algorithm::Ed25519, Algorithm::MlDsa44Ed25519]);
+        assert_eq!(keys[0].public_key(), old.public_key());
+        for (file, _) in HOST_KEYS {
+            assert_eq!(std::fs::metadata(dir.path().join(file)).unwrap().permissions().mode() & 0o777, 0o600, "{file}");
+        }
+        // the same ones at the next start
+        let again = host_keys("", dir.path()).unwrap();
+        assert!(keys.iter().zip(&again).all(|(a, b)| a.public_key() == b.public_key()));
+        // another process made it first: its key stays
+        let path = dir.path().join("ssh_host_mldsa44_ed25519_key");
+        create_host_key(&path, Algorithm::MlDsa44Ed25519).unwrap();
+        assert_eq!(load_or_create_host_key(&path, Algorithm::MlDsa44Ed25519).unwrap().public_key(), keys[1].public_key());
+    }
+
+    #[test]
+    fn configured_host_keys_are_the_only_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let pem = |a| PrivateKey::random(&mut rand::rng(), a).unwrap().to_openssh(LineEnding::LF).unwrap().to_string();
+        let (ed, ml) = (pem(Algorithm::Ed25519), pem(Algorithm::MlDsa44Ed25519));
+        let of = |pem: &str| host_keys(pem, dir.path());
+        assert_eq!(algorithms(&of(&ed).unwrap()), [Algorithm::Ed25519]);
+        let both = [Algorithm::Ed25519, Algorithm::MlDsa44Ed25519];
+        assert_eq!(algorithms(&of(&format!("{ed}{ml}")).unwrap()), both);
+        assert_eq!(algorithms(&of(&format!("\n{}\r\n\r\n{ml}\n", ed.trim().replace('\n', "\r\n"))).unwrap()), both);
+        assert!(format!("{:#}", of(&format!("{ed}{}", pem(Algorithm::Ed25519))).unwrap_err()).contains("two ssh-ed25519 keys"));
+        assert!(of(&format!("{ed}garbage")).is_err() && of("garbage").is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing is written");
     }
 }
