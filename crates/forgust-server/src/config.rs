@@ -476,8 +476,9 @@ pub struct ServerConfig {
     pub ssh_listen: String,
     /// `host` or `host:port` shown in SSH clone URLs.
     pub ssh_external: String,
-    /// The SSH host key (OpenSSH private key), meant for a `secretref:` reference.
-    /// Empty: `<data_dir>/ssh_host_ed25519_key`, made on first start.
+    /// The SSH host keys (OpenSSH private keys, one after the other, each of its own type),
+    /// meant for a `secretref:` reference. Empty: `<data_dir>/ssh_host_ed25519_key` and
+    /// `ssh_host_mldsa44_ed25519_key` (post-quantum), made on first start.
     pub ssh_host_key: String,
     pub data_dir: PathBuf,
     /// Built frontend (`web/dist`). Empty disables the web UI.

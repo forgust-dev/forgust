@@ -312,7 +312,7 @@ async fn git_over_ssh_with_user_and_deploy_keys(pool: sqlx::PgPool) {
 
     // the post-quantum key exchanges of OpenSSH 10 (ML-KEM) and of 9.0 to 9.8 (sntrup761)
     for kex in ["mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com"] {
-        if !ssh_offers(kex) {
+        if !ssh_knows("kex", kex) {
             eprintln!("skipping {kex}: this ssh client does not offer it");
             continue;
         }
@@ -590,12 +590,69 @@ async fn setup_and_admin(pool: sqlx::PgPool) {
     assert_eq!(Client::new(&srv.base).get("/health").await.0, 200);
 }
 
-/// Whether the local ssh client knows this key exchange (`ssh -Q kex`).
-fn ssh_offers(kex: &str) -> bool {
+/// Accepts one host key, and no other.
+struct OnlyHost(russh::keys::PublicKey);
+
+impl russh::client::Handler for OnlyHost {
+    type Error = russh::Error;
+
+    async fn check_server_key(&mut self, key: &russh::keys::PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        Ok(matches!(key, russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } if key.key_data() == self.0.key_data()))
+    }
+}
+
+/// The SSH server has two host keys, Ed25519 and a post-quantum one: a client is shown
+/// the one of the type it asks for, and one that knows only the first sees no change.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn ssh_host_keys_old_and_post_quantum(pool: sqlx::PgPool) {
+    use russh::keys::Algorithm;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await;
+    let host_key = |file: &str| {
+        let key = russh::keys::PrivateKey::read_openssh_file(srv.state.cfg.server.data_dir.join(file)).unwrap();
+        key.public_key().clone()
+    };
+    let (ed, pq) = (host_key("ssh_host_ed25519_key"), host_key("ssh_host_mldsa44_ed25519_key"));
+
+    for (algorithm, key, shown) in
+        [(Algorithm::Ed25519, &ed, true), (Algorithm::MlDsa44Ed25519, &pq, true), (Algorithm::MlDsa44Ed25519, &ed, false)]
+    {
+        let mut config = russh::client::Config::default();
+        config.preferred.key = vec![algorithm.clone()].into();
+        let c = russh::client::connect(config.into(), ("127.0.0.1", srv.ssh_port), OnlyHost(key.clone())).await;
+        assert_eq!(c.is_ok(), shown, "{algorithm}: {:?}", c.err());
+    }
+
+    // OpenSSH: it knows one key and refuses any other
+    let work = srv.work_dir("host-keys");
+    let (mine, known) = (work.join("id_ed25519"), work.join("known_hosts"));
+    let key = test_key();
+    key.write_openssh_file(&mine, russh::keys::ssh_key::LineEnding::LF).unwrap();
+    owner.ok_post("/api/v1/user/keys", json!({ "title": "laptop", "key": key.public_key().to_openssh().unwrap() })).await;
+    let url = format!("ssh://git@127.0.0.1:{}/alice/app.git", srv.ssh_port);
+    for (host_key, algorithms) in [(&ed, ""), (&pq, ""), (&pq, "-o HostKeyAlgorithms=ssh-mldsa44-ed25519")] {
+        if host_key == &pq && !ssh_knows("key", "ssh-mldsa44-ed25519") {
+            eprintln!("skipping the post-quantum host key: this ssh client does not know its type");
+            continue;
+        }
+        std::fs::write(&known, format!("[127.0.0.1]:{} {}\n", srv.ssh_port, host_key.to_openssh().unwrap())).unwrap();
+        let ssh = format!(
+            "ssh -i {} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={} {algorithms}",
+            mine.display(),
+            known.display()
+        );
+        let out = git_env(&work, &["ls-remote", &url], &[("GIT_SSH_COMMAND", ssh.as_str())]).await;
+        assert!(out.ok, "{} {algorithms}: {}", host_key.algorithm(), out.stderr);
+    }
+}
+
+/// Whether the local ssh client knows `name` (`ssh -Q <what>`).
+fn ssh_knows(what: &str, name: &str) -> bool {
     std::process::Command::new("ssh")
-        .args(["-Q", "kex"])
+        .args(["-Q", what])
         .output()
-        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l == kex))
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l == name))
 }
 
 fn test_key() -> russh::keys::PrivateKey {

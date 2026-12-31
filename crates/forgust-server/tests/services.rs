@@ -613,11 +613,12 @@ async fn job_secrets_from_secret_storage(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn ssh_host_key_in_secret_storage(pool: sqlx::PgPool) {
     use forgust_server::ssh::load_or_create_host_key;
+    use russh::keys::Algorithm;
     let Some(bao) = Bao::start().await else { return };
     let dir = tempfile::tempdir().unwrap();
     let (host, mine) = (dir.path().join("host"), dir.path().join("mine"));
-    let host_key = load_or_create_host_key(&host).unwrap().public_key().to_openssh().unwrap();
-    let my_key = load_or_create_host_key(&mine).unwrap().public_key().to_openssh().unwrap();
+    let host_key = load_or_create_host_key(&host, Algorithm::Ed25519).unwrap().public_key().to_openssh().unwrap();
+    let my_key = load_or_create_host_key(&mine, Algorithm::Ed25519).unwrap().public_key().to_openssh().unwrap();
     bao.put("forgust", json!({ "ssh": std::fs::read_to_string(&host).unwrap() })).await;
     let mut cfg = Config::default();
     bao.config(&mut cfg);
@@ -635,7 +636,9 @@ async fn ssh_host_key_in_secret_storage(pool: sqlx::PgPool) {
         format!("ssh -i {} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={}", mine.display(), known.display());
     let url = format!("ssh://git@127.0.0.1:{}/alice/app.git", srv.ssh_port);
     must(git_env(dir.path(), &["ls-remote", &url], &[("GIT_SSH_COMMAND", ssh.as_str())]).await);
-    assert!(!srv.state.cfg.server.data_dir.join("ssh_host_ed25519_key").exists());
+    for file in ["ssh_host_ed25519_key", "ssh_host_mldsa44_ed25519_key"] {
+        assert!(!srv.state.cfg.server.data_dir.join(file).exists(), "{file}");
+    }
 }
 
 /// When the secret storage starts signing ID tokens, the key that did before stays
