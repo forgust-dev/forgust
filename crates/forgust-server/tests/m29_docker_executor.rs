@@ -685,6 +685,8 @@ async fn jobs_without_services_share_a_network_where_they_cant_reach_each_other(
     let cfg_path = dir.path().join("config.toml");
     let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
     cfg.docker.slots = 3;
+    // a warm container would hold the network, which is removed below
+    cfg.docker.warm_idle_secs = 0;
     cfg.docker.agent = Some(agent);
     cfg.docker.pull_policy = PullPolicy::IfNotPresent;
     cfg.cache.dir = Some(dir.path().join("cache"));
@@ -783,6 +785,32 @@ jobs:
         if b.name == "with-service" {
             assert!(log.contains("PONG"), "{log}");
         }
+    }
+
+    if cli() != "podman" {
+        // removed behind the runner's back: the next job makes it again
+        let shared = format!("forgust-runner-{runner_id}-jobs");
+        eventually("the network to be removed", Duration::from_secs(30), || async {
+            engine(&["network", "rm", &shared]).await.0.then_some(())
+        })
+        .await;
+        let workflow = format!(
+            "on: push\ndefaults: {{ image: \"{image}\" }}\njobs:\n  again:\n    checkout: false\n    steps: [{{ run: echo back }}]\n"
+        );
+        commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "again").await;
+        must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+        let (id, status) = eventually("the job after the removal", Duration::from_secs(120), || async {
+            let b: Option<(i64, String)> = sqlx::query_as("SELECT id, status FROM ci_builds WHERE project_id = $1 AND name = 'again'")
+                .bind(project)
+                .fetch_optional(&srv.state.db)
+                .await
+                .unwrap();
+            b.filter(|(_, s)| is_complete(s))
+        })
+        .await;
+        let log = job_log(&owner, project, id).await;
+        assert_eq!(status, "success", "{log}");
+        assert!(log.contains("back"), "{log}");
     }
 
     stop.send(()).unwrap();
