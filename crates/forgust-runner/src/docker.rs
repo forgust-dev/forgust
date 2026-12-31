@@ -38,7 +38,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use bollard::Docker;
 use bollard::auth::DockerCredentials;
-use bollard::container::LogOutput;
+use bollard::container::{AttachContainerResults, LogOutput};
 use bollard::models::{
     ContainerCreateBody, EndpointSettings, ExecConfig, HostConfig, Mount, MountType, NetworkConnectRequest, NetworkCreateRequest,
     NetworkDisconnectRequest, NetworkingConfig, VolumeCreateRequest,
@@ -1048,45 +1048,50 @@ impl Inner {
         let options = image.container(name);
         let shared = self.shared_network_name();
         let mut retried = false;
-        let (output, input) = loop {
-            let attempt = async {
-                self.docker.create_container(Some(options.clone()), body.clone()).await.map_err(|e| ("creating the job's container", e))?;
-                self.docker
-                    .upload_to_container(
-                        name,
-                        Some(UploadToContainerOptions { path: "/".into(), ..Default::default() }),
-                        bollard::body_full(self.agent_tar.clone()),
-                    )
-                    .await
-                    .map_err(|e| ("copying the step agent into the job's container", e))?;
-                let attach = AttachContainerOptions { stream: true, stdin: true, stdout: true, stderr: true, ..Default::default() };
-                let streams =
-                    self.docker.attach_container(name, Some(attach)).await.map_err(|e| ("attaching to the job's container", e))?;
-                self.docker.start_container(name, None::<StartContainerOptions>).await.map_err(|e| ("starting the job's container", e))?;
-                Ok::<_, (&str, bollard::errors::Error)>((streams.output, streams.input))
-            };
-            let (what, e) = match attempt.await {
+        let AttachContainerResults { output, input } = loop {
+            let (what, e) = match self.create_and_start(name, options.clone(), body.clone()).await {
                 Ok(streams) => break streams,
                 Err(failed) => failed,
             };
-            // the shared network was removed meanwhile (`docker network prune`), which the engine
-            // may only say at start: made again, once, and the container with it
-            // by the status, not the name: an engine may name the network by its id
-            let missing = matches!(&e, bollard::errors::Error::DockerResponseServerError { status_code: 404, message }
-                if message.contains("network ") && message.contains("not found"));
-            if retried || network != shared || !missing {
+            // the shared network was removed meanwhile (`docker network prune`): made again,
+            // once, and the container with it
+            if retried || network != shared || !network_missing(&e) {
                 return Err(system(format!("{what}: {e}")));
             }
             warn!(network = %shared, error = %e, "the jobs' network is gone: made again");
             retried = true;
-            // there is none when creating it is what failed
-            let _ = self.docker.remove_container(name, Some(RemoveContainerOptions { force: true, v: true, ..Default::default() })).await;
+            let remove = RemoveContainerOptions { force: true, v: true, ..Default::default() };
+            match self.docker.remove_container(name, Some(remove)).await {
+                // there is none when creating it is what failed
+                Ok(()) | Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
+                Err(e) => warn!(container = %name, error = %e, "couldn't remove the container that didn't start"),
+            }
             *self.shared_net.lock().await = None;
             if self.shared_network().await?.is_none() {
                 return Err(system(format!("{what}: {e}")));
             }
         };
         Ok(Main { user: image_user, node: node_volume, output, input })
+    }
+
+    /// Create container `name`, the agent copied in, attached, started; or
+    /// what failed, and the engine's error.
+    async fn create_and_start(
+        &self,
+        name: &str,
+        options: CreateContainerOptions,
+        body: ContainerCreateBody,
+    ) -> Result<AttachContainerResults, (&'static str, bollard::errors::Error)> {
+        self.docker.create_container(Some(options), body).await.map_err(|e| ("creating the job's container", e))?;
+        let upload = UploadToContainerOptions { path: "/".into(), ..Default::default() };
+        self.docker
+            .upload_to_container(name, Some(upload), bollard::body_full(self.agent_tar.clone()))
+            .await
+            .map_err(|e| ("copying the step agent into the job's container", e))?;
+        let attach = AttachContainerOptions { stream: true, stdin: true, stdout: true, stderr: true, ..Default::default() };
+        let streams = self.docker.attach_container(name, Some(attach)).await.map_err(|e| ("attaching to the job's container", e))?;
+        self.docker.start_container(name, None::<StartContainerOptions>).await.map_err(|e| ("starting the job's container", e))?;
+        Ok(streams)
     }
 
     /// The tar `pack` writes, unpacked at `path` of container `name`
@@ -1997,9 +2002,30 @@ fn sanitize(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '-' }).collect()
 }
 
+/// Whether the engine says a container's network doesn't exist: Docker 28 only
+/// does at the container's start. The message may give the network's id, so
+/// its name isn't looked for.
+fn network_missing(e: &bollard::errors::Error) -> bool {
+    matches!(e, bollard::errors::Error::DockerResponseServerError { status_code: 404, message }
+        if message.contains("network ") && message.contains("not found"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_network_is_told_from_other_errors() {
+        let missing = |status_code, message: &str| {
+            network_missing(&bollard::errors::Error::DockerResponseServerError { status_code, message: message.into() })
+        };
+        let at_start = "failed to set up container networking: network forgust-runner-17-jobs not found";
+        assert!(missing(404, at_start));
+        assert!(missing(404, "network 1a2b3c4d5e6f not found"));
+        assert!(!missing(500, at_start));
+        assert!(!missing(404, "No such image: alpine:3"));
+        assert!(!missing(404, "No such container: forgust-job-1"));
+    }
 
     #[test]
     fn a_builds_layers_are_read_from_its_output() {
