@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { queryOptions, useQuery } from "../../api/query";
-import { useWindowVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer, useWindowVirtualizer } from "@tanstack/react-virtual";
 import { windowStart } from "../../shell/scroll";
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns2, FileDiff, FolderTree, Rows2, WrapText } from "lucide-react";
 import { FileIcon, isImageName } from "../../components/FileIcon";
@@ -200,27 +200,46 @@ const cols = (l: L) => {
   return w;
 };
 
-/** File list on the side of a diff: every changed file, even before its page loads. */
+/** The height of a file in the list (`.diff-tree-item`), and the list's padding above the first. */
+const TREE_ROW = 28.75;
+const TREE_PAD = 4;
+
+/** File list on the side of a diff: every changed file, even before its page loads. Only those in view
+ *  are drawn (a thousand files were most of the page), and the one being read, which may have the focus. */
 function FileTree({ diff, current, go }: { diff: S["Diff"]; current: number; go: (i: number) => void }) {
   const { t } = useTranslation("mergeRequests");
   const list = diff.summary.length ? diff.summary : diff.files.map((f) => ({ old_path: f.old_path, new_path: f.new_path, additions: f.additions, deletions: f.deletions }));
+  const box = useRef<HTMLElement>(null);
+  const v = useVirtualizer({
+    count: list.length,
+    getScrollElement: () => box.current,
+    estimateSize: () => TREE_ROW,
+    overscan: 10,
+    scrollMargin: TREE_PAD,
+    // drawn with the page, not once the list is measured
+    initialRect: { width: 0, height: window.innerHeight },
+    rangeExtractor: (range) => [...new Set([...defaultRangeExtractor(range), current])].filter((i) => i < range.count).sort((a, b) => a - b),
+  });
   return (
-    <nav className="diff-tree" aria-label={t("diff.files")}>
-      {list.map((f, i) => {
-        const path = f.new_path || f.old_path;
-        const slash = path.lastIndexOf("/");
-        return (
-          <button key={i} className={`diff-tree-item ${i === current ? "active" : ""}`} onClick={() => go(i)} title={path}>
-            <FileIcon name={path} size={14} plain={<FileDiff size={14} className="faint" />} />
-            <span className="grow ellipsis">
-              <span>{path.slice(slash + 1)}</span>
-              {slash > 0 && <span className="faint small"> {path.slice(0, slash)}</span>}
-            </span>
-            {f.additions != null && <span className="stat-add small">+{f.additions}</span>}
-            {f.deletions != null && <span className="stat-del small">−{f.deletions}</span>}
-          </button>
-        );
-      })}
+    <nav className="diff-tree" aria-label={t("diff.files")} ref={box}>
+      <div style={{ position: "relative", height: v.getTotalSize() }}>
+        {v.getVirtualItems().map(({ index: i, start }) => {
+          const f = list[i];
+          const path = f.new_path || f.old_path;
+          const slash = path.lastIndexOf("/");
+          return (
+            <button key={i} className={`diff-tree-item ${i === current ? "active" : ""}`} style={{ transform: `translateY(${start - TREE_PAD}px)` }} onClick={() => go(i)} title={path}>
+              <FileIcon name={path} size={14} plain={<FileDiff size={14} className="faint" />} />
+              <span className="grow ellipsis">
+                <span>{path.slice(slash + 1)}</span>
+                {slash > 0 && <span className="faint small"> {path.slice(0, slash)}</span>}
+              </span>
+              {f.additions != null && <span className="stat-add small">+{f.additions}</span>}
+              {f.deletions != null && <span className="stat-del small">−{f.deletions}</span>}
+            </button>
+          );
+        })}
+      </div>
     </nav>
   );
 }

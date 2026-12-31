@@ -33,6 +33,28 @@ test("] walks to the last file and the list follows", async ({ page }) => {
   await expect(page.locator(".diff-tree-item.active")).toContainText("app.ts");
 });
 
+test("a diff of many files draws those of the list in view, and goes to any of them", async ({ page }) => {
+  test.skip(isMobile(page), "the file list is desktop-only");
+  const { project, web, api, remove } = await freshProject(page, "many", { "README.md": "one\n" });
+  try {
+    const actions = Array.from({ length: 100 }, (_, i) => ({ action: "create", file_path: `gen/f${String(i).padStart(3, "0")}.txt`, content: `line ${i}\n` }));
+    await api("post", `/projects/${project.id}/repository/commits`, { branch: "many", start_branch: "main", commit_message: "Many files", actions });
+    const mr = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "many", target_branch: "main", title: "Many files" });
+    await page.goto(`${web}/-/merge_requests/${mr.iid}/diffs`);
+    const items = page.locator(".diff-tree-item");
+    await expect(items.first()).toContainText("f000.txt");
+    await expect(page.locator(".diff-tree-item.active")).toContainText("f000.txt");
+    expect(await items.count()).toBeLessThan(60);
+    // the list scrolls as far as its last file, which opens
+    await page.locator(".diff-tree").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await items.filter({ hasText: "f099.txt" }).click();
+    await expect(page.locator(".diff-tree-item.active")).toContainText("f099.txt");
+    await expect(page.locator(".diff-head").filter({ hasText: "gen/f099.txt" }).first()).toBeInViewport();
+  } finally {
+    await remove();
+  }
+});
+
 test("a diff's tools are one line; what one push changed takes the place of all of it", async ({ page }) => {
   const { project, web, api, remove } = await freshProject(page, "pushes", { "count.txt": "one\n" });
   try {

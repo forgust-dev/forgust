@@ -5518,10 +5518,14 @@ details[open] > summary:not(.markdown *)::before {
   background: var(--bg);
 }
 .diff-tree-item {
+  position: absolute;
+  top: 0;
+  left: 0;
   display: flex;
   align-items: center;
   gap: 6px;
   width: 100%;
+  height: 28.75px; /* TREE_ROW, Diff.tsx */
   padding: 5px 8px;
   border: 0;
   border-radius: var(--radius-sm);
