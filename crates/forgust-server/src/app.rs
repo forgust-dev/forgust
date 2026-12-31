@@ -13,12 +13,14 @@ use axum::routing::get;
 use forgust_storage::{LocalStorage, LocalStorageConfig};
 use sqlx::Connection;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
+use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::auth::oidc::OidcClients;
 use crate::blob::ObjectStoreBlobs;
 use crate::config::Config;
+use crate::error::ApiError;
 use crate::events::InProcessBus;
 use crate::jobs::GraphileQueue;
 use crate::state::{AppState, HookConfig, Inner, RateLimiter, RepoLocks, ResponseCache};
@@ -313,6 +315,12 @@ async fn track(req: Request, next: Next) -> Response {
     resp
 }
 
+/// A request whose handler panicked: a 500 like any other, rather than a dropped connection.
+fn panicked(payload: Box<dyn std::any::Any + Send>) -> Response {
+    let said = payload.downcast_ref::<String>().map(String::as_str).or(payload.downcast_ref::<&str>().copied());
+    ApiError::Internal(anyhow::anyhow!("panicked: {}", said.unwrap_or("no message"))).into_response()
+}
+
 pub fn router(state: AppState) -> Router {
     let api = crate::api::router().layer(CompressionLayer::new());
     Router::new()
@@ -337,6 +345,7 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), security_headers))
         // Pages sites (their own hosts, their own headers): before anything else
         .layer(middleware::from_fn_with_state(state.clone(), crate::pages::by_host))
+        .layer(CatchPanicLayer::custom(panicked))
         .layer(middleware::from_fn(track))
         .layer(middleware::from_fn_with_state(state.clone(), crate::auth::authz::read_or_write))
         .layer(
@@ -383,7 +392,11 @@ pub async fn start(state: AppState) -> anyhow::Result<Running> {
         let mut tick = tokio::time::interval(Duration::from_secs(30));
         loop {
             tick.tick().await;
-            crate::services::flush_held_audit(&s).await;
+            // in a task of its own: a panic there does not end this loop
+            let s = s.clone();
+            if let Err(e) = tokio::spawn(async move { crate::services::flush_held_audit(&s).await }).await {
+                tracing::error!(error = %e, "throttled audit events: will be tried again");
+            }
         }
     });
     // The secret storage: its token renewed, a new data key taken into use
@@ -396,7 +409,10 @@ pub async fn start(state: AppState) -> anyhow::Result<Running> {
             if s.db.is_closed() {
                 return;
             }
-            if let Err(e) = crate::services::data_keys::tick(&s).await {
+            // in a task of its own: a panic there does not end this loop
+            let s = s.clone();
+            let done = tokio::spawn(async move { crate::services::data_keys::tick(&s).await }).await;
+            if let Err(e) = done.map_err(anyhow::Error::from).flatten() {
                 tracing::warn!(error = format!("{e:#}"), "data keys: will be tried again");
             }
         }
@@ -501,6 +517,20 @@ mod tests {
         let options: PgConnectOptions = format!("postgres://forgust:hunter2@127.0.0.1:{port}/forgust").parse().unwrap();
         let said = format!("{:#}", why_unreachable(&options).await);
         assert!(said.contains(&format!("127.0.0.1:{port}")) && said.contains("refused") && !said.contains("hunter2"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_panic_is_a_500_that_does_not_say_why() {
+        use tower::ServiceExt;
+        async fn overflows() -> String {
+            let most = std::hint::black_box(u32::MAX);
+            (most + 1).to_string()
+        }
+        let app = Router::new().route("/", get(overflows)).layer(CatchPanicLayer::custom(panicked));
+        let resp = app.oneshot(Request::new(axum::body::Body::empty())).await.unwrap();
+        assert_eq!(resp.status(), 500);
+        let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        assert_eq!(&body[..], br#"{"error":"internal","message":"internal error"}"#);
     }
 
     #[test]

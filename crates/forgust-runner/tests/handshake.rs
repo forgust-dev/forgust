@@ -12,7 +12,7 @@ use forgust_runner::executor::{Cancel, Executor, JobResult, Log};
 use forgust_runner::key::RunnerKey;
 use forgust_runner_protocol::auth::{NONCE_LEN, challenge_payload};
 use forgust_runner_protocol::job::{Image, Job, ProjectRef};
-use forgust_runner_protocol::message::{ExecutorKind, Outcome, RefuseReason, ResumeAction, ResumeJob, ResumedJob, Welcome};
+use forgust_runner_protocol::message::{ExecutorKind, FailureReason, Outcome, RefuseReason, ResumeAction, ResumeJob, ResumedJob, Welcome};
 use forgust_runner_protocol::{JobId, RunnerMsg, ServerMsg};
 use futures::{SinkExt, StreamExt};
 use tokio::net::TcpListener;
@@ -298,6 +298,42 @@ impl Executor for SlowCleanup {
             JobResult::success()
         })
     }
+}
+
+/// Panics on every job.
+struct Panics;
+
+impl Executor for Panics {
+    fn kind(&self) -> ExecutorKind {
+        ExecutorKind::Docker
+    }
+
+    fn slots(&self) -> u32 {
+        2
+    }
+
+    fn run(&self, _job: Job, _log: Log, _cancel: Cancel) -> std::pin::Pin<Box<dyn Future<Output = JobResult> + Send>> {
+        Box::pin(async { panic!("a bug") })
+    }
+}
+
+#[tokio::test]
+async fn a_job_whose_executor_panics_fails_and_gives_its_slot_back() {
+    let s = setup().await;
+    let runner = tokio::spawn(forgust_runner::connection::run_with(s.cfg.clone(), Some(Arc::new(Panics)), std::future::pending()));
+    let mut ws = accept(&s).await;
+    send(&mut ws, &welcome()).await;
+    // more jobs than its two slots: each is given back
+    for id in [1, 2, 3] {
+        send(&mut ws, &ServerMsg::Assign { job: Box::new(job(id)) }).await;
+        assert_eq!(recv_next(&mut ws).await, RunnerMsg::Accept { job: JobId(id) });
+        let RunnerMsg::Finished(f) = recv_next(&mut ws).await else { panic!("expected finished") };
+        assert_eq!((f.job, f.outcome, f.failure_reason), (JobId(id), Outcome::Failed, Some(FailureReason::RunnerSystemFailure)));
+        assert!(f.log_offset > 0, "its log says so");
+        send(&mut ws, &ServerMsg::Recorded { job: JobId(id) }).await;
+    }
+    send(&mut ws, &ServerMsg::Drain).await;
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
 }
 
 /// The free slots of the next capacity update.
