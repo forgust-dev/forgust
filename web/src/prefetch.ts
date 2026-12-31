@@ -148,6 +148,15 @@ export const fetchers = {
   mr: (pid: number, iid: number) => api.get<S["MrDetail"]>(`/projects/${pid}/merge_requests/${iid}`),
   project: (id: number) => api.get<S["ProjectDetail"]>(`/projects/${id}`),
   pathResolve: (path: string) => api.get<S["Resolved"]>(`/resolve${qs({ path })}`),
+  /** What is at an address, with what its page asks next: the project, and where the ref of its code ends
+   *  (`code`, `main/src/lib.rs`). Kept as the page reads them. In one answer: each asked in its turn, they
+   *  took three trips to the server before the page could ask for what it shows. */
+  addressed: async (qc: QueryClient, path: string, code?: string) => {
+    const { project, code: at, ...found } = await api.get<S["Resolved"]>(`/resolve${qs({ path, detail: true, code })}`);
+    if (project) qc.setQueryData<S["ProjectDetail"]>(keys.project(found.id), project);
+    if (at && code) qc.setQueryData<S["RefResolved"]>(keys.resolve(found.id, code), at);
+    return found as S["Resolved"];
+  },
   group: (id: number) => api.get<S["GroupDetail"]>(`/groups/${id}`),
   attention: (pid: number) => api.get<S["ProjectAttention"]>(`/projects/${pid}/attention`),
 };

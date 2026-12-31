@@ -504,3 +504,18 @@ test("Back to a job: the page left stays until it is there, never an empty one",
     await remove();
   }
 });
+
+test("a file opened by its address: the project and its ref come with the address, not asked one after the other", async ({ page }) => {
+  const { project, web, remove } = await freshProject(page, "direct", { "src/main.rs": "fn main() {}\n" });
+  try {
+    const asked: string[] = [];
+    page.on("request", (r) => asked.push(decodeURIComponent(r.url())));
+    await page.goto(`${web}/-/blob/main/src/main.rs`);
+    await expect(page.locator("main")).toContainText("fn main()");
+    // (the sidebar asks for its group's)
+    expect(asked.filter((u) => u.includes(`/api/v1/resolve?path=${web.slice(1)}`))).toHaveLength(1);
+    expect(asked.filter((u) => u.endsWith(`/projects/${project.id}`) || u.includes("/repository/resolve"))).toEqual([]);
+  } finally {
+    await remove();
+  }
+});

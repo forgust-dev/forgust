@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
-import { useQuery, type QueryClient } from "../api/query";
+import { useQuery, useQueryClient, type QueryClient } from "../api/query";
 import { fetchers, keys, prefetch } from "../prefetch";
 import { ErrorBox, NotFound, readError, Spinner } from "../components/ui";
 import { chunk } from "../lazy";
@@ -44,6 +44,15 @@ function splitPath(pathname: string): [base: string, rest: string] {
   return [base, rest];
 }
 
+/** The pages of a project whose address goes on with a ref and a path in it. */
+const OF_CODE = /^(?:tree|blob|blame)\/(.+)$/;
+
+/** Asks what is at an address: the same request ahead of its page and by it. */
+const addressQuery = (qc: QueryClient, base: string, rest: string) => ({
+  queryKey: keys.pathResolve(base),
+  queryFn: () => fetchers.addressed(qc, base, OF_CODE.exec(rest)?.[1]),
+});
+
 /**
  * A full load of such an address, or a navigation on its way there: what is there is asked while the
  * session is (not once the page renders), then the project or the group itself, and the code of its page
@@ -53,7 +62,7 @@ export async function pathCode(qc: QueryClient, pathname: string): Promise<void>
   const [base, rest] = splitPath(pathname);
   if (!base) return;
   // the very request of the page (below), tried again as it would
-  const ask = (path: string) => qc.fetchQuery({ queryKey: keys.pathResolve(path), queryFn: () => fetchers.pathResolve(path) });
+  const ask = (path: string) => qc.fetchQuery(addressQuery(qc, path, rest));
   let found = await ask(base);
   // an old path: the page goes on to the new one, whose code is what is needed
   if (found.redirected) found = await ask(found.full_path);
@@ -78,11 +87,8 @@ export function PathRoute() {
   const nav = useNavigate();
   const { user } = useSession();
   const [base, rest] = splitPath(loc.pathname);
-  const q = useQuery({
-    queryKey: keys.pathResolve(base),
-    queryFn: () => fetchers.pathResolve(base),
-    enabled: !!base,
-  });
+  const qc = useQueryClient();
+  const q = useQuery({ ...addressQuery(qc, base, rest), enabled: !!base });
 
   // an address not found: a project there leaves your recent projects
   useForgetProject(user?.id, q.error instanceof ApiError && q.error.status === 404 ? base : null);

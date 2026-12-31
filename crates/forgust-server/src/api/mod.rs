@@ -558,19 +558,38 @@ impl Paging {
 pub struct ResolveQuery {
     /// A URL path: group/project, a group or a username.
     path: String,
+    /// With the project itself, when the path is a project's.
+    #[serde(default)]
+    detail: bool,
+    /// A ref of the project, and a path in it: `main/src/lib.rs`.
+    code: Option<String>,
 }
 
 /// Resolve a URL path to a project, group or user namespace (used by the web app
-/// for GitLab-shaped URLs). Old paths report where they moved.
+/// for GitLab-shaped URLs). Old paths report where they moved. What a page of a
+/// project asks next, the project and where its ref ends, can come with it.
 #[utoipa::path(get, path = "/api/v1/resolve", params(ResolveQuery), responses((status = 200, body = dto::Resolved)), tag = "projects")]
 async fn resolve_path(State(state): State<AppState>, Viewer(p): Viewer, Query(q): Query<ResolveQuery>) -> ApiResult<Json<dto::Resolved>> {
     let path = q.path.trim_matches('/');
     let mut conn = state.db.acquire().await?;
     let hit = forgust_db::routes::lookup(&mut conn, path).await?.ok_or(ApiError::NotFound)?;
     drop(conn);
+    let (mut project, mut code) = (None, None);
     let kind = if hit.source_type == "project" {
         let proj = forgust_db::projects::find(&state.db, hit.source_id).await?.ok_or(ApiError::NotFound)?;
         require_project(&state, &p, ProjectAction::Read, &proj).await?;
+        // moved: the app goes on to the new address first, and asks there
+        if !hit.redirected {
+            let with_code = async {
+                let at = q.code.as_deref().filter(|c| !c.is_empty())?;
+                require_project(&state, &p, ProjectAction::ReadCode, &proj).await.ok()?;
+                // not there: the page asks for it by itself, and says so
+                repo::split_ref(&state, &proj, at).await.ok()
+            };
+            let with_project = async { if q.detail { projects::detail(&state, &p, &proj).await.map(Some) } else { Ok(None) } };
+            let (d, c) = tokio::join!(with_project, with_code);
+            (project, code) = (d?.map(Box::new), c);
+        }
         "project"
     } else {
         let ns = forgust_db::namespaces::find(&state.db, hit.source_id).await?.ok_or(ApiError::NotFound)?;
@@ -593,7 +612,7 @@ async fn resolve_path(State(state): State<AppState>, Viewer(p): Viewer, Query(q)
             "user"
         }
     };
-    Ok(Json(dto::Resolved { kind: kind.into(), id: hit.source_id, full_path: hit.path, redirected: hit.redirected }))
+    Ok(Json(dto::Resolved { kind: kind.into(), id: hit.source_id, full_path: hit.path, redirected: hit.redirected, project, code }))
 }
 
 /// The style sheet of syntax highlighting (for the web app).
