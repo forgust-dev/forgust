@@ -21,6 +21,9 @@ function dated(day: string, run: () => void) {
   }
 }
 
+/** The day it was `days` ago. */
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+
 test("branches: theirs, those in progress, and those already in main, deleted together", async ({ page }) => {
   const { api, git, commit, project, web, remove } = await freshProject(page, "branches", { "README.md": "# Branches\n" });
   const bea = `bea-${Date.now() % 1_000_000}`;
@@ -37,19 +40,22 @@ test("branches: theirs, those in progress, and those already in main, deleted to
       git("push", "-q", by, name);
     };
     branch("feat/mine");
-    branch("feat/hers", hers.toString());
+    // a day apart: branches are sorted by the second, and two commits of the same one go by name
+    dated(daysAgo(2), () => branch("feat/hers", hers.toString()));
     dated("2024-02-03", () => branch("old/spike", hers.toString()));
     for (const [name, method, days] of [
       ["feat/merged", "merge", 2],
       ["feat/squashed", "squash", 1],
     ] as const) {
-      dated(new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10), () => branch(name));
+      dated(daysAgo(days), () => branch(name));
+      // a push is written down after it: once merged, it would be one made since the merge
+      await expect.poll(async () => (await api("get", `/projects/${project.id}/attention`)).pushed_branches.map((b: { name: string }) => b.name)).toContain(name);
       const { iid } = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: name, title: `feat: ${name}` });
       await api("post", `/projects/${project.id}/merge_requests/${iid}/merge`, { method, remove_source_branch: false });
     }
     // merged into another branch than main, which has yet to get it
     git("push", "-q", "origin", "main:staging");
-    branch("feat/staged", hers.toString());
+    dated(daysAgo(1), () => branch("feat/staged", hers.toString()));
     const staged = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "feat/staged", target_branch: "staging", title: "feat: staged" });
     await api("post", `/projects/${project.id}/merge_requests/${staged.iid}/merge`, { method: "merge", remove_source_branch: false });
 
