@@ -88,7 +88,7 @@ pull_policy = "if-not-present"   # or "always", "never"; jobs may choose their o
 # cpus = "2"                # per job container
 # memory_mb = 4096          # per job container
 # warm_idle_secs = 600      # containers started ahead for images used this recently; 0 turns that off
-# git_image = "ghcr.io/forgust-dev/forgust-runner:0.18.0"   # checkouts in images without git; else the runner's own image at its version
+# git_image = "ghcr.io/forgust-dev/forgust-runner:0.18.1"   # checkouts in images without git; else the runner's own image at its version
 
 [shell]                     # jobs without an image, on this host; off by default
 # slots = 2                 # jobs at once; 0 (the default) turns it off
@@ -363,7 +363,7 @@ command to paste, on a Linux machine with systemd, `curl` and `git`, is:
 
 ```sh
 d=$(mktemp -d) && curl -fsSL \
-  https://github.com/forgust-dev/forgust/releases/download/v0.18.0/forgust-runner-0.18.0-linux-$(uname -m).tar.gz \
+  https://github.com/forgust-dev/forgust/releases/download/v0.18.1/forgust-runner-0.18.1-linux-$(uname -m).tar.gz \
   | tar -xz -C "$d" &&
 sudo "$d/bin/forgust-runner" install \
   --url https://git.example.com \
@@ -396,7 +396,7 @@ and a signed build provenance, as the images have. To check the archive
 before it is unpacked, put this in place of the command's first three lines:
 
 ```sh
-v=0.18.0; archive=forgust-runner-$v-linux-$(uname -m).tar.gz
+v=0.18.1; archive=forgust-runner-$v-linux-$(uname -m).tar.gz
 base=https://github.com/forgust-dev/forgust/releases/download/v$v
 curl -fsSLO $base/$archive
 curl -fsSL $base/forgust-runner-$v.sha256 | sha256sum -c --ignore-missing
@@ -410,7 +410,7 @@ The old Node goes first: unpacking over it would keep the files the new one
 no longer has.
 
 ```sh
-v=0.18.0
+v=0.18.1
 sudo systemctl stop forgust-runner    # its jobs finish first
 sudo rm -r /usr/local/lib/forgust-runner
 curl -fsSL https://github.com/forgust-dev/forgust/releases/download/v$v/forgust-runner-$v-linux-$(uname -m).tar.gz \
