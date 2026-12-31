@@ -19,12 +19,12 @@ chrono.workspace = true
 chrono-tz = "0.10"
 croner = "5"
 thiserror.workspace = true
-saphyr = "0.4.1"
-saphyr-parser = "0.4.1"
+saphyr = "0.5.0"
+saphyr-parser = "0.5.0"
 indexmap = "2"
 globset = "0.4"
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-jsonschema = { version = "0.67", default-features = false }
+jsonschema = { version = "0.68", default-features = false }

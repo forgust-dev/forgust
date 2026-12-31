@@ -37,7 +37,7 @@ chrono.workspace = true
 bytes.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
 # config file plus FORGUST_RUNNER_* variables, like the server's config
-figment = { version = "0.10", features = ["toml", "env"] }
+figment = { version = "0.11", features = ["toml", "env"] }
 toml = "1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # the runner's key (ML-DSA-65); rustls brings it already
