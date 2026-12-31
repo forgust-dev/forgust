@@ -1454,5 +1454,7 @@ mod tests {
         assert!(refused(UNKNOWN).is_some_and(|e| e.contains("ssh-foo@example.com keys are not supported")));
         assert!(parse_public_key(RSA_2048).is_ok());
         assert!(parse_public_key(ED25519).is_ok());
+        let post_quantum = russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::MlDsa44Ed25519).unwrap();
+        assert!(parse_public_key(&post_quantum.public_key().to_openssh().unwrap()).is_ok());
     }
 }
