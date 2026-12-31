@@ -822,14 +822,17 @@ function FileCommit({ ctx, c }: { ctx: Ctx; c: S["CommitInfo"] }) {
   );
 }
 
+const blameOf = (ctx: Ctx, res: S["RefResolved"]) =>
+  queryOptions({
+    queryKey: ["blame", ctx.p.id, res.commit, res.path],
+    queryFn: () => api.get<S["BlameResponse"]>(`${ctx.base}/blame${qs({ ref: res.commit, path: res.path })}`),
+  });
+
 /** Who last changed each run of lines, when and why, in a margin beside them (a phone: who and
  *  when). The file's own lines hold the place while it comes, its margin empty. */
 function BlameLines({ ctx, res, lines, wrap }: { ctx: Ctx; res: S["RefResolved"]; lines: string[]; wrap: boolean }) {
   useTranslation("code"); // `shortly`, again as the language changes
-  const q = useQuery({
-    queryKey: ["blame", ctx.p.id, res.commit, res.path],
-    queryFn: () => api.get<S["BlameResponse"]>(`${ctx.base}/blame${qs({ ref: res.commit, path: res.path })}`),
-  });
+  const q = useQuery(blameOf(ctx, res));
   // a narrow card (a phone, or beside the tree on a small screen): who and when, not why
   const box = useRef<HTMLDivElement>(null);
   const cardWidth = useWidth(box);
@@ -951,7 +954,7 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
     queryFn: () => api.get<S["CommitInfo"][]>(`${ctx.base}/commits${qs({ ref: res.commit, path: res.path, per_page: 1 })}`),
     staleTime: Infinity,
   });
-  useAhead(blockOf(ctx, res.path));
+  useAhead(blockOf(ctx, res.path), blame && blameOf(ctx, res));
   // a link to lines shows them: a Markdown file's are in its code
   const [view, setView] = useState<"preview" | "code">(() => (parseLineHash(loc.hash) ? "code" : "preview"));
   const [wrap, setWrap] = usePref("code.wrap", true);
