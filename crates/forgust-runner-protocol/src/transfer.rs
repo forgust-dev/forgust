@@ -122,16 +122,14 @@ pub fn cache_key_scope(scoped: &str) -> Option<&str> {
         return Some(if p { PROTECTED } else { NON_PROTECTED });
     }
     let at = scoped.rfind(BUILTIN)?;
-    let source = &scoped[at + BUILTIN.len()..];
-    (!source.is_empty() && source.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')).then(|| &scoped[at..])
+    let scope = scoped.get(at..)?;
+    let source = scope.strip_prefix(BUILTIN)?;
+    (!source.is_empty() && source.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')).then_some(scope)
 }
 
 /// A scoped key without its scope; unchanged when it isn't scoped.
 pub fn unscoped_cache_key(scoped: &str) -> &str {
-    match cache_key_scope(scoped) {
-        Some(end) => &scoped[..scoped.len() - end.len()],
-        None => scoped,
-    }
+    cache_key_scope(scoped).and_then(|scope| scoped.strip_suffix(scope)).unwrap_or(scoped)
 }
 
 /// Whether the scoped key `key` is `prefix` (unscoped) and more, in `scope`.

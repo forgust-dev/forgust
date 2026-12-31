@@ -31,7 +31,7 @@ impl Pattern {
     /// Whether it matches `path`, or a directory `path` is under (the
     /// workspace too: `.` takes everything).
     pub fn takes(&self, path: &[&str]) -> bool {
-        !path.is_empty() && (0..=path.len()).any(|n| segs_match(&self.0, &path[..n]))
+        !path.is_empty() && (0..=path.len()).filter_map(|n| path.get(..n)).any(|dir| segs_match(&self.0, dir))
     }
 
     /// Whether something under the directory `dir` could match.
@@ -40,22 +40,45 @@ impl Pattern {
     }
 }
 
-fn seg_match(p: &[char], s: &str) -> bool {
-    let mut chars = s.chars();
-    match p.split_first() {
-        None => s.is_empty(),
-        Some(('*', rest)) => s.char_indices().map(|(i, _)| i).chain([s.len()]).any(|i| seg_match(rest, &s[i..])),
-        Some(('?', rest)) => chars.next().is_some() && seg_match(rest, chars.as_str()),
-        Some((c, rest)) => chars.next() == Some(*c) && seg_match(rest, chars.as_str()),
+/// Whether `pattern` takes all of `items`: each of its elements one that `one` accepts, or any
+/// number of them where `any` says so. When what follows fails, only the last of those takes one
+/// more (an earlier one would gain nothing), so the time stays within the product of the two
+/// lengths however many there are.
+fn matches<P, I: Iterator<Item: Copy> + Clone>(
+    pattern: &[P],
+    items: I,
+    any: impl Fn(&P) -> bool,
+    one: impl Fn(&P, I::Item) -> bool,
+) -> bool {
+    let (mut p, mut rest) = (pattern, items);
+    // what follows the last "any", and the items it has not taken yet
+    let mut last: Option<(&[P], I)> = None;
+    loop {
+        let mut more = rest.clone();
+        match (p.split_first(), more.next()) {
+            (Some((e, after)), _) if any(e) => {
+                last = Some((after, rest.clone()));
+                p = after;
+            }
+            (None, None) => return true,
+            (Some((e, after)), Some(item)) if one(e, item) => (p, rest) = (after, more),
+            _ => {
+                let Some((after, left)) = &mut last else { return false };
+                if left.next().is_none() {
+                    return false;
+                }
+                (p, rest) = (*after, left.clone());
+            }
+        }
     }
 }
 
+fn seg_match(p: &[char], s: &str) -> bool {
+    matches(p, s.chars(), |p| *p == '*', |p, c| *p == '?' || *p == c)
+}
+
 fn segs_match(p: &[Seg], path: &[&str]) -> bool {
-    match p.split_first() {
-        None => path.is_empty(),
-        Some((Seg::Any, rest)) => (0..=path.len()).any(|i| segs_match(rest, &path[i..])),
-        Some((Seg::Name(n), rest)) => path.first().is_some_and(|s| seg_match(n, s)) && segs_match(rest, &path[1..]),
-    }
+    matches(p, path.iter(), |p| *p == Seg::Any, |p, s| matches!(p, Seg::Name(n) if seg_match(n, s)))
 }
 
 fn prefix_ok(p: &[Seg], dir: &[&str]) -> bool {
@@ -121,11 +144,24 @@ mod tests {
         assert!(p("dist/**/app?", "dist/a/b/app1"));
         assert!(p("./out", "out/x"));
         assert!(p(".", "out/x") && p("./", "README.md"));
+        assert!(p("a*b*c", "aXbXbXc") && !p("a*b*c", "aXbXbX"));
+        assert!(p("*", "é") && p("é?*", "éa") && !p("?", "ab"));
+        assert!(p("a/**/b/**/c", "a/b/x/b/y/c") && !p("a/**/b/**/c", "a/x/c"));
         let under = |s: &str, dir: &str| Pattern::new(s).may_take_under(&dir.split('/').collect::<Vec<_>>());
         assert!(under("target/debug/app", "target"));
         assert!(!under("target/debug/app", "src"));
         assert!(under("**/*.xml", "src"));
         assert!(under("t*/x", "target"));
+    }
+
+    #[test]
+    fn many_wildcards_take_no_longer() {
+        // tried each way, these take longer than anyone waits
+        let began = std::time::Instant::now();
+        let name = "a".repeat(200);
+        assert!(!Pattern::new(&format!("{}b", "a*".repeat(50))).takes(&[&name]));
+        assert!(!Pattern::new(&format!("{}b", "**/a/".repeat(20))).takes(&["a"; 100]));
+        assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
     }
 
     #[test]

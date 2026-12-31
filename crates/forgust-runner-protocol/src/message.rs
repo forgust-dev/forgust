@@ -201,8 +201,8 @@ pub struct CachePart {
 impl CachePart {
     /// One more entry, of `bytes`.
     pub fn add(&mut self, bytes: u64) {
-        self.bytes += bytes;
-        self.entries += 1;
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.entries = self.entries.saturating_add(1);
     }
 }
 

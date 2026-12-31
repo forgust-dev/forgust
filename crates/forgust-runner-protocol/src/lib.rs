@@ -15,6 +15,18 @@
 //! `Welcome`.
 
 #![forbid(unsafe_code)]
+// neither end trusts the other, and a job writes some of what they read
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::arithmetic_side_effects,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 
 pub mod agent;
 pub mod auth;

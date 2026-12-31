@@ -177,8 +177,8 @@ impl Free {
         let mut free = Self::default();
         for e in executors {
             match e.kind.runs_images() {
-                true => free.image += e.slots_free,
-                false => free.host += e.slots_free,
+                true => free.image = free.image.saturating_add(e.slots_free),
+                false => free.host = free.host.saturating_add(e.slots_free),
             }
         }
         for host in offered {
@@ -974,7 +974,7 @@ impl RunnerRelease {
             Self::Unsupported
         } else if r.minor == s.minor {
             if r.cmp_precedence(&s).is_lt() { Self::Older } else { Self::Current }
-        } else if r.minor + 1 == s.minor {
+        } else if r.minor.checked_add(1) == Some(s.minor) {
             Self::Expiring
         } else {
             Self::Unsupported
@@ -1117,6 +1117,10 @@ mod tests {
         let docker_only = Free::of(&executors[..1], std::iter::empty());
         assert!(docker_only.any() && docker_only.host == 0);
         assert!(!Free::default().any());
+        // a runner says what it likes
+        let many =
+            [e(ExecutorKind::Docker, u32::MAX), e(ExecutorKind::Docker, 2), e(ExecutorKind::Host, u32::MAX), e(ExecutorKind::Host, 1)];
+        assert_eq!(Free::of(&many, std::iter::empty()), Free { image: u32::MAX, host: u32::MAX });
     }
 
     #[test]
@@ -1129,6 +1133,7 @@ mod tests {
         for refused in ["0.9.0", "0.12.0", "1.11.0", "garbage"] {
             assert_eq!(R::next_to(refused, "0.11.0"), R::Unsupported, "{refused}");
         }
+        assert_eq!(R::next_to(&format!("1.{}.0", u64::MAX), "1.0.0"), R::Unsupported);
     }
 
     #[test]
