@@ -9,11 +9,28 @@
 //! one expression is refused.
 
 #![forbid(unsafe_code)]
+// whoever pushes writes these: the server evaluates them, and the runner
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::arithmetic_side_effects,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 
 use std::fmt;
 
 const MAX_LEN: usize = 4096;
 const MAX_DEPTH: usize = 50;
+/// Most operators in one expression: `a || b || c` nests one deeper with each, and what goes
+/// through it takes as much stack.
+const MAX_OPERATORS: usize = 500;
+/// The longest text `format()` makes: one in another multiplies what it is given.
+const MAX_TEXT: usize = 1 << 20;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Val {
@@ -137,8 +154,7 @@ impl Expr {
         self.walk(&mut |e| match e {
             Expr::Ctx(path) => {
                 let name = path.join(".");
-                let runtime_github = path[0] == "github" && path.get(1).is_some_and(|p| p == "token");
-                if RUNTIME_CONTEXTS.contains(&path[0].as_str()) || runtime_github {
+                if at_runtime(path) {
                     runtime.get_or_insert(name);
                 } else {
                     creation.get_or_insert(name);
@@ -166,10 +182,7 @@ impl Expr {
     pub fn runtime_part(&self) -> Option<String> {
         let mut found = None;
         self.walk(&mut |e| match e {
-            Expr::Ctx(path) if RUNTIME_CONTEXTS.contains(&path[0].as_str()) => {
-                found.get_or_insert(path.join("."));
-            }
-            Expr::Ctx(path) if path[0] == "github" && path.get(1).is_some_and(|p| p == "token") => {
+            Expr::Ctx(path) if at_runtime(path) => {
                 found.get_or_insert(path.join("."));
             }
             Expr::Call(f, _) if STATUS_FUNCTIONS.contains(&f.as_str()) => {
@@ -185,7 +198,7 @@ impl Expr {
         let mut found = false;
         self.walk(&mut |e| {
             if let Expr::Ctx(path) = e
-                && path[0] == name
+                && path.first().is_some_and(|c| c == name)
             {
                 found = true;
             }
@@ -227,6 +240,15 @@ impl Expr {
             }
             Expr::Call(_, args) => args.iter().for_each(|a| a.walk(f)),
         }
+    }
+}
+
+/// Whether only the runner knows what is at this path.
+fn at_runtime(path: &[String]) -> bool {
+    match path {
+        [github, token, ..] if github == "github" && token == "token" => true,
+        [context, ..] => RUNTIME_CONTEXTS.contains(&context.as_str()),
+        [] => false,
     }
 }
 
@@ -278,7 +300,7 @@ impl<'a> RuntimeRef<'a> {
             ["steps", ..] => return invalid(format!("`{}`: a step has `outputs.NAME`, `outcome` and `conclusion`", p.join("."))),
             ["env", name] => RuntimeRef::Env(name),
             ["secrets", name] => RuntimeRef::Secret(name),
-            ["env" | "secrets"] => return invalid(format!("`{0}` alone has no value: write `{0}.NAME`", p[0])),
+            [context @ ("env" | "secrets")] => return invalid(format!("`{context}` alone has no value: write `{context}.NAME`")),
             ["job", "status"] => RuntimeRef::JobStatus,
             ["job", ..] => return invalid("`job` has `status`".into()),
             ["runner", "os"] => RuntimeRef::RunnerOs,
@@ -332,135 +354,81 @@ enum Tok {
     Star,
 }
 
+/// The operators and the punctuation, a longer one before what it starts with.
+const SYMBOLS: &[(&str, Tok)] = &[
+    ("!=", Tok::Cmp(CmpOp::Ne)),
+    ("==", Tok::Cmp(CmpOp::Eq)),
+    ("<=", Tok::Cmp(CmpOp::Le)),
+    (">=", Tok::Cmp(CmpOp::Ge)),
+    ("&&", Tok::And),
+    ("||", Tok::Or),
+    ("!", Tok::Not),
+    ("<", Tok::Cmp(CmpOp::Lt)),
+    (">", Tok::Cmp(CmpOp::Gt)),
+    (".", Tok::Dot),
+    ("(", Tok::LParen),
+    (")", Tok::RParen),
+    ("[", Tok::LBracket),
+    ("]", Tok::RBracket),
+    (",", Tok::Comma),
+    ("*", Tok::Star),
+];
+
+/// The start of `s` whose characters `keep` takes, and the rest.
+fn take_while(s: &str, keep: impl Fn(char) -> bool) -> (&str, &str) {
+    s.find(|c| !keep(c)).and_then(|at| s.split_at_checked(at)).unwrap_or((s, ""))
+}
+
 fn lex(src: &str) -> Result<Vec<Tok>, String> {
-    let chars: Vec<char> = src.chars().collect();
     let mut out = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        let next = chars.get(i + 1).copied();
-        match c {
-            c if c.is_whitespace() => i += 1,
-            '\'' => {
-                let mut s = String::new();
-                i += 1;
-                loop {
-                    match chars.get(i) {
-                        None => return Err("a string is missing its closing `'`".into()),
-                        Some('\'') if chars.get(i + 1) == Some(&'\'') => {
-                            s.push('\'');
-                            i += 2;
-                        }
-                        Some('\'') => {
-                            i += 1;
-                            break;
-                        }
-                        Some(&c) => {
-                            s.push(c);
-                            i += 1;
-                        }
-                    }
-                }
-                out.push(Tok::Str(s));
-            }
-            '"' => return Err("strings take single quotes: 'like this'".into()),
-            '0'..='9' => {
-                let start = i;
-                while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '.') {
-                    i += 1;
-                }
-                let text: String = chars[start..i].iter().collect();
-                let n = match text.strip_prefix("0x") {
-                    Some(h) => i64::from_str_radix(h, 16).ok().map(|i| i as f64),
-                    None => text.parse().ok(),
-                };
-                out.push(Tok::Num(n.ok_or_else(|| format!("`{text}` is not a number"))?));
-            }
-            '-' if next.is_some_and(|n| n.is_ascii_digit()) => {
-                let start = i;
-                i += 1;
-                while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
-                    i += 1;
-                }
-                let text: String = chars[start..i].iter().collect();
-                out.push(Tok::Num(text.parse().map_err(|_| format!("`{text}` is not a number"))?));
-            }
-            c if c.is_ascii_alphabetic() || c == '_' => {
-                let start = i;
-                while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_' || chars[i] == '-') {
-                    i += 1;
-                }
-                out.push(Tok::Ident(chars[start..i].iter().collect()));
-            }
-            '.' => {
-                out.push(Tok::Dot);
-                i += 1;
-            }
-            '(' => {
-                out.push(Tok::LParen);
-                i += 1;
-            }
-            ')' => {
-                out.push(Tok::RParen);
-                i += 1;
-            }
-            '[' => {
-                out.push(Tok::LBracket);
-                i += 1;
-            }
-            ']' => {
-                out.push(Tok::RBracket);
-                i += 1;
-            }
-            ',' => {
-                out.push(Tok::Comma);
-                i += 1;
-            }
-            '*' => {
-                out.push(Tok::Star);
-                i += 1;
-            }
-            '!' if next == Some('=') => {
-                out.push(Tok::Cmp(CmpOp::Ne));
-                i += 2;
-            }
-            '!' => {
-                out.push(Tok::Not);
-                i += 1;
-            }
-            '=' if next == Some('=') => {
-                out.push(Tok::Cmp(CmpOp::Eq));
-                i += 2;
-            }
-            '<' if next == Some('=') => {
-                out.push(Tok::Cmp(CmpOp::Le));
-                i += 2;
-            }
-            '<' => {
-                out.push(Tok::Cmp(CmpOp::Lt));
-                i += 1;
-            }
-            '>' if next == Some('=') => {
-                out.push(Tok::Cmp(CmpOp::Ge));
-                i += 2;
-            }
-            '>' => {
-                out.push(Tok::Cmp(CmpOp::Gt));
-                i += 1;
-            }
-            '&' if next == Some('&') => {
-                out.push(Tok::And);
-                i += 2;
-            }
-            '|' if next == Some('|') => {
-                out.push(Tok::Or);
-                i += 2;
-            }
-            '=' => return Err("`=` is not an operator: compare with `==`".into()),
-            c => return Err(format!("unexpected `{c}`")),
-        }
+    let mut rest = src.trim_start();
+    while let Some(c) = rest.chars().next() {
+        let tok;
+        (tok, rest) = if let Some((t, after)) = SYMBOLS.iter().find_map(|(symbol, t)| Some((t, rest.strip_prefix(symbol)?))) {
+            (t.clone(), after)
+        } else if let Some(quoted) = rest.strip_prefix('\'') {
+            string(quoted)?
+        } else if c.is_ascii_digit() {
+            let (text, after) = take_while(rest, |c| c.is_ascii_alphanumeric() || c == '.');
+            let n = match text.strip_prefix("0x") {
+                Some(h) => i64::from_str_radix(h, 16).ok().map(|i| i as f64),
+                None => text.parse().ok(),
+            };
+            (Tok::Num(n.ok_or_else(|| format!("`{text}` is not a number"))?), after)
+        } else if let Some(digits) = rest.strip_prefix('-').filter(|r| r.starts_with(|c: char| c.is_ascii_digit())) {
+            let (text, after) = take_while(digits, |c| c.is_ascii_digit() || c == '.');
+            let n: f64 = text.parse().map_err(|_| format!("`-{text}` is not a number"))?;
+            (Tok::Num(-n), after)
+        } else if c.is_ascii_alphabetic() || c == '_' {
+            let (name, after) = take_while(rest, |c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            (Tok::Ident(name.to_owned()), after)
+        } else {
+            return Err(match c {
+                '"' => "strings take single quotes: 'like this'".into(),
+                '=' => "`=` is not an operator: compare with `==`".into(),
+                c => format!("unexpected `{c}`"),
+            });
+        };
+        out.push(tok);
+        rest = rest.trim_start();
     }
     Ok(out)
+}
+
+/// A string from after its opening quote, and what follows it: `''` in it is a quote.
+fn string(mut rest: &str) -> Result<(Tok, &str), String> {
+    let mut s = String::new();
+    loop {
+        let (text, after) = rest.split_once('\'').ok_or("a string is missing its closing `'`")?;
+        s.push_str(text);
+        match after.strip_prefix('\'') {
+            Some(more) => {
+                s.push('\'');
+                rest = more;
+            }
+            None => return Ok((Tok::Str(s), after)),
+        }
+    }
 }
 
 struct Parser {
@@ -476,9 +444,13 @@ impl Parser {
         self.toks.get(self.at)
     }
 
+    fn advance(&mut self) {
+        self.at = self.at.saturating_add(1);
+    }
+
     fn eat(&mut self, t: &Tok) -> bool {
         if self.peek() == Some(t) {
-            self.at += 1;
+            self.advance();
             true
         } else {
             false
@@ -486,7 +458,7 @@ impl Parser {
     }
 
     fn deeper(&mut self) -> Result<(), String> {
-        self.depth += 1;
+        self.depth = self.depth.saturating_add(1);
         if self.depth > MAX_DEPTH { Err("the expression nests too deeply".into()) } else { Ok(()) }
     }
 
@@ -496,7 +468,7 @@ impl Parser {
         while self.eat(&Tok::Or) {
             e = Expr::Or(Box::new(e), Box::new(self.and()?));
         }
-        self.depth -= 1;
+        self.depth = self.depth.saturating_sub(1);
         Ok(e)
     }
 
@@ -511,7 +483,7 @@ impl Parser {
     fn eq(&mut self) -> Result<Expr, String> {
         let mut e = self.rel()?;
         while let Some(Tok::Cmp(op @ (CmpOp::Eq | CmpOp::Ne))) = self.peek().cloned() {
-            self.at += 1;
+            self.advance();
             e = Expr::Cmp(op, Box::new(e), Box::new(self.rel()?));
         }
         Ok(e)
@@ -520,7 +492,7 @@ impl Parser {
     fn rel(&mut self) -> Result<Expr, String> {
         let mut e = self.unary()?;
         while let Some(Tok::Cmp(op @ (CmpOp::Lt | CmpOp::Le | CmpOp::Gt | CmpOp::Ge))) = self.peek().cloned() {
-            self.at += 1;
+            self.advance();
             e = Expr::Cmp(op, Box::new(e), Box::new(self.unary()?));
         }
         Ok(e)
@@ -530,7 +502,7 @@ impl Parser {
         if self.eat(&Tok::Not) {
             self.deeper()?;
             let e = Expr::Not(Box::new(self.unary()?));
-            self.depth -= 1;
+            self.depth = self.depth.saturating_sub(1);
             return Ok(e);
         }
         self.postfix()
@@ -545,7 +517,7 @@ impl Parser {
                 };
                 match self.peek().cloned() {
                     Some(Tok::Ident(name)) => {
-                        self.at += 1;
+                        self.advance();
                         path.push(name);
                     }
                     Some(Tok::Star) => return Err("`.*` filters are not supported yet".into()),
@@ -560,7 +532,7 @@ impl Parser {
                     Some(Tok::Num(n)) if n.fract() == 0.0 && n >= 0.0 => (n as i64).to_string(),
                     _ => return Err("an index must be a quoted name or a number".into()),
                 };
-                self.at += 1;
+                self.advance();
                 path.push(key);
                 if !self.eat(&Tok::RBracket) {
                     return Err("`[` is missing its `]`".into());
@@ -575,7 +547,7 @@ impl Parser {
         let Some(t) = self.peek().cloned() else {
             return Err("the expression ends too early".into());
         };
-        self.at += 1;
+        self.advance();
         match t {
             Tok::Str(s) => Ok(Expr::Lit(Val::Str(s))),
             Tok::Num(n) => Ok(Expr::Lit(Val::Num(n))),
@@ -591,7 +563,7 @@ impl Parser {
                 "false" => Ok(Expr::Lit(Val::Bool(false))),
                 "null" => Ok(Expr::Lit(Val::Null)),
                 _ if self.eat(&Tok::LParen) => {
-                    let Some(&(_, min, max)) = FUNCTIONS.iter().find(|(f, ..)| f.eq_ignore_ascii_case(&name)) else {
+                    let Some(&(canonical, min, max)) = FUNCTIONS.iter().find(|(f, ..)| f.eq_ignore_ascii_case(&name)) else {
                         return Err(format!("unknown function `{name}`"));
                     };
                     let mut args = Vec::new();
@@ -610,7 +582,6 @@ impl Parser {
                         let want = if min == max { min.to_string() } else { format!("{min} to {max}") };
                         return Err(format!("`{name}` takes {want} argument(s), not {}", args.len()));
                     }
-                    let canonical = FUNCTIONS.iter().find(|(f, ..)| f.eq_ignore_ascii_case(&name)).unwrap().0;
                     Ok(Expr::Call(canonical.to_owned(), args))
                 }
                 _ if CREATION_CONTEXTS.contains(&name.as_str()) || RUNTIME_CONTEXTS.contains(&name.as_str()) => Ok(Expr::Ctx(vec![name])),
@@ -649,6 +620,9 @@ fn parse_in(src: &str, function: bool) -> Result<Expr, String> {
     if toks.is_empty() {
         return Err("the expression is empty".into());
     }
+    if toks.iter().filter(|t| matches!(t, Tok::And | Tok::Or | Tok::Cmp(_))).count() > MAX_OPERATORS {
+        return Err(format!("the expression has more than {MAX_OPERATORS} operators"));
+    }
     let mut p = Parser { toks, at: 0, depth: 0, function };
     let e = p.or()?;
     match p.peek() {
@@ -678,16 +652,15 @@ pub fn function_template(s: &str) -> Result<Vec<Part>, String> {
 fn template_in(s: &str, function: bool) -> Result<Vec<Part>, String> {
     let mut parts = Vec::new();
     let mut rest = s;
-    while let Some(start) = rest.find("${{") {
-        if start > 0 {
-            parts.push(Part::Text(rest[..start].to_owned()));
+    while let Some((text, inner)) = rest.split_once("${{") {
+        if !text.is_empty() {
+            parts.push(Part::Text(text.to_owned()));
         }
-        let inner = &rest[start + 3..];
-        let end = closing(inner).ok_or("`${{` is missing its `}}`")?;
-        let src = inner[..end].trim();
+        let (src, after) = closing(inner).ok_or("`${{` is missing its `}}`")?;
+        let src = src.trim();
         let expr = parse_in(src, function).map_err(|e| format!("in `${{{{ {src} }}}}`: {e}"))?;
         parts.push(Part::Expr { src: src.to_owned(), expr });
-        rest = &inner[end + 2..];
+        rest = after;
     }
     if !rest.is_empty() {
         parts.push(Part::Text(rest.to_owned()));
@@ -695,18 +668,20 @@ fn template_in(s: &str, function: bool) -> Result<Vec<Part>, String> {
     Ok(parts)
 }
 
-/// Where `}}` closes an expression, outside quoted strings.
-fn closing(s: &str) -> Option<usize> {
-    let b = s.as_bytes();
+/// An expression up to the `}}` that closes it, outside quoted strings, and what follows.
+fn closing(s: &str) -> Option<(&str, &str)> {
     let mut quoted = false;
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'\'' => quoted = !quoted,
-            b'}' if !quoted && b.get(i + 1) == Some(&b'}') => return Some(i),
+    for (i, c) in s.char_indices() {
+        match c {
+            '\'' => quoted = !quoted,
+            '}' if !quoted => {
+                let (inner, end) = s.split_at_checked(i)?;
+                if let Some(after) = end.strip_prefix("}}") {
+                    return Some((inner, after));
+                }
+            }
             _ => {}
         }
-        i += 1;
     }
     None
 }
@@ -790,14 +765,15 @@ fn compare(op: CmpOp, a: &Val, b: &Val) -> bool {
 }
 
 fn call(f: &str, args: &[Val]) -> Result<Val, EvalError> {
-    let s = |i: usize| args[i].to_string();
+    // the parser counted them
+    let s = |i: usize| args.get(i).map(Val::to_string).unwrap_or_default();
     Ok(match f {
         "contains" => Val::Bool(s(0).to_lowercase().contains(&s(1).to_lowercase())),
         "startsWith" => Val::Bool(s(0).to_lowercase().starts_with(&s(1).to_lowercase())),
         "endsWith" => Val::Bool(s(0).to_lowercase().ends_with(&s(1).to_lowercase())),
         #[cfg(feature = "regex")]
         "matches" => Val::Bool(matches(&s(0), &s(1))?),
-        "format" => Val::Str(format_string(&s(0), &args[1..]).map_err(EvalError::Invalid)?),
+        "format" => Val::Str(format_string(&s(0), args.get(1..).unwrap_or_default()).map_err(EvalError::Invalid)?),
         // a string joins to itself; arrays come with fromJSON
         "join" => Val::Str(s(0)),
         "hash" | "hashFiles" => {
@@ -847,6 +823,9 @@ fn format_string(fmt: &str, args: &[Val]) -> Result<String, String> {
             }
             '}' => return Err("format: a lone `}` (write `}}`)".into()),
             c => out.push(c),
+        }
+        if out.len() > MAX_TEXT {
+            return Err(format!("format: the text is longer than {} KiB", MAX_TEXT >> 10));
         }
     }
     Ok(out)
@@ -907,6 +886,43 @@ mod tests {
         assert!(parse("(ref").unwrap_err().contains("`)`"));
         assert!(parse("ref ref").unwrap_err().contains("after a complete"));
         assert!(parse(&"!".repeat(100)).is_err());
+        assert!(parse("'x").unwrap_err().contains("closing"));
+        assert!(parse("1.2.3").unwrap_err().contains("`1.2.3` is not a number"));
+        assert!(parse("ref & sha").unwrap_err().contains("unexpected `&`"));
+        assert!(parse("ref == é").unwrap_err().contains("unexpected `é`"));
+    }
+
+    #[test]
+    fn tokens() {
+        assert_eq!(ev("-1.5<=-1"), Val::Bool(true));
+        assert_eq!(ev("0x1F"), Val::Num(31.0));
+        assert_eq!(ev(" '''é'''\t"), Val::Str("'é'".into()));
+        assert_eq!(ev("''"), Val::Str(String::new()));
+        assert_eq!(ev("!!'a'&&!('b'!='B')"), Val::Bool(true));
+        assert_eq!(parse("steps.a-b_1['c d'][2]").unwrap(), Expr::Ctx(["steps", "a-b_1", "c d", "2"].map(str::to_owned).into()));
+    }
+
+    #[test]
+    fn a_long_chain_does_not_overflow_the_stack() {
+        let chain = |n: usize| vec!["0"; n].join("||");
+        // on the stack of a thread of the server's
+        let run = std::thread::Builder::new().stack_size(2 << 20).spawn(move || {
+            assert!(parse(&chain(1365)).unwrap_err().contains("more than 500 operators"));
+            // the longest one, in the deepest parentheses
+            let e = parse(&format!("{}{}{}", "(".repeat(49), chain(501), ")".repeat(49))).unwrap();
+            assert_eq!(e.moment(), Ok(Moment::Any));
+            assert_eq!(eval(&e, &S), Ok(Val::Num(0.0)));
+        });
+        run.unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn formats_in_formats_stay_bounded() {
+        let nested = |levels: usize| (0..levels).fold("'0123456789'".to_owned(), |e, _| format!("format('{}', {e})", "{0}".repeat(20)));
+        assert_eq!(ev(&nested(3)).to_string().len(), 80_000);
+        // 20 times longer at each level: 25 TB
+        let e = eval(&parse(&nested(9)).unwrap(), &S).unwrap_err();
+        assert!(e.to_string().contains("longer than 1024 KiB"), "{e}");
     }
 
     #[test]
