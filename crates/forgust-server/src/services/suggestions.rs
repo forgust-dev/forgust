@@ -5,6 +5,19 @@
 //! ```suggestion:-1+2 replaces the commented line, one line above and two
 //! below (GitLab's syntax); a bare ```suggestion replaces the line alone.
 
+// whoever comments sends these
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::arithmetic_side_effects,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
+
 use forgust_db::merge_requests::{self as mrdb, MergeRequest, Position};
 use forgust_db::projects::Project;
 use forgust_storage::{FileChange, Identity};
@@ -68,7 +81,7 @@ fn replace_lines(text: &str, first: usize, last: usize, with: &[String]) -> Opti
         return None;
     }
     let tail = lines.split_off(last);
-    lines.truncate(first - 1);
+    lines.truncate(first.saturating_sub(1));
     let mut out: Vec<String> = lines.into_iter().map(str::to_string).collect();
     out.extend(with.iter().cloned());
     out.extend(tail.into_iter().map(str::to_string));
@@ -81,10 +94,10 @@ fn replace_lines(text: &str, first: usize, last: usize, with: &[String]) -> Opti
 
 pub(crate) fn lines_of(text: &str, first: usize, last: usize) -> Option<Vec<String>> {
     let all: Vec<&str> = text.lines().collect();
-    if first == 0 || last > all.len() || last < first {
+    if last < first {
         return None;
     }
-    Some(all[first - 1..last].iter().map(|s| s.to_string()).collect())
+    Some(all.get(first.checked_sub(1)?..last)?.iter().map(|s| s.to_string()).collect())
 }
 
 /// Apply the suggestion of `note_id` to the source branch. Returns the new head.
@@ -123,10 +136,14 @@ pub async fn apply(state: &AppState, principal: &Principal, p: &Project, mr: &Me
         .and_then(|m| m.new_line)
         .ok_or_else(|| ApiError::conflict("the line changed since the suggestion was made (the comment is outdated)"))?;
 
-    let (orig_line, line) = (orig_line as usize, mapped as usize);
-    if orig_line <= s.above || line <= s.above {
+    // the lines it replaces, around the commented one
+    let around = |line: i32| {
+        let line = usize::try_from(line).ok()?;
+        Some((line.checked_sub(s.above).filter(|first| *first > 0)?, line.checked_add(s.below)?))
+    };
+    let (Some((was_first, was_last)), Some((first, last))) = (around(orig_line), around(mapped)) else {
         return Err(ApiError::bad("the suggestion starts before the first line"));
-    }
+    };
     let max = 4 << 20;
     let read = |rev: String| {
         let path = path.clone();
@@ -140,13 +157,12 @@ pub async fn apply(state: &AppState, principal: &Principal, p: &Project, mr: &Me
     };
     let was = read(orig_head).await?;
     let now = read(head.clone()).await?;
-    let before = lines_of(&was, orig_line - s.above, orig_line + s.below);
-    let current = lines_of(&now, line - s.above, line + s.below);
+    let before = lines_of(&was, was_first, was_last);
+    let current = lines_of(&now, first, last);
     if before.is_none() || before != current {
         return Err(ApiError::conflict("those lines changed since the suggestion was made"));
     }
-    let content =
-        replace_lines(&now, line - s.above, line + s.below, &s.lines).ok_or_else(|| ApiError::bad("the lines are out of range"))?;
+    let content = replace_lines(&now, first, last, &s.lines).ok_or_else(|| ApiError::bad("the lines are out of range"))?;
 
     crate::services::quotas::check_write(state, p.id, content.len() as u64).await?;
     let tree =
@@ -175,7 +191,7 @@ pub async fn apply(state: &AppState, principal: &Principal, p: &Project, mr: &Me
     let mut tx = state.db.begin().await?;
     mrdb::set_suggestion_applied(&mut *tx, note.id, &commit).await?;
     mrdb::set_resolved(&mut *tx, root.id, Some(user.id)).await?;
-    let text = format!("applied a suggestion to `{path}` ({})", &commit[..8]);
+    let text = format!("applied a suggestion to `{path}` ({})", super::chat::short(&commit));
     mrdb::add_note(&mut *tx, mr.id, Some(user.id), None, &text, true, false, Position::default()).await?;
     state
         .jobs
@@ -221,5 +237,13 @@ mod tests {
         assert_eq!(replace_lines("a\nb\nc", 1, 2, &["x".into(), "y".into(), "z".into()]).unwrap(), "x\ny\nz\nc");
         assert_eq!(replace_lines("a\r\nb\r\n", 2, 2, &[]).unwrap(), "a\r\n");
         assert!(replace_lines("a\n", 2, 2, &[]).is_none());
+    }
+
+    #[test]
+    fn lines_out_of_the_file_are_none() {
+        assert_eq!(lines_of("a\nb\nc\n", 2, 3), Some(vec!["b".into(), "c".into()]));
+        for (first, last) in [(0, 1), (2, 1), (3, 4), (usize::MAX, usize::MAX), (usize::MAX, 0)] {
+            assert_eq!(lines_of("a\nb\nc\n", first, last), None, "{first}..={last}");
+        }
     }
 }

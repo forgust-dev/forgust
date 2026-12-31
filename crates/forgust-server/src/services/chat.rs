@@ -141,7 +141,8 @@ fn s<'a>(v: &'a Value, path: &[&str]) -> &'a str {
     cur.as_str().unwrap_or("")
 }
 
-fn short(sha: &str) -> &str {
+/// `abcdef12`.
+pub(crate) fn short(sha: &str) -> &str {
     &sha[..sha.len().min(8)]
 }
 

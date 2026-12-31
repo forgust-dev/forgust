@@ -36,6 +36,7 @@ use crate::ci::variables::Var;
 use crate::config::AiReviewConfig;
 use crate::error::{ApiError, ApiResult};
 use crate::events::Event;
+use crate::services::chat::short;
 use crate::services::stored_secrets::{self, Owner};
 use crate::state::AppState;
 
@@ -636,11 +637,6 @@ pub async fn ingest(state: &AppState, build_id: i64) -> anyhow::Result<()> {
             Err(e)
         }
     }
-}
-
-/// `abcdef12`.
-fn short(sha: &str) -> &str {
-    &sha[..sha.len().min(8)]
 }
 
 /// The model's name, as code.

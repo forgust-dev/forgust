@@ -1440,6 +1440,9 @@ pub async fn add_note(
         if np.old_line.is_none() && np.new_line.is_none() {
             return Err(ApiError::bad("a position needs old_line or new_line"));
         }
+        if [np.old_line, np.new_line].into_iter().flatten().any(|l| l < 1) {
+            return Err(ApiError::bad("lines are numbered from 1"));
+        }
         // a range starts on or before the line it ends on, and is not huge
         let before = |start: Option<i32>, end: Option<i32>| match (start, end) {
             (Some(s), Some(e)) => s >= 1 && s <= e && e - s < 1000,
@@ -1531,9 +1534,10 @@ pub async fn map_position(state: &AppState, project_id: i64, note: &Note, to: &M
         (None, Some(l)) => (base.as_str(), to.base_sha.as_str(), note.old_path.as_deref(), l, false),
         _ => return Ok(None),
     };
-    let Some(path) = path else { return Ok(None) };
+    // an import, or a comment from before they were checked, may have one that is no line's
+    let (Some(path), Ok(line @ 1..)) = (path, u32::try_from(line)) else { return Ok(None) };
     let mapped = if from_sha == to_sha {
-        Some((path.to_string(), line as u32))
+        Some((path.to_string(), line))
     } else {
         let d = state
             .storage
@@ -1545,16 +1549,19 @@ pub async fn map_position(state: &AppState, project_id: i64, note: &Note, to: &M
             )
             .await?;
         match d.files.iter().find(|f| f.old_path == path) {
-            None => Some((path.to_string(), line as u32)),
-            Some(f) => map_old_line_to_new(f, line as u32).map(|l| (f.new_path.clone(), l)),
+            None => Some((path.to_string(), line)),
+            Some(f) => map_old_line_to_new(f, line).map(|l| (f.new_path.clone(), l)),
         }
     };
-    let result = mapped.map(|(path, line)| MappedPosition {
-        version: to.version,
-        old_path: if new_side { note.old_path.clone() } else { Some(path.clone()) },
-        new_path: if new_side { Some(path) } else { note.new_path.clone() },
-        old_line: if new_side { None } else { Some(line as i32) },
-        new_line: if new_side { Some(line as i32) } else { None },
+    let result = mapped.and_then(|(path, line)| {
+        let line = i32::try_from(line).ok()?;
+        Some(MappedPosition {
+            version: to.version,
+            old_path: if new_side { note.old_path.clone() } else { Some(path.clone()) },
+            new_path: if new_side { Some(path) } else { note.new_path.clone() },
+            old_line: if new_side { None } else { Some(line) },
+            new_line: if new_side { Some(line) } else { None },
+        })
     });
     state.cache.put(key, serde_json::to_vec(&result).unwrap_or_default().into()).await;
     Ok(result)

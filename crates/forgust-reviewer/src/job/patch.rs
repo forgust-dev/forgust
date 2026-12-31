@@ -7,6 +7,19 @@
 //! context: pr-agent adds more, but the server takes a comment only on a line
 //! of its own diff, which has three.
 
+// whoever pushes writes what is read here
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::arithmetic_side_effects,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
+
 use std::fmt::Write;
 
 use forgust_diff::{DiffHunk, DiffLineKind};
@@ -37,7 +50,8 @@ pub struct Fitted {
 pub fn fit(files: &[Changed], style: Style, max_chars: usize) -> Fitted {
     let mut out = Fitted::default();
     // each part after the first is set off by a blank line
-    let room = |diff: &String, text: &str| diff.len() + text.len() + if diff.is_empty() { 0 } else { 2 } <= max_chars;
+    let room =
+        |diff: &String, text: &str| diff.len().saturating_add(text.len()).saturating_add(if diff.is_empty() { 0 } else { 2 }) <= max_chars;
     let push = |diff: &mut String, text: &str| {
         if !diff.is_empty() {
             diff.push_str("\n\n");
@@ -54,17 +68,17 @@ pub fn fit(files: &[Changed], style: Style, max_chars: usize) -> Fitted {
     }
     if !out.left_out.is_empty() {
         let mut list = LEFT_OUT.to_string();
-        let mut named = 0;
+        let mut unnamed = out.left_out.len();
         for p in &out.left_out {
             if !room(&out.diff, &format!("{list}\n{p}")) {
                 break;
             }
             list.push('\n');
             list.push_str(p);
-            named += 1;
+            unnamed = unnamed.saturating_sub(1);
         }
-        if named < out.left_out.len() {
-            let _ = write!(list, "\n(and {} more)", out.left_out.len() - named);
+        if unnamed > 0 {
+            let _ = write!(list, "\n(and {unnamed} more)");
         }
         push(&mut out.diff, &list);
     }

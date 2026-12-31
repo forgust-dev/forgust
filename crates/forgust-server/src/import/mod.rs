@@ -1267,16 +1267,18 @@ impl<'a> Runner<'a> {
             let mut parent = None;
             for (i, n) in t.notes.iter().enumerate() {
                 let (uid, name) = people.get(&n.id).cloned().unwrap_or((None, None));
+                // lines are numbered from 1, whatever the source says
+                let line = |l: Option<i32>| l.filter(|l| *l >= 1);
                 let pos = match &n.position {
-                    Some(pp) if i == 0 && (pp.old_line.is_some() || pp.new_line.is_some()) => Position {
+                    Some(pp) if i == 0 && line(pp.old_line).or(line(pp.new_line)).is_some() => Position {
                         diff_id: (pp.head_sha == head).then_some(diff.id),
                         base_sha: pp.base_sha.as_deref().or(bases.get(&pp.head_sha).map(|b| b.0.as_str())),
                         start_sha: pp.start_sha.as_deref().or(bases.get(&pp.head_sha).map(|b| b.1.as_str())),
                         head_sha: Some(&pp.head_sha),
                         old_path: pp.old_path.as_deref(),
                         new_path: pp.new_path.as_deref(),
-                        old_line: pp.old_line,
-                        new_line: pp.new_line,
+                        old_line: line(pp.old_line),
+                        new_line: line(pp.new_line),
                         ..Position::default()
                     },
                     _ => Position::default(),
