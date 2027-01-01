@@ -62,6 +62,12 @@ pub struct Report {
     /// Files the model was not shown, and why.
     #[serde(default)]
     pub skipped: Vec<Skipped>,
+    /// How many files the model was shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<u32>,
+    /// How many of `skipped` did not fit in the model's context.
+    #[serde(default)]
+    pub left_out: u32,
     /// `describe`: a title and a description for the merge request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<Description>,

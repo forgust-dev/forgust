@@ -54,8 +54,9 @@ pub fn review(job: &Job, engine: &dyn Engine) -> Report {
 }
 
 fn review_into(job: &Job, engine: &dyn Engine, report: &mut Report) -> anyhow::Result<()> {
-    let diff::Filtered { files, skipped } = diff::filter(&diff::git_diff(&job.dir, &job.base_sha, &job.head_sha)?);
+    let diff::Filtered { files, skipped, unread } = diff::filter(&diff::git_diff(&job.dir, &job.base_sha, &job.head_sha)?);
     report.skipped = skipped;
+    report.read = Some(0);
     if files.is_empty() {
         if job.command == Command::Review {
             return Ok(());
@@ -69,6 +70,7 @@ fn review_into(job: &Job, engine: &dyn Engine, report: &mut Report) -> anyhow::R
         question: job.question.clone(),
         labels: job.labels.clone(),
         files,
+        unread,
         title: job.title.clone(),
         description: job.description.clone(),
         branch: job.branch.clone(),
@@ -76,6 +78,8 @@ fn review_into(job: &Job, engine: &dyn Engine, report: &mut Report) -> anyhow::R
         max_findings: job.max_comments,
     };
     let engine::Answer { json, left_out } = engine.run(&request)?;
+    report.left_out = left_out.len() as u32;
+    report.read = Some(paths.len().saturating_sub(left_out.len()) as u32);
     let reason = "past what the model could read";
     report.skipped.extend(left_out.into_iter().map(|path| report::Skipped { path, reason: reason.into() }));
     match job.command {
@@ -344,7 +348,9 @@ mod tests {
             }]
         );
         assert_eq!(r.skipped, vec![report::Skipped { path: "Cargo.lock".into(), reason: "generated or a lock file".into() }]);
+        assert_eq!((r.read, r.left_out), (Some(2), 0));
         let asked = engine.asked.lock().unwrap().clone().unwrap();
+        assert_eq!(asked.unread, ["'Cargo.lock': generated or a lock file"]);
         let lib = asked.files.iter().find(|f| f.path == "src/lib.rs").unwrap();
         assert!(lib.hunks[0].lines.iter().any(|l| l.text == "fn b() { panic!() }"), "{lib:?}");
         assert!(!asked.files.iter().any(|f| f.path == "Cargo.lock"), "{:?}", asked.files);

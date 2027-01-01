@@ -21,6 +21,7 @@ use anyhow::{Context, bail};
 
 use forgust_diff::DiffHunk;
 
+use super::patch::quoted;
 use crate::report::Skipped;
 
 /// Lines kept per file; a longer file is not reviewed.
@@ -104,6 +105,8 @@ pub struct Changed {
 pub struct Filtered {
     pub files: Vec<Changed>,
     pub skipped: Vec<Skipped>,
+    /// Those skipped, as the model is told of them.
+    pub unread: Vec<String>,
 }
 
 /// Keep the files worth reviewing: not binary, deleted, generated, a lock
@@ -121,12 +124,16 @@ pub fn filter(diff_text: &str) -> Filtered {
         } else if f.collapsed {
             Some("too many changed lines")
         } else if f.hunks.is_empty() {
-            Some("no line changed")
+            Some(if f.status == "renamed" { "moved" } else { "no line changed" })
         } else {
             None
         };
         match why {
-            Some(reason) => out.skipped.push(Skipped { path, reason: reason.into() }),
+            Some(reason) => {
+                let from = if f.status == "renamed" { format!(" (from {})", quoted(&f.old_path)) } else { String::new() };
+                out.unread.push(format!("{}{from}: {reason}", quoted(&path)));
+                out.skipped.push(Skipped { path, reason: reason.into() });
+            }
             None => out.files.push(Changed { path, hunks: f.hunks }),
         }
     }
@@ -170,12 +177,20 @@ index 1111111..2222222 100644
 ";
 
     #[test]
+    fn a_moved_file_is_named_with_where_it_was() {
+        let f = filter("diff --git a/old/a.rs b/new/a.rs\nsimilarity index 100%\nrename from old/a.rs\nrename to new/a.rs\n");
+        assert_eq!(f.unread, ["'new/a.rs' (from 'old/a.rs'): moved"]);
+        assert_eq!(f.skipped, vec![Skipped { path: "new/a.rs".into(), reason: "moved".into() }]);
+    }
+
+    #[test]
     fn lock_files_and_deleted_files_are_taken_out_the_rest_kept() {
         let f = filter(DIFF);
         assert_eq!(f.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["src/a.rs", "src/c.rs"]);
         let a: Vec<&str> = f.files[0].hunks[0].lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(a, ["fn main() {", "    let x = 1;", "    let x = 2;", "}"]);
         assert_eq!(f.files[1].hunks[0].header, "@@ -1 +1 @@");
+        assert_eq!(f.unread, ["'Cargo.lock': generated or a lock file", "'src/b.rs': deleted"]);
         assert_eq!(
             f.skipped,
             vec![

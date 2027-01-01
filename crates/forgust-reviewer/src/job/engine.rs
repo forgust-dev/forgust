@@ -37,6 +37,8 @@ pub struct Request {
     pub labels: Vec<LabelChoice>,
     /// The changed files, in the diff's order.
     pub files: Vec<Changed>,
+    /// The changed files there is nothing to show of, and why.
+    pub unread: Vec<String>,
     pub title: String,
     pub description: String,
     pub branch: String,
@@ -92,7 +94,7 @@ pub async fn ask(provider: &dyn Provider, request: &Request, context_tokens: u32
     let reserve = (context / 8).max(1500);
     let room = context.saturating_sub(reserve) * CHARS_PER_TOKEN;
     let style = if request.command == Command::Review { Style::Numbered } else { Style::Plain };
-    let fitted = patch::fit(&request.files, style, room.saturating_sub(bare.system.len() + bare.user.len()));
+    let fitted = patch::fit(&request.files, &request.unread, style, room.saturating_sub(bare.system.len() + bare.user.len()));
     if fitted.left_out.len() == request.files.len() {
         bail!("no changed file fits in the model's context of {context_tokens} tokens (the reviewer option CONTEXT_TOKENS)");
     }
@@ -173,6 +175,7 @@ mod tests {
             question: None,
             labels: Vec::new(),
             files: diff::filter(PATCH).files,
+            unread: Vec::new(),
             title: "Fix\npaging".into(),
             description: "Pages.".into(),
             branch: "fix/paging".into(),

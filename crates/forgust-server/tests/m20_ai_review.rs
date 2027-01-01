@@ -25,6 +25,7 @@ fn review(job: &RunningJob, comments: Value) -> Value {
         "model": "test-model",
         "summary": "Divides by zero.",
         "comments": comments,
+        "read": 1,
         "skipped": [{ "path": "Cargo.lock", "reason": "generated or a lock file" }],
     })
 }
@@ -823,7 +824,11 @@ async fn the_ai_acts_by_itself_on_a_ready_merge_request(pool: sqlx::PgPool) {
         wait_jobs(&srv.state).await;
     }
     for i in [iid, other] {
-        let of: Vec<&str> = seen.iter().filter(|(n, _)| *n == i.to_string()).map(|(_, c)| c.as_str()).collect();
+        let mut of: Vec<&str> = seen.iter().filter(|(n, _)| *n == i.to_string()).map(|(_, c)| c.as_str()).collect();
+        // described again: queued once its report is read, by when the labels may have been asked for
+        if i == iid && of[0] == "labels" {
+            of.swap(0, 1);
+        }
         assert_eq!(of, ["describe", "labels", "review"], "!{i}: {seen:?}");
     }
     let notes = owner.ok_get(&format!("{mr}/notes")).await;
@@ -908,6 +913,26 @@ async fn automatic_suggestions_are_applied_when_the_project_says_so(pool: sqlx::
         let st = owner.ok_get(&format!("{mr}/ai_review")).await;
         assert_eq!((st["labels"]["applied"].as_bool(), st["labels"]["can_apply"].as_bool()), (Some(true), Some(false)), "{st}");
     }
+
+    // the model could not read it all: left to a person, who is told how much it read
+    let iid = open(&srv, &owner, project, &work, "third", "Divide").await;
+    let mr = format!("/api/v1/projects/{project}/merge_requests/{iid}");
+    wait_jobs(&srv.state).await;
+    for what in ["describe", "labels"] {
+        let job = runner.next().await;
+        let mut r = review(&job, json!([]));
+        r["left_out"] = json!(1);
+        r["description"] = json!({ "title": "Divide by zero", "body": "- Divides" });
+        r["labels"] = json!(["bug"]);
+        report_and_finish(&srv, job, Some(r), true).await;
+        wait_jobs(&srv.state).await;
+        let st = owner.ok_get(&format!("{mr}/ai_review")).await;
+        assert_eq!((st[what]["applied"].as_bool(), st[what]["can_apply"].as_bool()), (Some(false), Some(true)), "{what}: {st}");
+        let note = last_note(&owner, &mr).await;
+        assert!(note["body"].as_str().unwrap().contains(" Read 1 of 2 files. Whoever"), "{note}");
+    }
+    let m = owner.ok_get(&mr).await;
+    assert_eq!((m["title"].as_str(), m["labels"].as_array().map(Vec::len)), (Some("Divide"), Some(0)), "{m}");
 
     // asked by hand: suggested, as ever
     let mr = format!("/api/v1/projects/{project}/merge_requests/1");

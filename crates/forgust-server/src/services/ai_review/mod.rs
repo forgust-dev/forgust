@@ -847,8 +847,10 @@ pub async fn ingest(state: &AppState, build_id: i64) -> anyhow::Result<()> {
         Err(why) => return fail(why.into()).await,
     };
     let cfg = config(state).await?;
-    // applied without a person: once per merge request
+    // applied without a person: once per merge request, by a model that read
+    // all there was to (else it is left to a person, who reads how much it did)
     let apply = run.automatic
+        && rep.left_out == 0
         && settings.as_ref().is_some_and(|s| match command {
             report::Command::Describe => s.auto_describe == Auto::Apply.as_str(),
             report::Command::Labels => s.auto_labels == Auto::Apply.as_str(),
@@ -865,9 +867,9 @@ pub async fn ingest(state: &AppState, build_id: i64) -> anyhow::Result<()> {
         // nobody asked, and it was applied: a retried job has nothing to add
         _ if run.automatic && run.applied_at.is_some() => Ok(()),
         (Content::Review, Some(latest)) => post(&to, latest, &run, &rep, cfg.max_comments as usize).await,
-        (Content::Description { title, body }, _) => to.description(&run, &rep.model, &title, &body, apply).await,
+        (Content::Description { title, body }, _) => to.description(&run, &rep, &title, &body, apply).await,
         (Content::Answer(answer), _) => to.answer(&run, &rep.model, &answer).await,
-        (Content::Labels(labels), _) => to.labels(&run, &rep.model, &labels, apply).await,
+        (Content::Labels(labels), _) => to.labels(&run, &rep, &labels, apply).await,
         (Content::Review, None) => Err(anyhow::anyhow!("a review of an older version")),
     };
     match posted {
@@ -890,6 +892,17 @@ pub async fn ingest(state: &AppState, build_id: i64) -> anyhow::Result<()> {
 /// The model's name, as code.
 fn model_of(model: &str) -> String {
     format!("`{}`", clip(model, 80).replace('`', ""))
+}
+
+/// Files a review names as not reviewed, at most.
+const MAX_SKIPPED: usize = 200;
+
+/// How much of the changes the model read, when not all: " Read 6 of 430 files."
+fn read_of(rep: &Report) -> String {
+    match rep.read {
+        Some(n) if !rep.skipped.is_empty() => format!(" Read {n} of {}.", plural(n as usize + rep.skipped.len(), "file")),
+        _ => String::new(),
+    }
 }
 
 /// What a report gives to post, checked once: a report that gives nothing
@@ -979,19 +992,20 @@ impl Posting<'_> {
     async fn description(
         &self,
         run: &forgust_db::ai_review::Run,
-        model: &str,
+        rep: &Report,
         title: &str,
         description: &str,
         apply: bool,
     ) -> anyhow::Result<()> {
-        if apply && self.applied(run, "ai_description_applied", self.write_description(run, model, title, description).await).await {
+        if apply && self.applied(run, "ai_description_applied", self.write_description(run, &rep.model, title, description).await).await {
             return Ok(());
         }
         let body = format!(
-            "**AI description** of the changes up to `{}`, by {}. Automated: it can be wrong. Whoever may edit the merge request \
+            "**AI description** of the changes up to `{}`, by {}. Automated: it can be wrong.{} Whoever may edit the merge request \
              can apply it with **Apply description**, under this comment.\n\n**Title:** {title}\n\n{description}",
             short(&run.head_sha),
-            model_of(model),
+            model_of(&rep.model),
+            read_of(rep),
         );
         let pipeline = run.pipeline_id;
         self.notes(vec![BotNote::top(body)], async |tx, ids| {
@@ -1049,7 +1063,7 @@ impl Posting<'_> {
     /// `/labels`: those of the project's the merge request does not have yet,
     /// put on without a person with `apply`, which the activity says; else kept
     /// to apply and posted as a note. When there is none, that, to who asked.
-    async fn labels(&self, run: &forgust_db::ai_review::Run, model: &str, named: &[String], apply: bool) -> anyhow::Result<()> {
+    async fn labels(&self, run: &forgust_db::ai_review::Run, rep: &Report, named: &[String], apply: bool) -> anyhow::Result<()> {
         let state = self.state;
         let mr = [self.mr.id];
         // the job is not trusted: only labels it was given to choose from
@@ -1057,7 +1071,7 @@ impl Posting<'_> {
         let has: HashSet<String> = has.into_iter().map(|(_, l)| l.name).collect();
         let labels: Vec<String> = choices.into_iter().map(|c| c.name).filter(|n| named.contains(n) && !has.contains(n)).collect();
         if labels.is_empty() {
-            let body = format!("The AI ({}) suggests no other label. Automated: it can be wrong.", model_of(model));
+            let body = format!("The AI ({}) suggests no other label. Automated: it can be wrong.{}", model_of(&rep.model), read_of(rep));
             return self.reply(run, body).await;
         }
         let pipeline = run.pipeline_id;
@@ -1076,10 +1090,11 @@ impl Posting<'_> {
         }
         let list = labels.iter().map(|l| super::code(l)).collect::<Vec<_>>().join(", ");
         let body = format!(
-            "**AI labels** for the changes up to `{}`, by {}. Automated: it can be wrong. Whoever can push may add them with \
+            "**AI labels** for the changes up to `{}`, by {}. Automated: it can be wrong.{} Whoever can push may add them with \
              **Apply labels**, under this comment.\n\n{list}",
             short(&run.head_sha),
-            model_of(model),
+            model_of(&rep.model),
+            read_of(rep),
         );
         self.notes(vec![BotNote::top(body)], async |tx, ids| {
             forgust_db::ai_review::set_labels(&mut *tx, pipeline, &labels, Some(ids[0])).await?;
@@ -1372,8 +1387,12 @@ async fn post(
         notes.push((note, start, ready));
     }
     let scope = if whole { "the changes".to_string() } else { format!("the changes since `{}`", short(&run.base_sha)) };
-    let mut summary =
-        format!("**AI review** of {scope} up to `{}`, by {}. Automated: it can be wrong.\n\n", short(&run.head_sha), model_of(&rep.model));
+    let mut summary = format!(
+        "**AI review** of {scope} up to `{}`, by {}. Automated: it can be wrong.{}\n\n",
+        short(&run.head_sha),
+        model_of(&rep.model),
+        read_of(rep)
+    );
     let text = clip(rep.summary.trim(), report::MAX_SUMMARY_CHARS);
     if !text.is_empty() {
         summary.push_str(&text);
@@ -1398,13 +1417,16 @@ async fn post(
         ));
     }
     if !rep.skipped.is_empty() {
-        summary.push_str("\n\nNot reviewed:\n");
-        for s in rep.skipped.iter().take(50) {
+        // folded: a list can be longer than the review
+        let n = plural(rep.skipped.len(), "file");
+        summary.push_str(&format!("\n\n<details>\n<summary>{n} not reviewed</summary>\n\n"));
+        for s in rep.skipped.iter().take(MAX_SKIPPED) {
             summary.push_str(&format!("- `{}`: {}\n", clip(&s.path, 200).replace('`', ""), clip(&s.reason, 200)));
         }
-        if rep.skipped.len() > 50 {
-            summary.push_str(&format!("- and {} more\n", rep.skipped.len() - 50));
+        if rep.skipped.len() > MAX_SKIPPED {
+            summary.push_str(&format!("- and {} more\n", rep.skipped.len() - MAX_SKIPPED));
         }
+        summary.push_str("\n</details>");
     }
     let mut out = vec![BotNote::top(summary)];
     for (LineNote { path, new_line, old_line, body }, start_new_line, _) in &notes {

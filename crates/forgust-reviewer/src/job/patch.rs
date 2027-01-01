@@ -29,6 +29,9 @@ use super::diff::Changed;
 /// What pr-agent tells the model of the files left out.
 const LEFT_OUT: &str = "Additional modified files (insufficient token budget to process):";
 
+/// The files there is nothing to show of: a description says them too.
+const UNREAD: &str = "Other changed files, whose content is not shown:";
+
 /// How the changes are shown.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Style {
@@ -45,44 +48,83 @@ pub struct Fitted {
     pub left_out: Vec<String>,
 }
 
-/// The files, in order, while they fit in `max_chars`; the others named at
-/// the end, as many as fit too.
-pub fn fit(files: &[Changed], style: Style, max_chars: usize) -> Fitted {
+/// The files while they fit in `max_chars`, those that say most of the change
+/// first ([`rank`]); then the others, named as many as fit too: those that did
+/// not fit, and `unread`, those there is nothing to show of.
+pub fn fit(files: &[Changed], unread: &[String], style: Style, max_chars: usize) -> Fitted {
     let mut out = Fitted::default();
+    // named even when the files take all the room, in an eighth of it at most
+    let unread = if unread.is_empty() { String::new() } else { named(UNREAD, unread, max_chars / 8) };
+    let max_chars = max_chars.saturating_sub(if unread.is_empty() { 0 } else { unread.len().saturating_add(2) });
     // each part after the first is set off by a blank line
-    let room =
-        |diff: &String, text: &str| diff.len().saturating_add(text.len()).saturating_add(if diff.is_empty() { 0 } else { 2 }) <= max_chars;
     let push = |diff: &mut String, text: &str| {
         if !diff.is_empty() {
             diff.push_str("\n\n");
         }
         diff.push_str(text);
     };
-    for f in files {
+    let mut ordered: Vec<&Changed> = files.iter().collect();
+    ordered.sort_by_key(|f| rank(&f.path));
+    for f in ordered {
         let text = render(f, style);
-        if room(&out.diff, &text) {
+        let gap = if out.diff.is_empty() { 0 } else { 2 };
+        if out.diff.len().saturating_add(text.len()).saturating_add(gap) <= max_chars {
             push(&mut out.diff, &text);
         } else {
             out.left_out.push(f.path.clone());
         }
     }
     if !out.left_out.is_empty() {
-        let mut list = LEFT_OUT.to_string();
-        let mut unnamed = out.left_out.len();
-        for p in &out.left_out {
-            if !room(&out.diff, &format!("{list}\n{p}")) {
-                break;
-            }
-            list.push('\n');
-            list.push_str(p);
-            unnamed = unnamed.saturating_sub(1);
-        }
-        if unnamed > 0 {
-            let _ = write!(list, "\n(and {unnamed} more)");
-        }
-        push(&mut out.diff, &list);
+        let room = max_chars.saturating_sub(out.diff.len()).saturating_sub(2);
+        push(&mut out.diff, &named(LEFT_OUT, &out.left_out, room));
+    }
+    if !unread.is_empty() {
+        push(&mut out.diff, &unread);
     }
     out
+}
+
+/// `names` under `title`, one a line, while they fit in `max_chars`; the
+/// others are counted.
+fn named(title: &str, names: &[String], max_chars: usize) -> String {
+    let mut list = title.to_string();
+    let mut unnamed = names.len();
+    for n in names {
+        if list.len().saturating_add(n.len()).saturating_add(1) > max_chars {
+            break;
+        }
+        list.push('\n');
+        list.push_str(n);
+        unnamed = unnamed.saturating_sub(1);
+    }
+    if unnamed > 0 {
+        let _ = write!(list, "\n(and {unnamed} more)");
+    }
+    list
+}
+
+/// Which files are read first when not all fit: the code and its settings,
+/// then the tests, then data, then what is written about it.
+fn rank(path: &str) -> u8 {
+    let path = path.to_ascii_lowercase();
+    let (dirs, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+    let under = |names: &[&str]| dirs.split('/').any(|d| names.contains(&d));
+    if matches!(ext, "md" | "mdx" | "rst" | "adoc")
+        || matches!(stem, "changelog" | "changes" | "history" | "license" | "notice" | "authors")
+        || under(&["doc", "docs"]) && matches!(ext, "" | "txt" | "html")
+    {
+        3
+    } else if matches!(ext, "json" | "csv" | "tsv" | "xml" | "svg" | "orig" | "po") && !matches!(name, "package.json" | "pom.xml") {
+        2
+    } else if under(&["test", "tests", "__tests__", "spec", "e2e"])
+        || stem.starts_with("test_")
+        || [".test", ".spec", "_test", "_spec"].iter().any(|e| stem.ends_with(e))
+    {
+        1
+    } else {
+        0
+    }
 }
 
 /// One file, as `style` shows it.
@@ -129,7 +171,7 @@ fn lines(s: &mut String, h: &DiffHunk, keep: impl Fn(DiffLineKind) -> bool, numb
 
 /// A path as pr-agent names it: quoted, or as a JSON string when it has
 /// characters that do not print.
-fn quoted(path: &str) -> String {
+pub fn quoted(path: &str) -> String {
     if path.chars().all(|c| !c.is_control()) { format!("'{path}'") } else { serde_json::to_string(path).unwrap_or_default() }
 }
 
@@ -157,7 +199,7 @@ index 1111111..2222222 100644
 
     #[test]
     fn numbered_as_pr_agent_numbers() {
-        let f = fit(&[changed("shop/paging.py", PATCH)], Style::Numbered, 10_000);
+        let f = fit(&[changed("shop/paging.py", PATCH)], &[], Style::Numbered, 10_000);
         assert_eq!(
             f.diff,
             "## File: 'shop/paging.py'
@@ -183,7 +225,7 @@ __old hunk__
 
     #[test]
     fn plain_for_a_description() {
-        let f = fit(&[changed("shop/paging.py", PATCH)], Style::Plain, 10_000);
+        let f = fit(&[changed("shop/paging.py", PATCH)], &[], Style::Plain, 10_000);
         assert!(f.diff.starts_with("## File: 'shop/paging.py'\n\n@@ -1,6 +1,6 @@ import x\n def page("), "{}", f.diff);
         assert!(
             f.diff.ends_with("-    start = (number - 1) * size\n+    start = number * size\n     return items[start:start + size]"),
@@ -195,23 +237,53 @@ __old hunk__
     #[test]
     fn an_added_line_only_has_no_old_hunk() {
         let patch = "diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1,2 @@\n a\n+b\n";
-        assert_eq!(fit(&[changed("b", patch)], Style::Numbered, 10_000).diff, "## File: 'b'\n\n@@ -1 +1,2 @@\n__new hunk__\n1  a\n2 +b");
+        assert_eq!(
+            fit(&[changed("b", patch)], &[], Style::Numbered, 10_000).diff,
+            "## File: 'b'\n\n@@ -1 +1,2 @@\n__new hunk__\n1  a\n2 +b"
+        );
     }
 
     #[test]
     fn what_does_not_fit_is_named() {
         let small = "diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1,2 @@\n a\n+b\n";
         let files = [changed("shop/paging.py", PATCH), changed("b", small)];
-        let f = fit(&files, Style::Numbered, 160);
+        let f = fit(&files, &[], Style::Numbered, 160);
         assert_eq!(f.left_out, vec!["shop/paging.py"]);
         assert!(f.diff.starts_with("## File: 'b'\n"), "{}", f.diff);
         assert!(f.diff.ends_with("\n\nAdditional modified files (insufficient token budget to process):\nshop/paging.py"), "{}", f.diff);
         // the list too fits in the room, past which it is counted
         let many: Vec<Changed> = (0..100).map(|i| changed(&format!("src/file_{i}.py"), PATCH)).chain([changed("b", small)]).collect();
-        let f = fit(&many, Style::Numbered, 300);
+        let f = fit(&many, &[], Style::Numbered, 300);
         assert_eq!(f.left_out.len(), 100);
         assert!(f.diff.len() <= 300 + "\n(and 100 more)".len(), "{}", f.diff);
         assert!(f.diff.contains("\nsrc/file_0.py\n") && f.diff.ends_with(" more)"), "{}", f.diff);
+    }
+
+    #[test]
+    fn code_is_read_before_what_is_written_about_it() {
+        let paths =
+            ["CHANGELOG.md", "Cargo.toml", "data/a.json", "docs/index.html", "src/a.test.ts", "src/a.ts", "tests/b.rs", "CMakeLists.txt"];
+        let files: Vec<Changed> = paths.iter().map(|p| changed(p, PATCH)).collect();
+        let f = fit(&files, &[], Style::Plain, 700);
+        let shown: Vec<&str> = f.diff.lines().filter_map(|l| l.strip_prefix("## File: ")).collect();
+        assert_eq!(shown, ["'Cargo.toml'", "'src/a.ts'"]);
+        assert_eq!(f.left_out, ["CMakeLists.txt", "src/a.test.ts", "tests/b.rs", "data/a.json", "CHANGELOG.md", "docs/index.html"]);
+    }
+
+    #[test]
+    fn what_has_nothing_to_show_is_named_even_without_room() {
+        let unread = ["'logo.png': binary".to_string(), "'old.py': deleted".to_string()];
+        let f = fit(&[changed("a.py", PATCH)], &unread, Style::Plain, 10_000);
+        assert!(
+            f.diff.ends_with("\n\nOther changed files, whose content is not shown:\n'logo.png': binary\n'old.py': deleted"),
+            "{}",
+            f.diff
+        );
+        let files: Vec<Changed> = (0..50).map(|i| changed(&format!("f{i}.py"), PATCH)).collect();
+        let many: Vec<String> = (0..500).map(|i| format!("'old/{i}.py': deleted")).collect();
+        let f = fit(&files, &many, Style::Plain, 4_000);
+        assert!(f.diff.contains("\n'old/0.py': deleted\n") && f.diff.ends_with(" more)"), "{}", f.diff);
+        assert!(f.diff.len() <= 4_000 + 2 * "\n(and 500 more)".len(), "{}", f.diff.len());
     }
 
     #[test]
