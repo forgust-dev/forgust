@@ -122,6 +122,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.RUN == 'true'
+      - name: Postgres without durability (its databases are thrown away)
+        if: env.RUN == 'true'
+        run: >-
+          docker exec ${{ job.services.postgres.id }} psql -q -U forgust -v ON_ERROR_STOP=1
+          -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET synchronous_commit = off"
+          -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
       - name: System packages (git-lfs, the Postgres 17 client for the backup test)
         if: env.RUN == 'true'
         run: |
@@ -172,6 +178,11 @@ jobs:
       DATABASE_URL: postgres://forgust:forgust@127.0.0.1:5432/forgust
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Postgres without durability (its databases are thrown away)
+        run: >-
+          docker exec ${{ job.services.postgres.id }} psql -q -U forgust -v ON_ERROR_STOP=1
+          -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET synchronous_commit = off"
+          -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
       - name: git, with git 3's defaults
         run: |
           sudo apt-get update
@@ -468,6 +479,11 @@ jobs:
           node-version: 26
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Postgres without durability (its databases are thrown away)
+        run: >-
+          docker exec ${{ job.services.postgres.id }} psql -q -U forgust -v ON_ERROR_STOP=1
+          -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET synchronous_commit = off"
+          -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
       - name: Build
         run: |
           cargo build -p forgust-server
