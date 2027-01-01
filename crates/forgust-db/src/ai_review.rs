@@ -239,10 +239,11 @@ pub async fn is_incremental(e: impl PgExecutor<'_>, merge_request_id: i64, pipel
 }
 
 /// The head of a merge request's newest run whose comments were posted: a
-/// review asked again starts from there.
+/// review asked again starts from there. Not from one that could not read all
+/// it was to (its `error` says so): what it missed would never be reviewed.
 pub async fn last_posted_head(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<Option<String>> {
     sqlx::query_scalar!(
-        "SELECT head_sha FROM ai_review_runs WHERE merge_request_id = $1 AND state = 'posted' AND command = 'review'
+        "SELECT head_sha FROM ai_review_runs WHERE merge_request_id = $1 AND state = 'posted' AND command = 'review' AND error IS NULL
           ORDER BY created_at DESC, pipeline_id DESC LIMIT 1",
         merge_request_id
     )

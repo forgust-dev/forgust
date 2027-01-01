@@ -20,19 +20,18 @@ use std::fmt::Write;
 
 use serde_json::{Map, Value, json};
 
-use super::convert::{path_of, says_no, text};
+use super::convert::{effort, says_no, shown_as, text};
+use super::prompt::one_line;
 
 /// One review of several: what any of them found, and the most cautious of
 /// their judgements. The findings are taken in turn from each part: cut at
 /// the limit, they are still of every part.
 pub fn review(answers: &[Value]) -> Value {
-    let reviews: Vec<&Map<String, Value>> = answers.iter().filter_map(|a| a.get("review")?.as_object()).collect();
-    let all =
-        |key: &str| -> Vec<&Value> { reviews.iter().filter_map(|r| r.iter().find(|(k, _)| k.starts_with(key)).map(|(_, v)| v)).collect() };
+    let reviews: Vec<&Value> = answers.iter().filter_map(|a| a.get("review")).collect();
+    let all = |key: &str| -> Vec<&Value> { reviews.iter().filter_map(|r| r.get(key)).collect() };
     let mut out = Map::new();
 
-    let effort = |v: &&Value| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok());
-    if let Some(most) = all("estimated_effort_to_review").iter().filter_map(effort).max() {
+    if let Some(most) = reviews.iter().filter_map(|r| effort(r)).max() {
         out.insert("estimated_effort_to_review".into(), json!(most));
     }
     let risk =
@@ -61,33 +60,30 @@ pub fn review(answers: &[Value]) -> Value {
     json!({ "review": out })
 }
 
-/// The files an answer describes, of those it was shown: none when it
-/// describes none of them.
+/// The files an answer describes, of those it was shown, by their own paths:
+/// none when it describes none of them.
 pub fn files(answer: &Value, shown: &[String]) -> Option<Vec<Value>> {
     let mut seen = HashSet::new();
-    let said: Vec<Value> = answer
-        .get("pr_files")?
-        .as_array()?
-        .iter()
-        .filter(|f| {
-            let path = path_of(&text(f, "filename"));
-            shown.contains(&path) && !text(f, "changes_title").is_empty() && seen.insert(path)
-        })
-        .cloned()
-        .collect();
+    let mut said = Vec::new();
+    for f in answer.get("pr_files")?.as_array()? {
+        let Some(path) = shown_as(&text(f, "filename"), shown) else { continue };
+        let title = one_line(&text(f, "changes_title"));
+        if !title.is_empty() && seen.insert(path) {
+            said.push(json!({ "filename": path, "changes_title": title, "changes_summary": text(f, "changes_summary") }));
+        }
+    }
     (!said.is_empty()).then_some(said)
 }
 
 /// What was said of the files, for the title and the summary to be written
 /// from, in `max_chars`: without each one's details when they do not fit, and
-/// then as many as do.
+/// then as many as do, the others counted.
 pub fn walkthrough(files: &[Value], max_chars: usize) -> String {
     let list = |details: bool| -> Vec<String> {
         files
             .iter()
             .map(|f| {
-                let one_line = |key: &str| text(f, key).split_whitespace().collect::<Vec<_>>().join(" ");
-                let mut s = format!("- filename: {}\n  changes_title: {}\n", path_of(&text(f, "filename")), one_line("changes_title"));
+                let mut s = format!("- filename: {}\n  changes_title: {}\n", text(f, "filename"), text(f, "changes_title"));
                 let summary = text(f, "changes_summary");
                 if details && !summary.is_empty() {
                     s.push_str("  changes_summary: |\n");
@@ -104,11 +100,17 @@ pub fn walkthrough(files: &[Value], max_chars: usize) -> String {
         return full;
     }
     let mut out = String::new();
+    let mut unsaid = files.len();
     for f in list(false) {
         if out.len().saturating_add(f.len()) > max_chars {
             break;
         }
         out.push_str(&f);
+        unsaid = unsaid.saturating_sub(1);
+    }
+    if unsaid > 0 {
+        eprintln!("the title and the summary are written without what was said of {unsaid} files: past the model's context");
+        let _ = writeln!(out, "(and {unsaid} more files)");
     }
     out
 }
@@ -145,13 +147,13 @@ mod tests {
     #[test]
     fn only_the_files_shown_are_described() {
         let f = |name: &str, title: &str| json!({ "filename": name, "changes_title": title, "changes_summary": "- one\n- two\n" });
-        let answer = json!({ "pr_files": [f("a.py\n", "First\n"), f("made_up.py", "x"), f("a.py", "again"), f("b.py", "")] });
+        let answer = json!({ "pr_files": [f("'a.py'\n", "First\n"), f("made_up.py", "x"), f("a.py", "again"), f("b.py", "")] });
         let said = files(&answer, &["a.py".into(), "b.py".into()]).unwrap();
         assert_eq!(said.len(), 1);
         assert_eq!(walkthrough(&said, 1000), "- filename: a.py\n  changes_title: First\n  changes_summary: |\n    - one\n    - two\n");
         // without its details, then without it
         assert_eq!(walkthrough(&said, 50), "- filename: a.py\n  changes_title: First\n");
-        assert_eq!(walkthrough(&said, 10), "");
+        assert_eq!(walkthrough(&said, 10), "(and 1 more files)\n");
         assert_eq!(files(&answer, &["c.py".into()]), None);
     }
 }

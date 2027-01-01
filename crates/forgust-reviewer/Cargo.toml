@@ -22,7 +22,8 @@ job = [
     "dep:saphyr",
     "dep:saphyr-parser",
     "dep:async-trait",
-    "dep:tokio", "dep:futures",
+    "dep:tokio",
+    "dep:futures",
     "dep:reqwest",
 ]
 

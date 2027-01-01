@@ -4,13 +4,16 @@
 //! The result is the JSON pr-agent writes (`--json-output`), which
 //! [`super::convert`] turns into the report.
 
+use std::collections::HashSet;
+
 use anyhow::{Context, bail};
+use futures::StreamExt;
 use serde_json::{Value, json};
 
 use super::convert;
 use super::diff::{Changed, Unread};
 use super::merge;
-use super::patch::{self, Fitted, Part, Style, joined};
+use super::patch::{self, ELSEWHERE, Fitted, LEFT_OUT, NOT_DESCRIBED, Part, Style, joined, named};
 use super::prompt::{self, About, Prompt};
 use super::provider::Provider;
 use super::settings::Settings;
@@ -25,6 +28,13 @@ pub const DEFAULT_TIMEOUT_SECS: u64 = 600;
 /// Characters per token, counted low as pr-agent does without a tokenizer:
 /// changes are cut before a model's context, never past it.
 const CHARS_PER_TOKEN: usize = 3;
+/// What `MAX_REQUESTS` may be at most.
+pub const MOST_REQUESTS: usize = 32;
+/// Requests at the same time: more only wait at a small endpoint, where the
+/// wait counts in their timeout.
+const AT_ONCE: usize = 4;
+/// What a file's description takes of an answer, at most but for a few.
+const TOKENS_PER_FILE: usize = 120;
 /// Answers asked for at most, when the model's cannot be read.
 const ATTEMPTS: u32 = 2;
 
@@ -54,6 +64,8 @@ pub struct Request {
 pub struct Answer {
     pub json: Value,
     pub left_out: Vec<Skipped>,
+    /// How many of them were in a request that failed.
+    pub failed: usize,
     /// Without the hunks that only delete lines.
     pub trimmed: bool,
 }
@@ -102,67 +114,104 @@ pub async fn ask(provider: &dyn Provider, request: &Request, context_tokens: u32
     let reserve = (context / 8).max(1500);
     let room = (context.saturating_sub(reserve) * CHARS_PER_TOKEN).saturating_sub(bare.system.len() + bare.user.len());
     let style = if command == Command::Review { Style::Numbered } else { Style::Plain };
-    // one answer, or one list of labels, is not made of several
-    let max_parts = if matches!(command, Command::Review | Command::Describe) { max_requests.max(1) } else { 1 };
-    let Fitted { parts, others, left_out, trimmed } = patch::fit(&request.files, &request.unread, style, room, max_parts);
-    if parts.is_empty() {
+    let (diff, one) = patch::whole(&request.files, &request.unread, style, room);
+    let [part] = one.parts.as_slice() else {
         bail!("no changed file fits in the model's context of {context_tokens} tokens (the reviewer option CONTEXT_TOKENS)");
-    }
-    if !left_out.is_empty() {
-        eprintln!("left out, past the model's context: {}", left_out.join(", "));
-    }
-    let mut left_out = skipped(&left_out, "past what the model could read");
-    let all = |p: &Part| joined([p.diff.as_str(), others.as_str()]);
-    let json = match (command, parts.as_slice()) {
-        (_, [part]) => answer(provider, &prompt::render(command, &about, &all(part))?, part.files.len(), |a| read(command, a)).await?,
-        (Command::Review, _) => {
-            let prompts = parts.iter().map(|p| prompt::render(command, &about, &all(p))).collect::<anyhow::Result<Vec<_>>>()?;
-            merge::review(&each(provider, &parts, &prompts, |_, a| read(command, a), &mut left_out).await?)
-        }
-        // pr-agent's large pull requests: the files, then the rest from what was said of them
-        _ => {
-            let prompts = parts.iter().map(|p| prompt::describe_files(&about, &p.diff)).collect::<anyhow::Result<Vec<_>>>()?;
-            let of = |p: &Part, a: &str| merge::files(&Value::Object(yaml::load(a, yaml::DESCRIBE)?), &p.files);
-            let files = each(provider, &parts, &prompts, of, &mut left_out).await?.concat();
-            let said = merge::walkthrough(&files, room.saturating_sub(others.len() + 2));
-            let p = prompt::describe_headers(&about, &joined([said.trim_end(), others.as_str()]))?;
-            let mut json = answer(provider, &p, files.len(), |a| read(command, a)).await?;
-            json["pr_files"] = Value::Array(files);
-            json
-        }
     };
-    Ok(Answer { json, left_out, trimmed })
+    if !one.left_out.is_empty() && max_requests > 1 {
+        let unread = patch::not_shown(&request.unread, room / 8);
+        // names of files, besides what is shown of the others
+        let names = room / 16;
+        let split = |room: usize, max_files: usize| {
+            let f = patch::fit(&request.files, style, room, max_requests, max_files);
+            Some(f).filter(|f| f.parts.len() > 1)
+        };
+        match command {
+            Command::Review => {
+                if let Some(f) = split(room.saturating_sub(patch::size(&unread) + 2 * names), usize::MAX) {
+                    let left_out = named(LEFT_OUT, &f.left_out, names);
+                    let ask = |p: &Part| {
+                        let others: Vec<String> = f.parts.iter().flat_map(|o| &o.files).filter(|o| !p.files.contains(o)).cloned().collect();
+                        prompt::render(
+                            command,
+                            &about,
+                            &joined([&p.diff, &named(ELSEWHERE, &others, names), &left_out, &unread].map(|s| s.as_str())),
+                        )
+                    };
+                    let prompts = f.parts.iter().map(ask).collect::<anyhow::Result<Vec<_>>>()?;
+                    let (answers, left_out, failed) = each(provider, &f, &prompts, |_, a| read(command, a)).await?;
+                    return Ok(Answer { json: merge::review(&answers), left_out, failed, trimmed: f.trimmed });
+                }
+            }
+            // pr-agent's large pull requests: the files, then the rest from what was said of them
+            Command::Describe => {
+                if let Some(f) = split(room, (reserve / TOKENS_PER_FILE).max(1)) {
+                    let prompts = f.parts.iter().map(|p| prompt::describe_files(&about, &p.diff)).collect::<anyhow::Result<Vec<_>>>()?;
+                    let of = |p: &Part, a: &str| merge::files(&Value::Object(yaml::load(a, yaml::DESCRIBE)?), &p.files);
+                    let (files, left_out, failed) = each(provider, &f, &prompts, of).await?;
+                    let files = files.concat();
+                    // what it is not told of, the summary would not know changed
+                    let paths: Vec<String> = left_out.iter().map(|s| s.path.clone()).collect();
+                    let said: HashSet<&str> =
+                        files.iter().filter_map(|f| f["filename"].as_str()).chain(paths.iter().map(String::as_str)).collect();
+                    let unsaid: Vec<String> =
+                        f.parts.iter().flat_map(|p| &p.files).filter(|p| !said.contains(p.as_str())).cloned().collect();
+                    let others =
+                        joined([&named(NOT_DESCRIBED, &unsaid, names), &named(LEFT_OUT, &paths, names), &unread].map(|s| s.as_str()));
+                    let said = merge::walkthrough(&files, room.saturating_sub(patch::size(&others)));
+                    let p = prompt::describe_headers(&about, &joined([said.trim_end(), &others]))?;
+                    let mut json = answer(provider, &p, files.len(), |a| read(command, a)).await?;
+                    json["pr_files"] = Value::Array(files);
+                    return Ok(Answer { json, left_out, failed, trimmed: f.trimmed });
+                }
+            }
+            // one answer, or one list of labels, is not made of several
+            Command::Ask | Command::Labels => {}
+        }
+    }
+    let json = answer(provider, &prompt::render(command, &about, &diff)?, part.files.len(), |a| read(command, a)).await?;
+    Ok(Answer { json, left_out: past(&one), failed: 0, trimmed: one.trimmed })
+}
+
+/// The files that did not fit.
+fn past(f: &Fitted) -> Vec<Skipped> {
+    if !f.left_out.is_empty() {
+        eprintln!("left out, past the model's context: {}", f.left_out.join(", "));
+    }
+    skipped(&f.left_out, "past what the model could read")
 }
 
 fn skipped(paths: &[String], reason: &str) -> Vec<Skipped> {
     paths.iter().map(|path| Skipped { path: path.clone(), reason: reason.into() }).collect()
 }
 
-/// What was answered on each part, all asked at once. The files of one that
-/// failed are left out; when all did, that is the error.
+/// What was answered on each part, the files left out, and how many of these
+/// were in a request that failed: the others are kept. When all failed, that
+/// is the error.
 async fn each<T>(
     provider: &dyn Provider,
-    parts: &[Part],
+    fitted: &Fitted,
     prompts: &[Prompt],
     read: impl Fn(&Part, &str) -> Option<T>,
-    left_out: &mut Vec<Skipped>,
-) -> anyhow::Result<Vec<T>> {
-    let read = &read;
-    let asked = parts.iter().zip(prompts).map(|(part, p)| answer(provider, p, part.files.len(), move |a| read(part, a)));
-    let (mut answers, mut error) = (Vec::new(), None);
-    for (part, a) in parts.iter().zip(futures::future::join_all(asked).await) {
+) -> anyhow::Result<(Vec<T>, Vec<Skipped>, usize)> {
+    let (read, parts) = (&read, &fitted.parts);
+    let asked: Vec<_> = parts.iter().zip(prompts).map(|(part, p)| answer(provider, p, part.files.len(), move |a| read(part, a))).collect();
+    let answered: Vec<_> = futures::stream::iter(asked).buffered(AT_ONCE).collect().await;
+    let (mut answers, mut left_out, mut failed, mut error) = (Vec::new(), past(fitted), 0, None);
+    for (part, a) in parts.iter().zip(answered) {
         match a {
             Ok(a) => answers.push(a),
             Err(e) => {
                 eprintln!("a request failed, its {} files are left out: {e:#}", part.files.len());
                 left_out.extend(skipped(&part.files, "its request to the model failed"));
+                failed += part.files.len();
                 error.get_or_insert(e);
             }
         }
     }
     match error {
         Some(e) if answers.is_empty() => Err(e),
-        _ => Ok(answers),
+        _ => Ok((answers, left_out, failed)),
     }
 }
 
@@ -248,7 +297,11 @@ mod tests {
     }
 
     fn run(provider: &Scripted, r: &Request, context: u32) -> anyhow::Result<Answer> {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(ask(provider, r, context, 1))
+        run_in(provider, r, context, 1)
+    }
+
+    fn run_in(provider: &Scripted, r: &Request, context: u32, max_requests: usize) -> anyhow::Result<Answer> {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(ask(provider, r, context, max_requests))
     }
 
     const REVIEW: &str = "```yaml\nreview:\n  estimated_effort_to_review_[1-5]: 2\n  relevant_tests: |\n    No\n  key_issues_to_review:\n    - relevant_file: |\n        shop/paging.py\n      issue_header: |\n        Off by one\n      issue_content: |\n        Page 1 skips the first page.\n      start_line: 5\n      end_line: 5\n      existing_code: |\n        start = number * size\n      improved_code: |\n        start = (number - 1) * size\n  security_concerns: |\n    No\n```";
@@ -270,7 +323,7 @@ mod tests {
             "{user}"
         );
         // and the report has it
-        let c = convert::review(&json, &["shop/paging.py".into()], |_| None);
+        let c = convert::review(&json, &["shop/paging.py".into()], 3, |_| None);
         assert_eq!(c.comments[0].body, "**Off by one**\n\nPage 1 skips the first page.");
     }
 
@@ -342,7 +395,7 @@ mod tests {
         assert!(e.to_string().starts_with("no changed file fits in the model's context of 2000 tokens"), "{e}");
     }
 
-    /// Three files, of which two fit in a request of 8192 tokens.
+    /// Three files, each of which takes most of a request of 8192 tokens.
     fn large(command: Command) -> Request {
         let file = |name: &str| {
             let lines = format!("+x = 1  # a line of {name}\n").repeat(250);
@@ -351,83 +404,78 @@ mod tests {
         Request { files: ["a.py", "b.py", "c.py"].into_iter().flat_map(file).collect(), ..request(command) }
     }
 
-    fn run_in(provider: &Scripted, r: &Request, max_requests: usize) -> anyhow::Result<Answer> {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(ask(provider, r, 8192, max_requests))
+    fn finding(path: &str) -> anyhow::Result<String> {
+        Ok(format!(
+            "review:\n  relevant_tests: No\n  key_issues_to_review:\n  - relevant_file: {path}\n    issue_header: Bug\n    issue_content: In {path}\n    start_line: 1\n    end_line: 1\n"
+        ))
     }
 
-    fn finding(path: &str) -> String {
-        format!(
-            "review:\n  relevant_tests: No\n  key_issues_to_review:\n  - relevant_file: {path}\n    issue_header: Bug\n    issue_content: In {path}\n    start_line: 1\n    end_line: 1\n"
-        )
+    fn fails() -> anyhow::Result<String> {
+        Err(anyhow::anyhow!("the endpoint answered 500"))
+    }
+
+    fn found(a: &Answer) -> Vec<&str> {
+        a.json["review"]["key_issues_to_review"].as_array().unwrap().iter().map(|i| i["relevant_file"].as_str().unwrap()).collect()
     }
 
     #[test]
     fn a_large_review_in_several_requests() {
         let r = large(Command::Review);
         // one request unless more are allowed
-        let p = Scripted::new(vec![Ok(finding("a.py"))]);
-        let one = run_in(&p, &r, 1).unwrap();
-        assert!(!one.left_out.is_empty() && p.asked.lock().unwrap().len() == 1);
+        let p = Scripted::new(vec![finding("a.py")]);
+        assert_eq!(run_in(&p, &r, 8192, 1).unwrap().left_out.len(), 2);
 
-        let p = Scripted::new(vec![Ok(finding("a.py")), Ok(finding("c.py")), Ok(finding("c.py"))]);
-        let a = run_in(&p, &r, 3).unwrap();
-        assert!(a.left_out.is_empty(), "{:?}", a.left_out);
+        let p = Scripted::new(vec![finding("a.py"), finding("b.py"), finding("b.py")]);
+        let a = run_in(&p, &r, 8192, 3).unwrap();
+        assert!(a.left_out.is_empty() && a.failed == 0, "{:?}", a.left_out);
+        assert_eq!(found(&a), ["a.py", "b.py"]);
         let asked = p.asked.lock().unwrap();
-        assert!(asked.len() > 1 && asked.iter().all(|(s, u)| s.len() + u.len() < 8192 * CHARS_PER_TOKEN));
-        for f in ["a.py", "b.py", "c.py"] {
-            assert_eq!(asked.iter().filter(|(_, u)| u.contains(&format!("## File: '{f}'"))).count(), 1, "{f} is shown once");
+        assert!(asked.iter().all(|(s, u)| s.len() + u.len() < 8192 * CHARS_PER_TOKEN));
+        for ((_, user), [own, one, other]) in asked.iter().zip([["a", "b", "c"], ["b", "a", "c"], ["c", "a", "b"]]) {
+            assert!(user.contains(&format!("## File: '{own}.py'")) && user.matches("## File: '").count() == 1, "{user}");
+            assert!(user.contains(&format!("\n\n{ELSEWHERE}\n{one}.py\n{other}.py\n")), "{user}");
         }
-        let found: Vec<&str> =
-            a.json["review"]["key_issues_to_review"].as_array().unwrap().iter().map(|i| i["relevant_file"].as_str().unwrap()).collect();
-        assert_eq!(found, ["a.py", "c.py"]);
     }
 
     #[test]
     fn a_request_that_failed_leaves_its_files_out() {
         let r = large(Command::Review);
-        let parts = {
-            let p = Scripted::new((0..3).map(|_| Ok(finding("a.py"))).collect());
-            run_in(&p, &r, 3).unwrap();
-            p.asked.lock().unwrap().len()
-        };
-        let fails = || Err(anyhow::anyhow!("the endpoint answered 429"));
-        let p = Scripted::new(std::iter::once(Ok(finding("a.py"))).chain((1..parts).map(|_| fails())).collect());
-        let a = run_in(&p, &r, 3).unwrap();
-        assert!(a.left_out.iter().any(|s| s.path == "c.py" && s.reason == "its request to the model failed"), "{:?}", a.left_out);
-        assert_eq!(a.json["review"]["key_issues_to_review"].as_array().unwrap().len(), 1);
+        let p = Scripted::new(vec![finding("a.py"), fails(), finding("c.py")]);
+        let a = run_in(&p, &r, 8192, 3).unwrap();
+        assert_eq!((a.left_out.clone(), a.failed), (skipped(&["b.py".into()], "its request to the model failed"), 1));
+        assert_eq!(found(&a), ["a.py", "c.py"]);
         // all of them: no review
-        let p = Scripted::new((0..parts).map(|_| fails()).collect());
-        assert_eq!(run_in(&p, &r, 3).unwrap_err().to_string(), "the endpoint answered 429");
+        let p = Scripted::new(vec![fails(), fails(), fails()]);
+        assert_eq!(run_in(&p, &r, 8192, 3).unwrap_err().to_string(), "the endpoint answered 500");
     }
 
     #[test]
     fn a_large_description_from_what_is_said_of_its_files() {
         let r = large(Command::Describe);
-        let files = "pr_files:\n- filename: a.py\n  changes_title: Lines in a\n- filename: b.py\n  changes_title: Lines in b\n- filename: c.py\n  changes_title: Lines in c\n";
-        let asks = {
-            let p = Scripted::new((0..3).map(|_| Ok(files.into())).chain([Ok("no".into()), Ok("no".into())]).collect());
-            assert!(run_in(&p, &r, 3).is_err(), "the title and the summary cannot be read");
-            p.asked.lock().unwrap().iter().filter(|(s, _)| s.contains("PRFilesWalkthrough")).count()
+        let files = || {
+            Ok("pr_files:\n- filename: \"'a.py'\"\n  changes_title: Lines in a\n- filename: c.py\n  changes_title: Lines in c\n"
+                .to_string())
         };
-        assert!(asks > 1);
-        let headers = "type:\n- Enhancement\ndescription: |\n  - Add lines\ntitle: Add lines\n";
-        let p = Scripted::new((0..asks).map(|_| Ok(files.into())).chain([Ok(headers.into())]).collect());
-        let a = run_in(&p, &r, 3).unwrap();
+        let headers = || Ok("type:\n- Enhancement\ndescription: |\n  - Add lines\ntitle: Add lines\n".to_string());
+        // two files, then one
+        let p = Scripted::new(vec![files(), files(), headers()]);
+        let a = run_in(&p, &r, 8192, 3).unwrap();
         assert!(a.left_out.is_empty());
-        let (system, user) = p.asked.lock().unwrap().last().unwrap().clone();
-        assert!(
-            system.contains("PRDescriptionHeaders")
-                && user.contains("- filename: b.py\n  changes_title: Lines in b")
-                && !user.contains("# a line of"),
-            "{user}"
-        );
+        let (system, user) = p.asked.lock().unwrap()[2].clone();
+        assert!(system.contains("PRDescriptionHeaders") && !user.contains("# a line of"), "{user}");
+        assert!(user.contains("- filename: a.py\n  changes_title: Lines in a\n- filename: c.py\n"), "{user}");
+        assert!(user.contains(&format!("{NOT_DESCRIBED}\nb.py\n")), "shown, and nothing said of it: {user}");
         let d = convert::describe(&a.json).unwrap();
         assert_eq!(d.title, "Add lines");
-        assert!(
-            d.body.ends_with("- `a.py`: Lines in a\n- `b.py`: Lines in b\n- `c.py`: Lines in c"),
-            "each once, of the part that has it: {}",
-            d.body
-        );
+        assert!(d.body.ends_with("### Changes\n\n- `a.py`: Lines in a\n- `c.py`: Lines in c"), "{}", d.body);
+
+        // a part that failed is named too; without a title, no description
+        let p = Scripted::new(vec![files(), fails(), headers()]);
+        let a = run_in(&p, &r, 8192, 3).unwrap();
+        assert_eq!((a.failed, a.left_out[0].path.as_str()), (1, "c.py"));
+        assert!(p.asked.lock().unwrap()[2].1.contains(&format!("{LEFT_OUT}\nc.py\n")));
+        let p = Scripted::new(vec![files(), files(), Ok("no".into()), Ok("no".into())]);
+        assert!(run_in(&p, &r, 8192, 3).is_err());
     }
 
     #[test]

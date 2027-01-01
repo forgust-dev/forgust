@@ -858,9 +858,10 @@ pub async fn ingest(state: &AppState, build_id: i64) -> anyhow::Result<()> {
             _ => false,
         })
         && !forgust_db::ai_review::applied_by_itself(&state.db, mr.id, &run.command).await?;
+    let incomplete = (rep.failed > 0).then(|| format!("{} not read: a request to the model failed", plural(rep.failed as usize, "file")));
     // claimed before posting: reading this report again posts nothing twice
     // (a retried job is another report: what it repeats is not posted again)
-    if !forgust_db::ai_review::finish(&state.db, pl.id, Some(b.id), "posted", None).await? {
+    if !forgust_db::ai_review::finish(&state.db, pl.id, Some(b.id), "posted", incomplete.as_deref()).await? {
         return Ok(());
     }
     let to = Posting { state, project: &project, mr: &mr, bot };

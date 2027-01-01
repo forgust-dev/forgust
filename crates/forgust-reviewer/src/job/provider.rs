@@ -14,6 +14,11 @@ pub trait Provider: Send + Sync {
     async fn complete(&self, system: &str, user: &str) -> anyhow::Result<String>;
 }
 
+/// Seconds before asking a busy endpoint again, when it does not say: twice.
+const BUSY_WAITS: [u64; 2] = [5, 20];
+/// It is not waited for longer than this each time: the job's time is counted.
+const MAX_BUSY_WAIT_SECS: u64 = 60;
+
 /// How to ask, from the job's options.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -66,20 +71,31 @@ impl Provider for OpenAiCompatible {
         }
         // the administrator's parameters, after Forgust's: theirs win
         fields.extend(self.extra_body.clone());
-        let mut req = self.client.post(format!("{}/chat/completions", self.base_url)).json(&body);
-        if let Some(k) = &self.api_key {
-            req = req.bearer_auth(k);
-        }
-        let res = req.send().await.map_err(|e| {
-            if e.is_timeout() { anyhow::anyhow!("the model took too long to answer (timeout)") } else { anyhow::Error::new(e) }
-        });
-        let res = res.with_context(|| format!("reaching {}", self.base_url))?;
-        let status = res.status();
-        let text = res.text().await.context("reading the model's answer")?;
-        if !status.is_success() {
-            let msg = super::prompt::clip(&text, 300);
-            bail!("the model endpoint answered {status}: {msg}");
-        }
+        let mut waits = BUSY_WAITS.iter();
+        let text = loop {
+            let mut req = self.client.post(format!("{}/chat/completions", self.base_url)).json(&body);
+            if let Some(k) = &self.api_key {
+                req = req.bearer_auth(k);
+            }
+            let res = req.send().await.map_err(|e| {
+                if e.is_timeout() { anyhow::anyhow!("the model took too long to answer (timeout)") } else { anyhow::Error::new(e) }
+            });
+            let res = res.with_context(|| format!("reaching {}", self.base_url))?;
+            let status = res.status();
+            let says = res.headers().get("retry-after").and_then(|v| v.to_str().ok()?.trim().parse().ok());
+            let text = res.text().await.context("reading the model's answer")?;
+            if status.is_success() {
+                break text;
+            }
+            // too many requests, or overloaded: it says when to come back, or it is guessed
+            if let (429 | 503, Some(&wait)) = (status.as_u16(), waits.next()) {
+                let wait = says.unwrap_or(wait).min(MAX_BUSY_WAIT_SECS);
+                eprintln!("the model endpoint is busy ({status}): asking again in {wait} s");
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                continue;
+            }
+            bail!("the model endpoint answered {status}: {}", super::prompt::clip(&text, 300));
+        };
         let v: Value = serde_json::from_str(&text).context("the model endpoint's answer is not JSON")?;
         let choice = &v["choices"][0];
         if choice["finish_reason"] == "length" {
@@ -179,5 +195,38 @@ mod tests {
         assert_eq!(p.complete("s", "u").await.unwrap_err().to_string(), "the model's answer was cut short (its output limit)");
         let p = OpenAiCompatible::new(&format!("{root}/empty"), "m", None, None, opts()).unwrap();
         assert_eq!(p.complete("s", "u").await.unwrap_err().to_string(), "the model gave no answer");
+    }
+
+    #[tokio::test]
+    async fn a_busy_endpoint_is_asked_again() {
+        use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let n = Arc::new(AtomicUsize::new(0));
+        let count = n.clone();
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                let n = count.clone();
+                async move {
+                    match n.fetch_add(1, Ordering::SeqCst) {
+                        0 => (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "0")], "slow down").into_response(),
+                        1 => Json(json!({ "choices": [{ "message": { "content": "Yes." } }] })).into_response(),
+                        _ => (StatusCode::BAD_REQUEST, "no").into_response(),
+                    }
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let options = Options { timeout: Duration::from_secs(5), temperature: None, extra_body: Map::new() };
+        let p = OpenAiCompatible::new(&base, "m", None, None, options).unwrap();
+        assert_eq!(p.complete("s", "u").await.unwrap(), "Yes.");
+        // any other refusal is final
+        assert!(p.complete("s", "u").await.unwrap_err().to_string().contains("400"));
+        assert_eq!(n.load(Ordering::SeqCst), 3);
     }
 }
