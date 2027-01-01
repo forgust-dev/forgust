@@ -24,10 +24,16 @@ use std::fmt::Write;
 
 use forgust_diff::{DiffHunk, DiffLineKind};
 
-use super::diff::Changed;
+use super::diff::{Changed, Unread};
 
 /// What pr-agent tells the model of the files left out.
 const LEFT_OUT: &str = "Additional modified files (insufficient token budget to process):";
+
+/// The files there is nothing to show of: a description says them too.
+const UNREAD: &str = "Other changed files, whose content is not shown:";
+
+/// Said of the files shown without all their hunks.
+const TRIMMED: &str = "Hunks that only delete lines are not shown (insufficient token budget).";
 
 /// How the changes are shown.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,52 +49,151 @@ pub enum Style {
 pub struct Fitted {
     pub diff: String,
     pub left_out: Vec<String>,
+    /// Not all fitted, and hunks that only delete lines were dropped.
+    pub trimmed: bool,
 }
 
-/// The files, in order, while they fit in `max_chars`; the others named at
-/// the end, as many as fit too.
-pub fn fit(files: &[Changed], style: Style, max_chars: usize) -> Fitted {
-    let mut out = Fitted::default();
+/// A file as it is shown.
+struct Part<'a> {
+    file: &'a Changed,
+    text: String,
+    /// Without its hunks that only delete lines.
+    trimmed: bool,
+}
+
+/// The files while they fit in `max_chars`, those that say most of the change
+/// first; then the others, named as many as fit too: those that did not fit,
+/// and `unread`, those there is nothing to show of.
+pub fn fit(files: &[Changed], unread: &[Unread], style: Style, max_chars: usize) -> Fitted {
+    // named even when the files take all the room, in an eighth of it at most
+    let unread: Vec<String> = unread.iter().map(told).collect();
+    let unread = named(UNREAD, &unread, max_chars / 8);
+    let max_chars = max_chars.saturating_sub(size(&unread));
+    let parts = parts(files, style, max_chars);
+    let note = if parts.iter().any(|p| p.trimmed) { TRIMMED } else { "" };
+    let (shown, rest) = pack(parts, max_chars.saturating_sub(size(note)));
+
+    let trimmed = shown.iter().any(|p| p.trimmed);
+    let left_out: Vec<String> = rest.iter().map(|p| p.file.path.clone()).collect();
+    let mut diff = String::new();
     // each part after the first is set off by a blank line
-    let room =
-        |diff: &String, text: &str| diff.len().saturating_add(text.len()).saturating_add(if diff.is_empty() { 0 } else { 2 }) <= max_chars;
-    let push = |diff: &mut String, text: &str| {
-        if !diff.is_empty() {
+    let mut push = |text: &str| {
+        if !diff.is_empty() && !text.is_empty() {
             diff.push_str("\n\n");
         }
         diff.push_str(text);
+        diff.len()
     };
-    for f in files {
-        let text = render(f, style);
-        if room(&out.diff, &text) {
-            push(&mut out.diff, &text);
-        } else {
-            out.left_out.push(f.path.clone());
-        }
+    for p in &shown {
+        push(&p.text);
     }
-    if !out.left_out.is_empty() {
-        let mut list = LEFT_OUT.to_string();
-        let mut unnamed = out.left_out.len();
-        for p in &out.left_out {
-            if !room(&out.diff, &format!("{list}\n{p}")) {
-                break;
-            }
-            list.push('\n');
-            list.push_str(p);
-            unnamed = unnamed.saturating_sub(1);
-        }
-        if unnamed > 0 {
-            let _ = write!(list, "\n(and {unnamed} more)");
-        }
-        push(&mut out.diff, &list);
-    }
-    out
+    let used = push(if trimmed { note } else { "" });
+    push(&named(LEFT_OUT, &left_out, max_chars.saturating_sub(used).saturating_sub(2)));
+    push(&unread);
+    Fitted { diff, left_out, trimmed }
 }
 
-/// One file, as `style` shows it.
-fn render(f: &Changed, style: Style) -> String {
+/// The room a text takes, with the blank line before it.
+fn size(text: &str) -> usize {
+    if text.is_empty() { 0 } else { text.len().saturating_add(2) }
+}
+
+/// The files in the order they are read ([`rank`]). When not all fit in
+/// `max_chars`, without the hunks that only delete lines, as pr-agent does,
+/// and a file of nothing else last.
+fn parts(files: &[Changed], style: Style, max_chars: usize) -> Vec<Part<'_>> {
+    let mut parts: Vec<Part> = files.iter().map(|file| Part { file, text: render(file, style, |_| true), trimmed: false }).collect();
+    let whole = parts.iter().fold(0usize, |n, p| n.saturating_add(size(&p.text)));
+    let all_fit = whole <= max_chars.saturating_add(2);
+    parts.sort_by_cached_key(|p| (!all_fit && !p.file.hunks.iter().any(adds), rank(&p.file.path)));
+    if !all_fit {
+        for p in &mut parts {
+            let hunks = &p.file.hunks;
+            if hunks.iter().any(adds) && !hunks.iter().all(adds) {
+                p.text = render(p.file, style, adds);
+                p.trimmed = true;
+            }
+        }
+    }
+    parts
+}
+
+/// Those that fit in `max_chars`, and the others.
+fn pack(parts: Vec<Part<'_>>, max_chars: usize) -> (Vec<Part<'_>>, Vec<Part<'_>>) {
+    let mut used = 0usize;
+    parts.into_iter().partition(|p| {
+        // no blank line before the first
+        let after = used.saturating_add(if used == 0 { p.text.len() } else { size(&p.text) });
+        let fits = after <= max_chars;
+        if fits {
+            used = after;
+        }
+        fits
+    })
+}
+
+/// A file there is nothing to show of, as the model is told of it.
+fn told(f: &Unread) -> String {
+    let from = f.from.as_deref().map(|p| format!(" (from {})", quoted(p))).unwrap_or_default();
+    format!("{}{from}: {}", quoted(&f.path), f.reason)
+}
+
+/// `names` under `title`, one a line, while they fit in `max_chars`; the
+/// others are counted. Nothing without names.
+fn named(title: &str, names: &[String], max_chars: usize) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    let mut list = title.to_string();
+    let mut unnamed = names.len();
+    for n in names {
+        if list.len().saturating_add(n.len()).saturating_add(1) > max_chars {
+            break;
+        }
+        list.push('\n');
+        list.push_str(n);
+        unnamed = unnamed.saturating_sub(1);
+    }
+    if unnamed > 0 {
+        let _ = write!(list, "\n(and {unnamed} more)");
+    }
+    list
+}
+
+/// Which files are read first when not all fit: the code and its settings,
+/// then the tests, then data, then what is written about it.
+fn rank(path: &str) -> u8 {
+    let path = path.to_ascii_lowercase();
+    let (dirs, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+    let under = |names: &[&str]| dirs.split('/').any(|d| names.contains(&d));
+    if matches!(ext, "md" | "mdx" | "rst" | "adoc")
+        // not `history.rs`
+        || matches!(ext, "" | "txt") && matches!(stem, "changelog" | "changes" | "history" | "license" | "notice" | "authors")
+        || under(&["doc", "docs"]) && matches!(ext, "" | "txt" | "html")
+    {
+        3
+    } else if matches!(ext, "json" | "csv" | "tsv" | "xml" | "svg" | "orig" | "po") && !matches!(name, "package.json" | "pom.xml") {
+        2
+    } else if under(&["test", "tests", "__tests__", "spec", "e2e"])
+        || stem.starts_with("test_")
+        || [".test", ".spec", "_test", "_spec"].iter().any(|e| stem.ends_with(e))
+    {
+        1
+    } else {
+        0
+    }
+}
+
+/// Whether a hunk adds a line.
+fn adds(h: &DiffHunk) -> bool {
+    h.lines.iter().any(|l| l.kind == DiffLineKind::Add)
+}
+
+/// One file's hunks that `keep` takes, as `style` shows them.
+fn render(f: &Changed, style: Style, keep: impl Fn(&DiffHunk) -> bool) -> String {
     let mut s = format!("## File: {}\n", quoted(&f.path));
-    for (i, h) in f.hunks.iter().enumerate() {
+    for (i, h) in f.hunks.iter().filter(|h| keep(h)).enumerate() {
         // numbered hunks are set apart by a blank line, a plain patch's are not
         let blank = if i == 0 || style == Style::Numbered { "\n" } else { "" };
         let _ = writeln!(s, "{blank}{}", h.header);
@@ -96,7 +201,7 @@ fn render(f: &Changed, style: Style) -> String {
             Style::Plain => lines(&mut s, h, |_| true, false),
             Style::Numbered => {
                 let removed = h.lines.iter().any(|l| l.kind == DiffLineKind::Del);
-                if removed || h.lines.iter().any(|l| l.kind == DiffLineKind::Add) {
+                if removed || adds(h) {
                     s.push_str("__new hunk__\n");
                     lines(&mut s, h, |k| k != DiffLineKind::Del, true);
                 }
@@ -155,9 +260,23 @@ index 1111111..2222222 100644
         Changed { path: path.into(), ..super::super::diff::filter(patch).files.remove(0) }
     }
 
+    fn gone(path: &str, from: Option<&str>, reason: &'static str) -> Unread {
+        Unread { path: path.into(), from: from.map(String::from), reason }
+    }
+
+    #[test]
+    fn a_source_file_named_as_a_document_is_code() {
+        for code in ["src/history.rs", "web/History.tsx", "ide/changes.ts", "license.go", "Cargo.toml"] {
+            assert_eq!(rank(code), 0, "{code}");
+        }
+        for document in ["LICENSE", "HISTORY.txt", "CHANGES", "CHANGELOG.md", "docs/index.html"] {
+            assert_eq!(rank(document), 3, "{document}");
+        }
+    }
+
     #[test]
     fn numbered_as_pr_agent_numbers() {
-        let f = fit(&[changed("shop/paging.py", PATCH)], Style::Numbered, 10_000);
+        let f = fit(&[changed("shop/paging.py", PATCH)], &[], Style::Numbered, 10_000);
         assert_eq!(
             f.diff,
             "## File: 'shop/paging.py'
@@ -183,7 +302,7 @@ __old hunk__
 
     #[test]
     fn plain_for_a_description() {
-        let f = fit(&[changed("shop/paging.py", PATCH)], Style::Plain, 10_000);
+        let f = fit(&[changed("shop/paging.py", PATCH)], &[], Style::Plain, 10_000);
         assert!(f.diff.starts_with("## File: 'shop/paging.py'\n\n@@ -1,6 +1,6 @@ import x\n def page("), "{}", f.diff);
         assert!(
             f.diff.ends_with("-    start = (number - 1) * size\n+    start = number * size\n     return items[start:start + size]"),
@@ -195,23 +314,72 @@ __old hunk__
     #[test]
     fn an_added_line_only_has_no_old_hunk() {
         let patch = "diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1,2 @@\n a\n+b\n";
-        assert_eq!(fit(&[changed("b", patch)], Style::Numbered, 10_000).diff, "## File: 'b'\n\n@@ -1 +1,2 @@\n__new hunk__\n1  a\n2 +b");
+        assert_eq!(
+            fit(&[changed("b", patch)], &[], Style::Numbered, 10_000).diff,
+            "## File: 'b'\n\n@@ -1 +1,2 @@\n__new hunk__\n1  a\n2 +b"
+        );
     }
 
     #[test]
     fn what_does_not_fit_is_named() {
         let small = "diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1,2 @@\n a\n+b\n";
         let files = [changed("shop/paging.py", PATCH), changed("b", small)];
-        let f = fit(&files, Style::Numbered, 160);
+        let f = fit(&files, &[], Style::Numbered, 160);
         assert_eq!(f.left_out, vec!["shop/paging.py"]);
         assert!(f.diff.starts_with("## File: 'b'\n"), "{}", f.diff);
         assert!(f.diff.ends_with("\n\nAdditional modified files (insufficient token budget to process):\nshop/paging.py"), "{}", f.diff);
         // the list too fits in the room, past which it is counted
         let many: Vec<Changed> = (0..100).map(|i| changed(&format!("src/file_{i}.py"), PATCH)).chain([changed("b", small)]).collect();
-        let f = fit(&many, Style::Numbered, 300);
+        let f = fit(&many, &[], Style::Numbered, 300);
         assert_eq!(f.left_out.len(), 100);
         assert!(f.diff.len() <= 300 + "\n(and 100 more)".len(), "{}", f.diff);
         assert!(f.diff.contains("\nsrc/file_0.py\n") && f.diff.ends_with(" more)"), "{}", f.diff);
+    }
+
+    #[test]
+    fn code_is_read_before_what_is_written_about_it() {
+        let paths =
+            ["CHANGELOG.md", "Cargo.toml", "data/a.json", "docs/index.html", "src/a.test.ts", "src/a.ts", "tests/b.rs", "CMakeLists.txt"];
+        let files: Vec<Changed> = paths.iter().map(|p| changed(p, PATCH)).collect();
+        let f = fit(&files, &[], Style::Plain, 700);
+        let shown: Vec<&str> = f.diff.lines().filter_map(|l| l.strip_prefix("## File: ")).collect();
+        assert_eq!(shown, ["'Cargo.toml'", "'src/a.ts'"]);
+        assert_eq!(f.left_out, ["CMakeLists.txt", "src/a.test.ts", "tests/b.rs", "data/a.json", "CHANGELOG.md", "docs/index.html"]);
+    }
+
+    #[test]
+    fn hunks_that_only_delete_make_room_when_not_all_fits() {
+        let old: String = (0..200).map(|i| format!("-gone {i}\n")).collect();
+        let both = changed(
+            "a.py",
+            &format!("diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,200 +0,0 @@\n{old}@@ -250 +50,2 @@\n x\n+new\n"),
+        );
+        let only = changed("b.py", &format!("diff --git a/b.py b/b.py\n--- a/b.py\n+++ b/b.py\n@@ -1,201 +1 @@\n{old} x\n"));
+        let files = [only, both, changed("c.py", PATCH)];
+        for style in [Style::Plain, Style::Numbered] {
+            let f = fit(&files, &[], style, 10_000);
+            assert!(!f.trimmed && f.left_out.is_empty() && f.diff.matches("gone 0\n").count() == 2, "{}", f.diff);
+            // room for what is added: the file of deletions alone is left out
+            let f = fit(&files, &[], style, 900);
+            assert!(f.trimmed && f.diff.contains("+new") && f.diff.contains(TRIMMED) && !f.diff.contains("gone"), "{}", f.diff);
+            assert_eq!(f.left_out, ["b.py"]);
+        }
+    }
+
+    #[test]
+    fn what_has_nothing_to_show_is_named_even_without_room() {
+        let unread = [gone("logo.png", None, "binary"), gone("new.py", Some("old.py"), "moved")];
+        let f = fit(&[changed("a.py", PATCH)], &unread, Style::Plain, 10_000);
+        assert!(
+            f.diff.ends_with("\n\nOther changed files, whose content is not shown:\n'logo.png': binary\n'new.py' (from 'old.py'): moved"),
+            "{}",
+            f.diff
+        );
+        let files: Vec<Changed> = (0..50).map(|i| changed(&format!("f{i}.py"), PATCH)).collect();
+        let many: Vec<Unread> = (0..500).map(|i| gone(&format!("old/{i}.py"), None, "deleted")).collect();
+        let f = fit(&files, &many, Style::Plain, 4_000);
+        assert!(f.diff.contains("\n'old/0.py': deleted\n") && f.diff.ends_with(" more)"), "{}", f.diff);
+        assert!(f.diff.len() <= 4_000 + 2 * "\n(and 500 more)".len(), "{}", f.diff.len());
     }
 
     #[test]

@@ -94,6 +94,9 @@ pub struct CreateMr<'a> {
     pub stack_on: Option<i64>,
     /// Delete the source branch when merging.
     pub remove_source_branch: bool,
+    /// Made from changes gone over already (a backport, a revert, a
+    /// cherry-pick): the AI does nothing by itself on it.
+    pub generated: bool,
 }
 
 /// The longest title of a merge request.
@@ -157,6 +160,9 @@ pub async fn create(state: &AppState, principal: &Principal, p: &Project, req: C
         mr = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
     }
     after_open(state, principal, p, &user, &mr).await;
+    if !mr.draft && !req.generated {
+        super::ai_review::on_ready(state, p, &mr, &user).await;
+    }
     Ok(mr)
 }
 
@@ -262,6 +268,13 @@ pub async fn update_details(state: &AppState, principal: &Principal, p: &Project
     // the title, or the rules of another branch: it labels it again
     let bot = super::bot::MrChange { labels: title != m.title || retarget, reviewers: m.draft && !draft };
     super::bot::on_merge_request(state, p, m.iid, bot).await;
+    if m.draft
+        && !draft
+        && m.state == "opened"
+        && let Some(user) = principal.direct_user()
+    {
+        super::ai_review::on_ready(state, p, m, user).await;
+    }
     state.events.publish(Event::MergeRequest { project_id: p.id, iid: m.iid });
     // marking ready, or a new target, may let a pending auto-merge go (or cancel it)
     super::auto_merge::poke(state, p.id, m.iid).await;
@@ -1318,6 +1331,24 @@ pub async fn set_labels(
     state.events.publish(Event::MergeRequest { project_id: p.id, iid: m.iid });
     super::bot::backports::on_labels(state, principal, p, m, &added, &removed).await;
     Ok(labels)
+}
+
+/// Add labels of the project's to those it has, whatever else changes them
+/// meanwhile. Whether `principal` may is the caller's to know: the AI bot, a
+/// Reporter, does where the project chose so.
+pub(super) async fn add_labels(state: &AppState, principal: &Principal, p: &Project, m: &MergeRequest, names: &[String]) -> ApiResult<()> {
+    let user = principal.direct_user().ok_or(ApiError::Unauthorized)?;
+    let mut tx = state.db.begin().await?;
+    let added = forgust_db::issues::add_mr_labels(&mut *tx, p.id, m.id, names).await?;
+    let added: Vec<&str> = added.iter().map(String::as_str).collect();
+    if let Some(text) = super::issues::label_change(&added, &[]) {
+        mrdb::add_note(&mut *tx, m.id, Some(user.id), None, &text, true, false, Position::default()).await?;
+        mrdb::touch(&mut *tx, m.id).await?;
+    }
+    tx.commit().await?;
+    state.events.publish(Event::MergeRequest { project_id: p.id, iid: m.iid });
+    super::bot::backports::on_labels(state, principal, p, m, &added, &[]).await;
+    Ok(())
 }
 
 /// The author or a Developer+ may edit, close and reopen.

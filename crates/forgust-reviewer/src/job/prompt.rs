@@ -9,11 +9,12 @@ use anyhow::Context;
 use minijinja::{Environment, UndefinedBehavior, Value};
 
 use super::settings::Settings;
-use crate::report::Command;
+use crate::report::{Command, LabelChoice};
 
 const REVIEW: &str = include_str!("../../prompts/pr_reviewer_prompts.toml");
 const DESCRIBE: &str = include_str!("../../prompts/pr_description_prompts.toml");
 const ASK: &str = include_str!("../../prompts/pr_questions_prompts.toml");
+const LABELS: &str = include_str!("../../prompts/pr_custom_labels.toml");
 const FRAGMENTS: &str = include_str!("../../prompts/prompt_fragments.toml");
 
 /// A system and a user message.
@@ -34,6 +35,8 @@ pub struct About<'a> {
     pub branch: &'a str,
     /// `ask`'s question.
     pub question: &'a str,
+    /// `labels`' choices.
+    pub labels: &'a [LabelChoice],
     pub settings: &'a Settings,
     /// Findings asked for, at most (`review`).
     pub max_findings: usize,
@@ -48,6 +51,7 @@ pub fn render(command: Command, about: &About<'_>, diff: &str) -> anyhow::Result
         Command::Review => (REVIEW, "pr_review_prompt"),
         Command::Describe => (DESCRIBE, "pr_description_prompt"),
         Command::Ask => (ASK, "pr_questions_prompt"),
+        Command::Labels => (LABELS, "pr_custom_labels_prompt"),
     };
     let (system, user) = templates(file, section)?;
     let vars = Value::from(variables(command, about, diff)?);
@@ -95,6 +99,10 @@ fn diff_hunk_format() -> anyhow::Result<String> {
 /// (pr-agent's `response_language_instructions`).
 fn instructions(command: Command, settings: &Settings) -> String {
     let own = clip(settings.instructions(command).unwrap_or_default(), MAX_TEXT_CHARS);
+    // it answers with the labels' keys, as they are
+    if command == Command::Labels {
+        return own;
+    }
     let Some(language) = settings.language.as_deref().filter(|l| !l.eq_ignore_ascii_case("en-us")) else { return own };
     let language = format!(
         "Your response MUST be written in the language corresponding to locale code: '{language}'. This is crucial. \
@@ -165,8 +173,40 @@ fn variables(command: Command, about: &About<'_>, diff: &str) -> anyhow::Result<
             ("enable_pr_description", Value::from(true)),
         ]),
         Command::Ask => v.extend([("questions", Value::from(clip(about.question, MAX_TEXT_CHARS))), ("conversation_history", empty())]),
+        Command::Labels => {
+            v.extend([("enable_custom_labels", Value::from(true)), ("custom_labels_class", Value::from(labels_class(about.labels)))]);
+        }
     }
     Ok(v)
+}
+
+/// A label's key in the prompt, as pr-agent writes it: `Good first issue` -> `good_first_issue`.
+pub fn label_key(name: &str) -> String {
+    name.trim().to_lowercase().replace(' ', "_")
+}
+
+/// The labels' keys, each its own: of two that differ by case alone, the
+/// second is `bug_2`.
+pub fn label_keys(labels: &[LabelChoice]) -> Vec<String> {
+    let plain: Vec<String> = labels.iter().map(|l| label_key(&one_line(&l.name))).collect();
+    let mut keys: Vec<String> = Vec::with_capacity(plain.len());
+    for key in &plain {
+        let free = |k: &String| !keys.contains(k) && (k == key || !plain.contains(k));
+        let own = std::iter::once(key.clone()).chain((2..).map(|n| format!("{key}_{n}"))).find(free);
+        keys.extend(own);
+    }
+    keys
+}
+
+/// The labels to choose from, as pr-agent lists them (`set_custom_labels`): each
+/// key with its description, or its name without one.
+fn labels_class(labels: &[LabelChoice]) -> String {
+    let mut out = "class Label(str, Enum):".to_string();
+    for (l, key) in labels.iter().zip(label_keys(labels)) {
+        let about = if l.description.trim().is_empty() { &l.name } else { &l.description };
+        out.push_str(&format!("\n    {key} = '{}'", one_line(about).replace('\'', "\\'")));
+    }
+    out
 }
 
 /// At most `max` characters of `s`.
@@ -178,7 +218,7 @@ pub fn clip(s: &str, max: usize) -> String {
 }
 
 /// A title on one line.
-fn one_line(s: &str) -> String {
+pub fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -208,6 +248,7 @@ mod tests {
             description: "Pages start at 1.",
             branch: "fix/paging",
             question: "Is page() right?",
+            labels: &[],
             settings,
             max_findings: 5,
             files: 2,
@@ -279,6 +320,23 @@ mod tests {
     }
 
     #[test]
+    fn labels() {
+        let (s, _) = Settings::parse("[labels]\ninstructions = \"At most two.\"\n").unwrap();
+        let label = |name: &str, description: &str| LabelChoice { name: name.into(), description: description.into() };
+        let choices = [label("Good first issue", ""), label("bug", "It's\nbroken {{ diff }}")];
+        let p = render(Command::Labels, &About { labels: &choices, ..about(&s) }, "## File: 'a.py'\n\n+x").unwrap();
+        assert!(p.system.contains("Your task is to provide labels that describe the PR content."), "{}", p.system);
+        assert!(
+            p.system.contains("class Label(str, Enum):\n    good_first_issue = 'Good first issue'\n    bug = 'It\\'s broken {{ diff }}'\n"),
+            "{}",
+            p.system
+        );
+        assert!(!p.system.contains("Bug fix"), "the project's labels, not pr-agent's: {}", p.system);
+        assert!(p.system.contains("Extra instructions from the user:\n======\nAt most two.\n======"), "{}", p.system);
+        assert!(p.user.contains("Previous title: 'Fix paging'") && p.user.contains("+x\n======"), "{}", p.user);
+    }
+
+    #[test]
     fn what_the_author_wrote_is_text() {
         let none = Settings::default();
         let a = About { title: "{{ 7 * 7 }}", description: "{% if true %}x{% endif %}", ..about(&none) };
@@ -299,5 +357,13 @@ mod tests {
         assert_eq!(clip("héllo", 2), "hé");
         assert_eq!(clip("hi", 5), "hi");
         assert_eq!(one_line(" a\n b  c "), "a b c");
+    }
+
+    /// Labels are answered by their keys: not in another language.
+    #[test]
+    fn labels_are_not_translated() {
+        let settings = Settings { language: Some("fr-FR".into()), ..Default::default() };
+        assert!(instructions(Command::Describe, &settings).contains("fr-FR"));
+        assert_eq!(instructions(Command::Labels, &settings), "");
     }
 }

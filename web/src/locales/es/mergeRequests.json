@@ -273,8 +273,14 @@
     "closes": "Cierra",
     "closes_hint": "Se cierra cuando se fusiona esta merge request"
   },
+  "ai_labels": {
+    "applied": "Etiquetas aplicadas",
+    "suggested": "Etiquetas sugeridas: {{labels}}",
+    "apply": "Aplicar etiquetas"
+  },
   "describe": {
     "applied": "Descripción aplicada",
+    "suggested": "Título y descripción sugeridos: «{{title}}»",
     "title": "¿Aplicar la descripción sugerida?",
     "body": "El título pasa a ser «{{title}}» y la descripción de la IA sustituye a la actual. La sugerencia permanece en este comentario.",
     "action": "Aplicar",

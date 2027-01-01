@@ -5,7 +5,8 @@
 
 use serde_json::Value;
 
-use crate::report::{Comment, Description, MAX_SUGGESTION_LINES, Suggestion};
+use super::prompt::{label_key, label_keys, one_line};
+use crate::report::{Comment, Description, LabelChoice, MAX_SUGGESTION_LINES, Suggestion};
 
 /// How far from the line the model gave a fix's code is looked for.
 const SEARCH_LINES: usize = 10;
@@ -115,6 +116,37 @@ pub fn answer(json: &Value) -> Option<String> {
     Some(text(json, "answer")).filter(|a| !a.is_empty())
 }
 
+/// pr-agent's labels (`generate_labels`): those of `choices` the model named,
+/// by key or name, else by description (`filter_generated_labels`), in
+/// `choices`' order. None when it gave no list; empty when none fits.
+pub fn labels(json: &Value, choices: &[LabelChoice]) -> Option<Vec<String>> {
+    let named: Vec<&str> = match &json["labels"] {
+        Value::Array(l) => l.iter().filter_map(label_of).collect(),
+        Value::String(s) => s.split(',').collect(),
+        // `labels:` with nothing after it
+        Value::Null if json.get("labels").is_some() => Vec::new(),
+        _ => return None,
+    };
+    let keys = label_keys(choices);
+    let abouts: Vec<String> = choices.iter().map(|c| label_key(&one_line(&c.description))).collect();
+    let at = |list: &[String], what: &str| list.iter().position(|k| k == what);
+    // each answer is one label: its key as listed, else its name, else its
+    // description, when no other label has the same
+    let one = |said: &str| {
+        let said = said.trim().trim_matches(['`', '\'', '"']);
+        let key = label_key(&one_line(said));
+        let about = || (!key.is_empty() && abouts.iter().filter(|a| **a == key).count() == 1).then(|| at(&abouts, &key)).flatten();
+        at(&keys, said).or_else(|| at(&keys, &key)).or_else(about)
+    };
+    let fit: Vec<usize> = named.into_iter().filter_map(one).collect();
+    Some(choices.iter().enumerate().filter(|(i, _)| fit.contains(i)).map(|(_, c)| c.name.clone()).collect())
+}
+
+/// A label as a model lists it: its key, or a mapping that holds it.
+fn label_of(v: &Value) -> Option<&str> {
+    v.as_str().or_else(|| ["name", "label", "title", "value"].iter().find_map(|k| v[*k].as_str()))
+}
+
 /// A code field, as written but for the final newline; none when empty.
 fn text_raw(v: &Value, key: &str) -> Option<String> {
     let s = v[key].as_str()?.trim_end_matches(['\n', '\r']);
@@ -208,6 +240,26 @@ fn alike(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_the_project_has() {
+        let label = |name: &str, description: &str| LabelChoice { name: name.into(), description: description.into() };
+        let choices = [
+            label("bug", "Something is broken"),
+            label("Good first issue", ""),
+            label("area/web", "The app"),
+            label("area/api", "The app"),
+        ];
+        let got = |v: Value| labels(&v, &choices);
+        // by key, name or description; the project's own spelling and order
+        assert_eq!(got(serde_json::json!({ "labels": ["good_first_issue", "Bug\n"] })).unwrap(), ["bug", "Good first issue"]);
+        assert_eq!(got(serde_json::json!({ "labels": "`area/web`, something is broken" })).unwrap(), ["bug", "area/web"]);
+        assert_eq!(got(serde_json::json!({ "labels": [{ "name": "bug" }, 3] })).unwrap(), ["bug"]);
+        // made up, or a description two labels have: none
+        assert!(got(serde_json::json!({ "labels": ["urgent", "The app"] })).unwrap().is_empty());
+        assert!(got(serde_json::json!({ "labels": null })).unwrap().is_empty());
+        assert_eq!(got(serde_json::json!({ "other": [] })), None);
+    }
 
     const USERS: &str = "import sqlite3\n\n\ndef find_user(db: sqlite3.Connection, name: str):\n    return db.execute(\"SELECT id, name FROM users WHERE name = ?\", (name,)).fetchone()\n\n\ndef find_users_by_role(db: sqlite3.Connection, role: str):\n    query = \"SELECT id, name FROM users WHERE role = '\" + role + \"'\"\n    return db.execute(query).fetchall()\n";
     const NOTIFY: &str = "import asyncio\n\n\nasync def send(client, user, text):\n    await client.post(\"/notify\", json={\"user\": user, \"text\": text})\n\n\nasync def send_all(client, users, text):\n    for user in users:\n        send(client, user, text)\n";
@@ -359,5 +411,19 @@ mod tests {
         .unwrap();
         assert_eq!((s.from_line, s.to_line), (5, 5), "`return` is not like any of the new lines");
         assert_eq!(s.code, "    if number < 1:\n        raise ValueError(\"pages start at 1\")\n    start = (number - 1) * size");
+    }
+
+    #[test]
+    fn an_answer_is_one_label() {
+        let label = |name: &str, description: &str| LabelChoice { name: name.into(), description: description.into() };
+        let choices = [label("bug", ""), label("priority/high", "Bug"), label("Docs", "Words"), label("docs", ""), label("ui", "Words")];
+        let got = |said: &[&str]| labels(&serde_json::json!({ "labels": said }), &choices).unwrap();
+        // the name, not the other whose description is the same word
+        assert_eq!(got(&["bug"]), ["bug"]);
+        // names that differ by case alone have a key each
+        assert_eq!(got(&["docs"]), ["Docs"]);
+        assert_eq!(got(&["docs_2"]), ["docs"]);
+        // a description two labels share names neither
+        assert_eq!(got(&["words"]), Vec::<String>::new());
     }
 }

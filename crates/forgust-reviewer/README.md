@@ -6,9 +6,11 @@ The AI review job of Forgust, in an image of its own: `ghcr.io/forgust-dev/forgu
 2. asks the model endpoint the administrator set to review them, with [pr-agent](https://github.com/The-PR-Agent/pr-agent)'s prompts (below);
 3. reads the model's answer as pr-agent does, and turns its findings into `review.json`. A finding's fix is found again in the file, with the file's indentation, to become a suggested change.
 
-The same job answers the AI commands of the Forgust bot (ADR-0032), each with pr-agent's prompt for its command of the same name: `/review`, `/describe` (a title and a description, which a person applies with **Apply description** under it) and `/ask <question>` (an answer, in the asker's thread). The AI marks the comment that asked 👀 while it is at work, and when it posts nothing, says so in that comment's thread, with a link to its job.
+The same job answers the AI commands of the Forgust bot (ADR-0032), each with pr-agent's prompt for its command of the same name: `/review`, `/describe` (a title and a description, which a person applies with **Apply description** under it), `/labels` (those of the project's labels that fit, put on with **Apply labels**) and `/ask <question>` (an answer, in the asker's thread). The AI marks the comment that asked 👀 while it is at work, and when it posts nothing, says so in that comment's thread, with a link to its job.
 
-What the model writes is advice, and whoever writes a merge request can influence it: the model reads the changes, so text in them can steer what it says (prompt injection). That is why its output is only ever text marked as automated: it approves nothing, runs no bot command, notifies nobody, and a suggested description or change is applied only by a person. A clean AI review is no sign that a merge request is safe.
+What the model writes is advice, and whoever writes a merge request can influence it: the model reads the changes, so text in them can steer what it says (prompt injection). That is why its output is only ever text marked as automated: it approves nothing, runs no bot command, notifies nobody, and a suggested description or change is applied only by a person, unless the project chose to have descriptions and labels applied without one (below). A clean AI review is no sign that a merge request is safe.
+
+A project can have `/describe`, `/labels` and `/review` run by themselves when a merge request is opened ready or made ready (its settings, **AI review**): once per merge request, in the name of who opened it, and without a word when there is nothing to post. It can have those suggestions applied then, without a person, which the activity says in a line instead of a comment: labels are added, a description goes under what the author wrote. One that would close an issue the author did not name is left to a person, and so is one whose merge request was edited meanwhile. When files, or the hunks that only delete lines, were left out for lack of room in the model's context, they are suggested instead, and the comment says how many files were read.
 
 Forgust then checks every comment in that report against the merge request before a bot of the project posts it: the line must be in the diff, the version must still be current, the count is capped, and repeats are skipped. Suggested changes are checked against the file. The job holds no credential of the forge beyond its job token, which can only clone, and the model gets none at all.
 
@@ -16,12 +18,12 @@ The image is Alpine, `git`, the system's certificate authorities and the `forgus
 
 ## pr-agent's prompts
 
-The model is asked with pr-agent's prompts for `/review`, `/describe` and `/ask`, its files as it ships them, in [`prompts/`](prompts) (pr-agent 0.51.0, MIT: [`prompts/LICENSE`](prompts/LICENSE)). They are built into the binary and rendered with the template settings pr-agent uses and the variables it gives them when it reviews a plain diff, and its defaults where `.forgust/ai.toml` sets nothing. What pr-agent fills from a forge (tickets, commit messages, earlier findings, CI artifacts) is left empty.
+The model is asked with pr-agent's prompts for `/review`, `/describe`, `/labels` (its `generate_labels`) and `/ask`, its files as it ships them, in [`prompts/`](prompts) (pr-agent 0.51.0, MIT: [`prompts/LICENSE`](prompts/LICENSE)). They are built into the binary and rendered with the template settings pr-agent uses and the variables it gives them when it reviews a plain diff, and its defaults where `.forgust/ai.toml` sets nothing. What pr-agent fills from a forge (tickets, commit messages, earlier findings, CI artifacts) is left empty.
 
 Around them, the job does a simpler version of what pr-agent does:
 
 - **The changes** are shown in pr-agent's format: a review's with the new file's line numbers (`__new hunk__`, `__old hunk__`). Hunks have git's three lines of context, not pr-agent's eight before and four after: the server takes a comment only on a line of its own diff, which has three.
-- **The model's context** (`CONTEXT_TOKENS`, below) holds the prompt, an eighth for the answer (at least 1,500 tokens), and the changes, estimated at three characters a token (pr-agent counts with a tokenizer). Files past the context are listed to the model as left out, and in the report as not reviewed. A review is one request (pr-agent can split a large merge request into several requests).
+- **The model's context** (`CONTEXT_TOKENS`, below) holds the prompt, an eighth for the answer (at least 1,500 tokens), and the changes, estimated at three characters a token (pr-agent counts with a tokenizer). When not all files fit, hunks that only delete lines are dropped, as pr-agent does, and code goes first, then tests, data, and documentation last; those past the context are listed to the model as left out, and in the report as not reviewed. The model is also told of the files it is shown nothing of (deleted, moved, binary, generated), so that a description can say them. A review is one request (pr-agent can split a large merge request into several requests).
 - **The answer** is YAML, read with pr-agent's repairs for what models break (a fence or prose around it, a value without `|`, code indented less than its block, diff markers, tabs). Its first repair skips a key with nothing after it, whose list would otherwise become text. An answer that still can't be read is asked for once more; an endpoint's error or a timeout is not.
 - **The language** of `.forgust/ai.toml` is asked for in pr-agent's words.
 
@@ -49,6 +51,9 @@ diagram = true           # a diagram of the changes
 
 [ask]
 instructions = "Answer briefly."
+
+[labels]
+instructions = "At most three."
 ```
 
 - **Read from the target branch**, at the merge request's base: a merge request can't change the settings it's reviewed with. A change applies to a merge request once it's merged and the merge request is rebased on it (or the target branch is merged into it).
@@ -76,8 +81,9 @@ Set by Forgust:
 | `AI_REVIEW_API_KEY` | Masked; absent for an endpoint without a key. |
 | `AI_REVIEW_CA_FILE` | A file of extra certificate authorities (PEM), when set. They are trusted along with the system's. |
 | `AI_REVIEW_MAX_COMMENTS` | The comments Forgust will post at most. The model is asked for at most that many findings. |
-| `FORGUST_AI_COMMAND` | `review` (the default), `describe` or `ask`. |
+| `FORGUST_AI_COMMAND` | `review` (the default), `describe`, `labels` or `ask`. |
 | `FORGUST_AI_QUESTION` | `ask`'s question, as the person wrote it. |
+| `FORGUST_AI_LABELS` | `labels`' choices, a JSON list of `{ "name", "description" }`: the project's labels, but those that ask for a backport. |
 | `FORGUST_REVIEW_BASE_SHA`, `FORGUST_REVIEW_HEAD_SHA` | What to review: `git diff base..head`. |
 | `FORGUST_REVIEW_TARGET_SHA` | The target branch side, where `.forgust/ai.toml` is read. |
 | `CI_PROJECT_DIR`, `CI_MERGE_REQUEST_TITLE`, `CI_MERGE_REQUEST_DESCRIPTION`, `CI_MERGE_REQUEST_SOURCE_BRANCH_NAME` | GitLab's predefined variables. |
@@ -115,11 +121,12 @@ The job uploads it as `artifacts:reports:ai_review`, also when the review fails.
   "skipped": [{ "path": "Cargo.lock", "reason": "generated or a lock file" }],
   "description": { "title": "describe only", "body": "Markdown" },
   "answer": "ask only: Markdown",
+  "labels": ["labels only: names, none when none fits"],
   "error": "only when no review could be made"
 }
 ```
 
-A `describe` report holds `description`, an `ask` report `answer`; their `summary` is empty and they have no comments.
+A `describe` report holds `description`, an `ask` report `answer`, a `labels` report `labels`; their `summary` is empty and they have no comments.
 
 ## Development
 
@@ -141,7 +148,7 @@ FORGUST_TEST_DOCKER=1 FORGUST_TEST_AI_REVIEW_IMAGE=forgust-reviewer:local \
 
 ### Updating pr-agent's prompts
 
-Copy its `pr_reviewer_prompts.toml`, `pr_description_prompts.toml`, `pr_questions_prompts.toml` and `prompt_fragments.toml` (`pr_agent/settings/` in its source or its wheel) into `prompts/`, with its `LICENSE`, and change the version above. The tests render every prompt with every setting: a new variable fails them, and goes in `src/job/prompt.rs` with pr-agent's value for it (`self.vars` in `pr_agent/commands/`). A change to what the model is asked to answer goes in `src/job/convert.rs`.
+Copy its `pr_reviewer_prompts.toml`, `pr_description_prompts.toml`, `pr_questions_prompts.toml`, `pr_custom_labels.toml` and `prompt_fragments.toml` (`pr_agent/settings/` in its source or its wheel) into `prompts/`, with its `LICENSE`, and change the version above. The tests render every prompt with every setting: a new variable fails them, and goes in `src/job/prompt.rs` with pr-agent's value for it (`self.vars` in `pr_agent/commands/`). A change to what the model is asked to answer goes in `src/job/convert.rs`.
 
 ## License
 

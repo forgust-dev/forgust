@@ -478,6 +478,8 @@
     "ai_review_disabled": "<who/> turned AI review off<in> in <about/></in>",
     "ai_review_requested": "<who/> asked the AI about <mr/><in> in <about/></in>",
     "ai_description_applied": "<who/> took the AI's title and description for <mr/><in> in <about/></in>",
+    "ai_labels_applied": "<who/> put the AI's labels on <mr/><in> in <about/></in>",
+    "ai_review_auto_changed": "<who/> changed what the AI does by itself<in> in <about/></in>",
     "smart_view_enabled": "<who/> turned the Smart View on<in> in <about/></in>",
     "smart_view_disabled": "<who/> turned the Smart View off<in> in <about/></in>",
     "analytics_metrics_enabled": "<who/> added <about/>'s analytics to the Prometheus metrics",

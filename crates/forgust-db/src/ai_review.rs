@@ -12,12 +12,20 @@ pub struct Settings {
     pub enabled: bool,
     pub bot_user_id: Option<i64>,
     pub user_id: Option<i64>,
+    /// By itself when a merge request is ready: off, suggest or apply.
+    pub auto_describe: String,
+    pub auto_labels: String,
+    pub auto_review: bool,
 }
 
 pub async fn get(e: impl PgExecutor<'_>, project_id: i64) -> Result<Option<Settings>> {
-    sqlx::query_as!(Settings, "SELECT project_id, enabled, bot_user_id, user_id FROM ai_review_settings WHERE project_id = $1", project_id)
-        .fetch_optional(e)
-        .await
+    sqlx::query_as!(
+        Settings,
+        "SELECT project_id, enabled, bot_user_id, user_id, auto_describe, auto_labels, auto_review FROM ai_review_settings WHERE project_id = $1",
+        project_id
+    )
+    .fetch_optional(e)
+    .await
 }
 
 /// Turn it on or off; `bot_user_id` and `user_id` are kept when None.
@@ -37,7 +45,30 @@ pub async fn set(e: impl PgExecutor<'_>, project_id: i64, enabled: bool, bot_use
     Ok(())
 }
 
-/// Projects with AI review on.
+/// What the AI does by itself; None keeps it as it was.
+pub async fn set_auto(
+    e: impl PgExecutor<'_>,
+    project_id: i64,
+    describe: Option<&str>,
+    labels: Option<&str>,
+    review: Option<bool>,
+) -> Result<Settings> {
+    sqlx::query_as!(
+        Settings,
+        "INSERT INTO ai_review_settings AS s (project_id, enabled, auto_describe, auto_labels, auto_review)
+         VALUES ($1, false, coalesce($2, 'off'), coalesce($3, 'off'), coalesce($4, false))
+         ON CONFLICT (project_id) DO UPDATE SET auto_describe = coalesce($2, s.auto_describe),
+             auto_labels = coalesce($3, s.auto_labels), auto_review = coalesce($4, s.auto_review), updated_at = now()
+         RETURNING project_id, enabled, bot_user_id, user_id, auto_describe, auto_labels, auto_review",
+        project_id,
+        describe,
+        labels,
+        review
+    )
+    .fetch_one(e)
+    .await
+}
+
 /// The project's bot was made again: its id, nothing else.
 pub async fn set_bot(e: impl PgExecutor<'_>, project_id: i64, bot_user_id: i64) -> Result<()> {
     sqlx::query!("UPDATE ai_review_settings SET bot_user_id = $2, updated_at = now() WHERE project_id = $1", project_id, bot_user_id)
@@ -46,6 +77,7 @@ pub async fn set_bot(e: impl PgExecutor<'_>, project_id: i64, bot_user_id: i64) 
     Ok(())
 }
 
+/// Projects with AI review on.
 pub async fn enabled_count(e: impl PgExecutor<'_>) -> Result<i64> {
     sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM ai_review_settings WHERE enabled"#).fetch_one(e).await
 }
@@ -109,7 +141,7 @@ pub struct Run {
     pub error: Option<String>,
     pub created_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
-    /// review, describe or ask
+    /// review, describe, ask or labels
     pub command: String,
     pub question: Option<String>,
     /// The comment that asked.
@@ -118,7 +150,11 @@ pub struct Run {
     pub internal: bool,
     pub suggested_title: Option<String>,
     pub suggested_description: Option<String>,
-    /// The comment `/describe`'s suggestion is posted in.
+    /// `/labels`' suggestion, by name.
+    pub suggested_labels: Option<Vec<String>>,
+    /// Nobody asked: the project has it run by itself.
+    pub automatic: bool,
+    /// The comment the suggestion (`/describe`, `/labels`) is posted in.
     pub suggestion_note_id: Option<i64>,
     pub applied_at: Option<DateTime<Utc>>,
 }
@@ -130,6 +166,8 @@ pub struct Asked<'a> {
     pub question: Option<&'a str>,
     pub note_id: Option<i64>,
     pub internal: bool,
+    /// Nobody asked.
+    pub automatic: bool,
 }
 
 pub async fn insert_run(
@@ -142,8 +180,8 @@ pub async fn insert_run(
     asked: Asked<'_>,
 ) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO ai_review_runs (pipeline_id, merge_request_id, base_sha, head_sha, requested_by, command, question, note_id, internal)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        "INSERT INTO ai_review_runs (pipeline_id, merge_request_id, base_sha, head_sha, requested_by, command, question, note_id, internal, automatic)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         pipeline_id,
         merge_request_id,
         base_sha,
@@ -152,7 +190,8 @@ pub async fn insert_run(
         asked.command,
         asked.question,
         asked.note_id,
-        asked.internal
+        asked.internal,
+        asked.automatic
     )
     .execute(e)
     .await?;
@@ -163,7 +202,7 @@ pub async fn run(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Option<Run>
     sqlx::query_as!(
         Run,
         "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,
-                error, created_at, finished_at, command, question, note_id, internal, suggested_title, suggested_description, suggestion_note_id, applied_at
+                error, created_at, finished_at, command, question, note_id, internal, suggested_title, suggested_description, suggested_labels, automatic, suggestion_note_id, applied_at
            FROM ai_review_runs WHERE pipeline_id = $1",
         pipeline_id
     )
@@ -176,7 +215,7 @@ pub async fn latest(e: impl PgExecutor<'_>, merge_request_id: i64, command: &str
     sqlx::query_as!(
         Run,
         "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,
-                error, created_at, finished_at, command, question, note_id, internal, suggested_title, suggested_description, suggestion_note_id, applied_at
+                error, created_at, finished_at, command, question, note_id, internal, suggested_title, suggested_description, suggested_labels, automatic, suggestion_note_id, applied_at
            FROM ai_review_runs WHERE merge_request_id = $1 AND command = $2 ORDER BY created_at DESC, pipeline_id DESC LIMIT 1",
         merge_request_id,
         command
@@ -259,13 +298,28 @@ pub async fn set_counts(e: impl PgExecutor<'_>, pipeline_id: i64, posted: i32, d
     Ok(())
 }
 
-/// `/describe`'s suggestion, with the run posted, and the comment it is in.
-pub async fn set_description(e: impl PgExecutor<'_>, pipeline_id: i64, title: &str, description: &str, note_id: i64) -> Result<()> {
+/// `/describe`'s suggestion, with the run posted, and the comment it is in (none
+/// when it is applied at once): a new one (a retried job's) is not applied yet.
+pub async fn set_description(e: impl PgExecutor<'_>, pipeline_id: i64, title: &str, description: &str, note_id: Option<i64>) -> Result<()> {
     sqlx::query!(
-        "UPDATE ai_review_runs SET suggested_title = $2, suggested_description = $3, suggestion_note_id = $4 WHERE pipeline_id = $1",
+        "UPDATE ai_review_runs SET suggested_title = $2, suggested_description = $3, suggestion_note_id = $4,
+                applied_by = NULL, applied_at = NULL WHERE pipeline_id = $1",
         pipeline_id,
         title,
         description,
+        note_id
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// `/labels`' suggestion, as [`set_description`].
+pub async fn set_labels(e: impl PgExecutor<'_>, pipeline_id: i64, labels: &[String], note_id: Option<i64>) -> Result<()> {
+    sqlx::query!(
+        "UPDATE ai_review_runs SET suggested_labels = $2, suggestion_note_id = $3, applied_by = NULL, applied_at = NULL WHERE pipeline_id = $1",
+        pipeline_id,
+        labels,
         note_id
     )
     .execute(e)
@@ -283,6 +337,18 @@ pub async fn set_applied(e: impl PgExecutor<'_>, pipeline_id: i64, user_id: i64)
     .execute(e)
     .await?;
     Ok(())
+}
+
+/// Whether a suggestion nobody asked for was applied to the merge request already.
+pub async fn applied_by_itself(e: impl PgExecutor<'_>, merge_request_id: i64, command: &str) -> Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM ai_review_runs
+                           WHERE merge_request_id = $1 AND command = $2 AND automatic AND applied_at IS NOT NULL) AS "x!""#,
+        merge_request_id,
+        command
+    )
+    .fetch_one(e)
+    .await
 }
 
 /// The command of a merge request's run going on (one at a time), if any.
@@ -357,4 +423,101 @@ pub async fn ended_pending(e: impl PgExecutor<'_>) -> Result<Vec<(i64, i64, Stri
     .into_iter()
     .map(|r| (r.pipeline_id, r.merge_request_id, r.status))
     .collect())
+}
+
+// ------------------------------------------------------------ by themselves
+
+/// Have `commands` run by themselves on a merge request, for `user_id`: those
+/// it never had, so one made a draft and ready again is not gone over twice.
+/// How many were added.
+pub async fn enqueue(e: impl PgExecutor<'_>, merge_request_id: i64, commands: &[String], user_id: i64) -> Result<u64> {
+    Ok(sqlx::query!(
+        "INSERT INTO ai_review_queue (merge_request_id, command, user_id)
+         SELECT $1, c, $3 FROM unnest($2::text[]) AS c
+          WHERE NOT EXISTS (SELECT 1 FROM ai_review_runs r WHERE r.merge_request_id = $1 AND r.command = c)
+         ON CONFLICT DO NOTHING",
+        merge_request_id,
+        commands,
+        user_id
+    )
+    .execute(e)
+    .await?
+    .rows_affected())
+}
+
+/// Queue an automatic run again, whose merge request moved on meanwhile.
+pub async fn requeue(e: impl PgExecutor<'_>, run: &Run) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO ai_review_queue (merge_request_id, command, user_id)
+         SELECT $1, $2, $3::bigint WHERE $3::bigint IS NOT NULL ON CONFLICT DO NOTHING",
+        run.merge_request_id,
+        run.command,
+        run.requested_by
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct Queued {
+    pub merge_request_id: i64,
+    pub command: String,
+    pub user_id: i64,
+}
+
+/// What can start now, the oldest first: one command for each merge request
+/// the AI is not at work on, the first of `order`.
+pub async fn next_queued(e: impl PgExecutor<'_>, order: &[&str], limit: i64) -> Result<Vec<Queued>> {
+    sqlx::query_as!(
+        Queued,
+        r#"SELECT merge_request_id AS "merge_request_id!", command AS "command!", user_id AS "user_id!" FROM (
+               SELECT DISTINCT ON (q.merge_request_id) q.merge_request_id, q.command, q.user_id, q.tried_at
+                 FROM ai_review_queue q
+                WHERE NOT EXISTS (SELECT 1 FROM ci_pipelines p
+                                   WHERE p.merge_request_id = q.merge_request_id AND p.source = 'ai_review' AND p.status = ANY($1))
+                ORDER BY q.merge_request_id, array_position($3::text[], q.command)
+           ) n ORDER BY tried_at, merge_request_id LIMIT $2"#,
+        crate::ci::ACTIVE as &[&str],
+        limit,
+        order as &[&str]
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// Whether anything waits.
+pub async fn any_queued(e: impl PgExecutor<'_>) -> Result<bool> {
+    sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM ai_review_queue) AS "x!""#).fetch_one(e).await
+}
+
+/// It could not start: the others go first.
+pub async fn postpone(e: impl PgExecutor<'_>, merge_request_id: i64, command: &str) -> Result<()> {
+    sqlx::query!("UPDATE ai_review_queue SET tried_at = now() WHERE merge_request_id = $1 AND command = $2", merge_request_id, command)
+        .execute(e)
+        .await?;
+    Ok(())
+}
+
+pub async fn dequeue(e: impl PgExecutor<'_>, merge_request_id: i64, command: &str) -> Result<()> {
+    sqlx::query!("DELETE FROM ai_review_queue WHERE merge_request_id = $1 AND command = $2", merge_request_id, command).execute(e).await?;
+    Ok(())
+}
+
+/// Drop what is no longer to run: the merge request closed or a draft again,
+/// the command turned off, or a day gone by without a place for it.
+pub async fn prune_queue(e: impl PgExecutor<'_>) -> Result<()> {
+    sqlx::query!(
+        "DELETE FROM ai_review_queue q USING merge_requests m
+          WHERE m.id = q.merge_request_id
+            AND (m.state <> 'opened' OR m.draft OR q.created_at < now() - interval '1 day'
+                 OR NOT EXISTS (SELECT 1 FROM ai_review_settings s
+                                 WHERE s.project_id = m.project_id AND s.enabled
+                                   AND CASE q.command WHEN 'describe' THEN s.auto_describe <> 'off'
+                                                      WHEN 'labels' THEN s.auto_labels <> 'off'
+                                                      ELSE s.auto_review END))"
+    )
+    .execute(e)
+    .await?;
+    Ok(())
 }

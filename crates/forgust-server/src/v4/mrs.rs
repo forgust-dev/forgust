@@ -297,6 +297,7 @@ pub async fn create(
             squash: req.squash.unwrap_or(false),
             stack_on: None,
             remove_source_branch: req.remove_source_branch.unwrap_or(false),
+            generated: false,
         },
     )
     .await

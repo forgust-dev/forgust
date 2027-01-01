@@ -21,8 +21,6 @@ use anyhow::{Context, bail};
 
 use forgust_diff::DiffHunk;
 
-use crate::report::Skipped;
-
 /// Lines kept per file; a longer file is not reviewed.
 const MAX_LINES_PER_FILE: usize = 3000;
 
@@ -99,11 +97,30 @@ pub struct Changed {
     pub hunks: Vec<DiffHunk>,
 }
 
+/// Why a file is not shown that has more to read than it may.
+const TOO_LONG: &str = "too many changed lines";
+
+/// A changed file whose content the model is not shown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unread {
+    pub path: String,
+    /// Where a moved file was.
+    pub from: Option<String>,
+    pub reason: &'static str,
+}
+
+impl Unread {
+    /// Left out for its size, not for what it is.
+    pub fn too_long(&self) -> bool {
+        self.reason == TOO_LONG
+    }
+}
+
 /// The files the model reads, and those taken out.
 #[derive(Debug, Default)]
 pub struct Filtered {
     pub files: Vec<Changed>,
-    pub skipped: Vec<Skipped>,
+    pub unread: Vec<Unread>,
 }
 
 /// Keep the files worth reviewing: not binary, deleted, generated, a lock
@@ -119,14 +136,14 @@ pub fn filter(diff_text: &str) -> Filtered {
         } else if generated(&path) {
             Some("generated or a lock file")
         } else if f.collapsed {
-            Some("too many changed lines")
+            Some(TOO_LONG)
         } else if f.hunks.is_empty() {
-            Some("no line changed")
+            Some(if f.status == "renamed" { "moved" } else { "no line changed" })
         } else {
             None
         };
         match why {
-            Some(reason) => out.skipped.push(Skipped { path, reason: reason.into() }),
+            Some(reason) => out.unread.push(Unread { path, from: (f.status == "renamed").then_some(f.old_path), reason }),
             None => out.files.push(Changed { path, hunks: f.hunks }),
         }
     }
@@ -170,6 +187,12 @@ index 1111111..2222222 100644
 ";
 
     #[test]
+    fn a_moved_file_is_named_with_where_it_was() {
+        let f = filter("diff --git a/old/a.rs b/new/a.rs\nsimilarity index 100%\nrename from old/a.rs\nrename to new/a.rs\n");
+        assert_eq!(f.unread, [Unread { path: "new/a.rs".into(), from: Some("old/a.rs".into()), reason: "moved" }]);
+    }
+
+    #[test]
     fn lock_files_and_deleted_files_are_taken_out_the_rest_kept() {
         let f = filter(DIFF);
         assert_eq!(f.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["src/a.rs", "src/c.rs"]);
@@ -177,10 +200,10 @@ index 1111111..2222222 100644
         assert_eq!(a, ["fn main() {", "    let x = 1;", "    let x = 2;", "}"]);
         assert_eq!(f.files[1].hunks[0].header, "@@ -1 +1 @@");
         assert_eq!(
-            f.skipped,
+            f.unread,
             vec![
-                Skipped { path: "Cargo.lock".into(), reason: "generated or a lock file".into() },
-                Skipped { path: "src/b.rs".into(), reason: "deleted".into() }
+                Unread { path: "Cargo.lock".into(), from: None, reason: "generated or a lock file" },
+                Unread { path: "src/b.rs".into(), from: None, reason: "deleted" }
             ]
         );
     }
@@ -188,7 +211,7 @@ index 1111111..2222222 100644
     #[test]
     fn an_empty_diff_keeps_nothing() {
         let f = filter("");
-        assert!(f.files.is_empty() && f.skipped.is_empty());
+        assert!(f.files.is_empty() && f.unread.is_empty());
     }
 
     #[test]

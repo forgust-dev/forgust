@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM ai_review_queue q USING merge_requests m\n          WHERE m.id = q.merge_request_id\n            AND (m.state <> 'opened' OR m.draft OR q.created_at < now() - interval '1 day'\n                 OR NOT EXISTS (SELECT 1 FROM ai_review_settings s\n                                 WHERE s.project_id = m.project_id AND s.enabled\n                                   AND CASE q.command WHEN 'describe' THEN s.auto_describe <> 'off'\n                                                      WHEN 'labels' THEN s.auto_labels <> 'off'\n                                                      ELSE s.auto_review END))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "856397c84a6e1c97fb582b09942d592a09f5065fd7b01893b5b5e1124b556f43"
+}

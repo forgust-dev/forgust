@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ai_review_queue (merge_request_id, command, user_id)\n         SELECT $1, c, $3 FROM unnest($2::text[]) AS c\n          WHERE NOT EXISTS (SELECT 1 FROM ai_review_runs r WHERE r.merge_request_id = $1 AND r.command = c)\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d595eba71f1bf8c7fa70bc185944e23a54bedef5b53c7c738bf0b32ff81b0eef"
+}

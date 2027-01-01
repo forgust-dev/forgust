@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type ComponentType, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type ChangeEvent, type ComponentType, type FormEvent } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
@@ -334,18 +334,46 @@ function AiReview({ ctx }: { ctx: Ctx }) {
 
 function AiReviewForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["AiReviewSettings"]; onSaved: () => void }) {
   const { t } = useTranslation("settings");
+  const path = `/projects/${ctx.p.id}/ai_review`;
+  // each switch sends its own alone: another may be on its way
+  const save = async (change: S["AiReviewSettingsBody"]) => {
+    await api.put(path, change);
+    onSaved();
+  };
   if (!initial.available && !initial.enabled) return <div className="muted small">{t("ai_review.unavailable")}</div>;
   return (
     <div className="stack">
       <SettingSwitch
         checked={initial.enabled}
-        onSave={async (on) => {
-          await api.put(`/projects/${ctx.p.id}/ai_review`, { enabled: on });
-          onSaved();
-        }}
+        onSave={(on) => save({ enabled: on })}
       >
         {t("ai_review.enable")}
       </SettingSwitch>
+      {initial.enabled && (
+        <fieldset className="stack switches">
+          <legend>{t("ai_review.auto.legend")}</legend>
+          {(["describe", "labels"] as const).map((c) => (
+            <Fragment key={c}>
+              <SettingSwitch checked={initial[`auto_${c}`] !== "off"} onSave={(on) => save({ [`auto_${c}`]: on ? "suggest" : "off" })}>
+                {t(`ai_review.auto.${c}`)}
+              </SettingSwitch>
+              {initial[`auto_${c}`] !== "off" && (
+                <div className="switch-under">
+                  <SettingSwitch checked={initial[`auto_${c}`] === "apply"} onSave={(on) => save({ [`auto_${c}`]: on ? "apply" : "suggest" })}>
+                    {t(`ai_review.auto.apply_${c}`)}
+                  </SettingSwitch>
+                </div>
+              )}
+            </Fragment>
+          ))}
+          <SettingSwitch checked={initial.auto_review} onSave={(on) => save({ auto_review: on })}>
+            {t("ai_review.auto.review")}
+          </SettingSwitch>
+          <p className="small muted" style={{ margin: 0 }}>
+            {t("ai_review.auto.about")}
+          </p>
+        </fieldset>
+      )}
       <p className="small muted" style={{ margin: 0 }}>
         <Trans
           t={t}

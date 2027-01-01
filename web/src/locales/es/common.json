@@ -106,6 +106,8 @@
     "commits_forced_many": "Se han subido {{count}} de commits (push forzado)",
     "commits_forced_other": "Se han subido {{count}} commits (push forzado)",
     "branch_was_updated": "Se ha actualizado la rama",
+    "ai_description": "escribió la descripción ({{model}})",
+    "ai_title": "escribió el título y la descripción ({{model}}): el título era {{was}}",
     "new_target": "ha cambiado la rama de destino a {{target}}",
     "closed": "cerró",
     "closed_via": "cerró mediante la merge request {{ref}}",

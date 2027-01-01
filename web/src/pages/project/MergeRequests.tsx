@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { Trans, useTranslation } from "react-i18next";
 import { useAhead, useQueries, useQuery, useQueryClient } from "../../api/query";
 import { api, qs, refLink, type S } from "../../api/client";
-import { ago, dayTime, moment } from "../../words";
+import { ago, dayTime, listed, moment } from "../../words";
 import { useSession } from "../../session";
 import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, ImportedMark, InternalMark, InternalToggle, Q, Spinner, UserLink, noteAuthor, useSend, useWaiting, Tabs } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
@@ -13,7 +13,7 @@ import { DetailHead } from "../../components/DetailHead";
 import { EditLabelsButton, LabelList, LabelPicker, SystemText, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleList, PeoplePicker } from "../../components/people";
 import { Select, Switch } from "../../components/controls";
-import { ArrowRight, Check, ChevronDown, FileDiff, FileText, GitBranch, GitPullRequestClosed, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, RotateCcw } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, FileDiff, FileText, GitBranch, GitPullRequestClosed, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, RotateCcw, Tag } from "lucide-react";
 import { attentionQuery, fetchers, keys } from "../../prefetch";
 import { Lasted, StatusIcon, statusWord } from "./ci/Status";
 import { pipelineQuery } from "./ci/Pipelines";
@@ -545,43 +545,61 @@ function MrFacts({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   );
 }
 
-/** Under the AI's comment that holds `/describe`'s suggestion: Apply, for
- *  whoever may edit the merge request, once; then who applied it. */
-function AiDescriptionApply({ ctx, m, noteId }: { ctx: Ctx; m: S["MrDetail"]; noteId: number }) {
-  const { t } = useTranslation("mergeRequests");
+/** The AI's status on a merge request, and `act`, which reads it again after, with the merge request:
+ *  one request for every comment of the page (the same key). */
+function useAiStatus(ctx: Ctx, m: S["MrDetail"]) {
   const qc = useQueryClient();
-  const confirm = useConfirm();
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}/ai_review`;
-  // one request for every comment of the page (the same key)
-  const q = useQuery({ queryKey: ["mr", ctx.p.id, m.iid, "ai_review"], queryFn: () => api.get<S["AiReviewStatus"]>(path) });
-  // the merge request's title and description change too
+  const { data } = useQuery({ queryKey: ["mr", ctx.p.id, m.iid, "ai_review"], queryFn: () => api.get<S["AiReviewStatus"]>(path) });
   const act = useAct(() => qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] }));
-  const d = q.data?.describe;
-  if (!d || d.note_id !== noteId) return null;
-  if (d.applied) {
-    return (
-      <div className="suggestion-state small">
-        <Check size={13} /> {t("describe.applied")}
-      </div>
+  return { path, status: data, act };
+}
+
+/** A comment of a bot's. One of the AI's that suggests something is a line that says what, with Apply under it for
+ *  whoever may, once; all it says is in the fold. */
+function BotNote({ ctx, m, n }: { ctx: Ctx; m: S["MrDetail"]; n: S["NoteDto"] }) {
+  const { t } = useTranslation("mergeRequests");
+  const confirm = useConfirm();
+  const { path, status, act } = useAiStatus(ctx, m);
+  const body = <Markdown className="markdown" html={n.body_html} />;
+  const fold = (what: string, apply: ReactNode) => (
+    <>
+      <details className="ai-suggestion">
+        <summary>{what}</summary>
+        {body}
+      </details>
+      {apply}
+    </>
+  );
+  const d = status?.describe;
+  if (d?.note_id === n.id) {
+    const onApply = async () => {
+      const ok = await confirm({ title: t("describe.title"), body: t("describe.body", { title: d.title }), action: t("describe.action") });
+      if (ok) await act(() => api.post(`${path}/description`), t("describe.applied"));
+    };
+    return fold(
+      d.applied ? t("describe.applied") : t("describe.suggested", { title: d.title }),
+      d.can_apply && (
+        <button className="btn small primary suggestion-apply" onClick={onApply}>
+          <FileText size={14} /> {t("describe.apply")}
+        </button>
+      ),
     );
   }
-  if (!d.can_apply || !d.title) return null;
-  const title = d.title;
-  return (
-    <button
-      className="btn small primary suggestion-apply"
-      onClick={async () => {
-        const ok = await confirm({
-          title: t("describe.title"),
-          body: t("describe.body", { title }),
-          action: t("describe.action"),
-        });
-        if (ok) await act(() => api.post(`${path}/description`), t("describe.applied"));
-      }}
-    >
-      <FileText size={14} /> {t("describe.apply")}
-    </button>
-  );
+  const l = status?.labels;
+  if (l?.note_id === n.id) {
+    // they add to those it has, and come off like any other: not asked first
+    const onApply = () => act(() => api.post(`${path}/labels`), t("ai_labels.applied"));
+    return fold(
+      l.applied ? t("ai_labels.applied") : t("ai_labels.suggested", { labels: listed(l.labels) }),
+      l.can_apply && (
+        <button className="btn small primary suggestion-apply" onClick={onApply}>
+          <Tag size={14} /> {t("ai_labels.apply")}
+        </button>
+      ),
+    );
+  }
+  return body;
 }
 
 /** A title that makes a draft (`is_draft_title` in services/mr.rs). */
@@ -776,10 +794,11 @@ function Thread({ ctx, m, root, replies, boxed, isNew }: { ctx: Ctx; m: S["MrDet
                     </button>
                   </div>
                 </form>
+              ) : n.author_bot ? (
+                <BotNote ctx={ctx} m={m} n={n} />
               ) : (
                 <Markdown className="markdown" html={n.body_html} />
               )}
-              {n.author_bot && <AiDescriptionApply ctx={ctx} m={m} noteId={n.id} />}
               {hasSuggestion(n.body) &&
                 (n.suggestion_applied_sha ? (
                   <div className="suggestion-state small">

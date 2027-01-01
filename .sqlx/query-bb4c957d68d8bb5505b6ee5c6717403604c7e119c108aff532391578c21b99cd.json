@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM ai_review_queue WHERE merge_request_id = $1 AND command = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bb4c957d68d8bb5505b6ee5c6717403604c7e119c108aff532391578c21b99cd"
+}

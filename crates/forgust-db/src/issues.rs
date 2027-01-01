@@ -51,6 +51,13 @@ pub async fn label_names(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<
     sqlx::query_scalar!("SELECT name FROM labels WHERE project_id = $1", project_id).fetch_all(e).await
 }
 
+/// The project's labels as (name, description), by name.
+pub async fn label_choices(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<(String, String)>> {
+    let rows =
+        sqlx::query!("SELECT name, description FROM labels WHERE project_id = $1 ORDER BY lower(name)", project_id).fetch_all(e).await?;
+    Ok(rows.into_iter().map(|r| (r.name, r.description)).collect())
+}
+
 pub async fn label(e: impl PgExecutor<'_>, project_id: i64, id: i64) -> Result<Option<Label>> {
     sqlx::query_as!(Label, "SELECT id, name, color, description FROM labels WHERE project_id = $1 AND id = $2", project_id, id)
         .fetch_optional(e)
@@ -157,6 +164,22 @@ set_labels!(
     "DELETE FROM merge_request_labels WHERE merge_request_id = $1 AND NOT (label_id = ANY($2))",
     "INSERT INTO merge_request_labels (merge_request_id, label_id) SELECT $1, unnest($2::bigint[]) ON CONFLICT DO NOTHING"
 );
+
+/// Add the project's labels of these names to those a merge request has: the
+/// names of those it did not have.
+pub async fn add_mr_labels(e: impl PgExecutor<'_>, project_id: i64, mr_id: i64, names: &[String]) -> Result<Vec<String>> {
+    sqlx::query_scalar!(
+        "WITH added AS (
+             INSERT INTO merge_request_labels (merge_request_id, label_id)
+             SELECT $2, id FROM labels WHERE project_id = $1 AND name = ANY($3) ON CONFLICT DO NOTHING RETURNING label_id)
+         SELECT l.name FROM added a JOIN labels l ON l.id = a.label_id ORDER BY lower(l.name)",
+        project_id,
+        mr_id,
+        names
+    )
+    .fetch_all(e)
+    .await
+}
 
 // ------------------------------------------------------------------ issues
 

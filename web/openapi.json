@@ -3758,7 +3758,7 @@
         "tags": [
           "ai_review"
         ],
-        "summary": "Turn AI review on or off for the project.",
+        "summary": "Turn AI review on or off for the project, and choose what it does by itself.",
         "operationId": "set",
         "requestBody": {
           "content": {
@@ -5939,6 +5939,26 @@
         ],
         "summary": "Apply the latest AI-suggested title and description (`/describe`) to the\nmerge request (who may edit it).",
         "operationId": "mr_apply_description",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiReviewStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/merge_requests/{iid}/ai_review/labels": {
+      "post": {
+        "tags": [
+          "ai_review"
+        ],
+        "summary": "Add the latest AI-suggested labels (`/labels`) to the merge request's (who can push).",
+        "operationId": "mr_apply_labels",
         "responses": {
           "200": {
             "content": {
@@ -13570,7 +13590,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The comment it is posted in (Apply goes under it)."
+            "description": "The comment it is posted in (Apply goes under it); none when it was applied without a person."
           },
           "state": {
             "type": "string",
@@ -13581,6 +13601,44 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "AiLabels": {
+        "type": "object",
+        "description": "`/labels`' latest suggestion.",
+        "required": [
+          "state",
+          "labels",
+          "applied",
+          "can_apply"
+        ],
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          },
+          "can_apply": {
+            "type": "boolean",
+            "description": "The viewer may apply them (can push)."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Those the merge request did not have."
+          },
+          "note_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The comment they are posted in (Apply goes under it); none when none fits, or when they were put on without a person."
+          },
+          "state": {
+            "type": "string",
+            "description": "pending, posted, outdated or failed"
           }
         }
       },
@@ -13657,9 +13715,24 @@
         "required": [
           "available",
           "enabled",
+          "auto_describe",
+          "auto_labels",
+          "auto_review",
           "model"
         ],
         "properties": {
+          "auto_describe": {
+            "$ref": "#/components/schemas/Auto",
+            "description": "What the AI does by itself when a merge request is ready: a title and a description."
+          },
+          "auto_labels": {
+            "$ref": "#/components/schemas/Auto",
+            "description": "Labels."
+          },
+          "auto_review": {
+            "type": "boolean",
+            "description": "A review."
+          },
           "available": {
             "type": "boolean",
             "description": "The instance has AI review on and set up."
@@ -13681,12 +13754,42 @@
       },
       "AiReviewSettingsBody": {
         "type": "object",
-        "required": [
-          "enabled"
-        ],
+        "description": "What to change; absent: as it was.",
         "properties": {
+          "auto_describe": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Auto",
+                "description": "By itself when a merge request is ready: a title and a description."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auto_labels": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Auto",
+                "description": "Labels."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auto_review": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A review."
+          },
           "enabled": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },
@@ -13723,6 +13826,17 @@
             ],
             "description": "Where a review sends the code (for who can push)."
           },
+          "labels": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiLabels",
+                "description": "The latest suggested labels."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "latest": {
             "oneOf": [
               {
@@ -13739,7 +13853,7 @@
               "string",
               "null"
             ],
-            "description": "The command the AI is at on this merge request (review, describe or\nask): one at a time."
+            "description": "The command the AI is at on this merge request (review, describe,\nlabels or ask): one at a time."
           }
         }
       },
@@ -14195,6 +14309,15 @@
             "type": "string"
           }
         }
+      },
+      "Auto": {
+        "type": "string",
+        "description": "What the AI does by itself with a suggestion (a description, labels).",
+        "enum": [
+          "off",
+          "suggest",
+          "apply"
+        ]
       },
       "AutoMergeBody": {
         "type": "object",

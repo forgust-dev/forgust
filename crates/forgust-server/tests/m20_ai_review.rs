@@ -25,6 +25,7 @@ fn review(job: &RunningJob, comments: Value) -> Value {
         "model": "test-model",
         "summary": "Divides by zero.",
         "comments": comments,
+        "read": 1,
         "skipped": [{ "path": "Cargo.lock", "reason": "generated or a lock file" }],
     })
 }
@@ -575,7 +576,7 @@ async fn the_bots_ai_commands(pool: sqlx::PgPool) {
     assert!(!reply["body"].as_str().unwrap().contains("`/ask`"), "not listed either: {reply}");
 
     owner.ok_put(&format!("/api/v1/projects/{project}/ai_review"), json!({ "enabled": true })).await;
-    assert_eq!(ai_names(&owner.ok_get(&commands).await), ["review", "describe", "ask"]);
+    assert_eq!(ai_names(&owner.ok_get(&commands).await), ["review", "describe", "labels", "ask"]);
     let listed = owner.ok_get(&format!("/api/v1/projects/{project}/bot")).await["commands"].clone();
     assert!(listed.as_array().unwrap().iter().any(|c| c == "ask"), "the settings list them now: {listed}");
     let admin = srv.user("root", true).await;
@@ -688,6 +689,392 @@ async fn the_bots_ai_commands(pool: sqlx::PgPool) {
     let (code, body) = owner.post(&format!("{mr}/ai_review/description"), json!({})).await;
     assert_eq!(code, 409, "{body}");
     assert!(body.to_string().contains("closed"), "{body}");
+}
+
+/// `/labels`: the project's labels are the choice, those that fit are
+/// suggested, and someone who can push puts them on.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn suggested_labels_are_the_projects_and_applied_by_a_person(pool: sqlx::PgPool) {
+    let (srv, owner, project, work) = with_ai(pool, 2).await;
+    let rep = srv.user("rita", false).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/members"), json!({ "username": "rita", "access_level": "reporter" })).await;
+    let admin = srv.user("root", true).await;
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
+    let iid = open(&srv, &owner, project, &work, "topic", "Divide").await;
+    let mr = format!("/api/v1/projects/{project}/merge_requests/{iid}");
+    let ask = async || owner.ok_post(&format!("{mr}/notes"), json!({ "body": "/labels" })).await;
+
+    // nothing to choose from: refused, no job
+    ask().await;
+    assert!(last_note(&owner, &mr).await["body"].as_str().unwrap().contains("the project has no labels to choose from"));
+    for (name, description) in [("bug", "Broken: $CI_JOB_TOKEN"), ("area/api", ""), ("kept", ""), ("backport/main", "")] {
+        owner
+            .ok_post(&format!("/api/v1/projects/{project}/labels"), json!({ "name": name, "color": "#ef4444", "description": description }))
+            .await;
+    }
+    owner.ok_put(&format!("{mr}/labels"), json!({ "labels": ["kept"] })).await;
+
+    let asked = ask().await;
+    let job = runner.next().await;
+    assert_eq!(job.get("FORGUST_AI_COMMAND").as_deref(), Some("labels"));
+    let choices: Value = serde_json::from_str(&job.get("FORGUST_AI_LABELS").unwrap()).unwrap();
+    assert_eq!(
+        choices,
+        json!([{ "name": "area/api", "description": "" }, { "name": "bug", "description": "Broken: $CI_JOB_TOKEN" }, { "name": "kept", "description": "" }]),
+        "never a label that asks for a backport"
+    );
+    let mut r = review(&job, json!([]));
+    r["labels"] = json!(["bug", "kept", "backport/main", "made up"]);
+    report_and_finish(&srv, job, Some(r), true).await;
+    let st = owner.ok_get(&format!("{mr}/ai_review")).await;
+    assert_eq!(st["labels"]["labels"], json!(["bug"]), "not one it has, made up, or not offered: {st}");
+    let note = last_note(&owner, &mr).await;
+    assert_eq!(st["labels"]["note_id"], note["id"]);
+    assert!(note["body"].as_str().unwrap().ends_with("\n\n`bug`"), "{note}");
+    let labels = async || {
+        let m = owner.ok_get(&mr).await;
+        m["labels"].as_array().unwrap().iter().map(|l| l["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(labels().await, ["kept"], "suggested, not put on");
+
+    // who can push applies them, once, with those it has
+    assert_eq!(rep.ok_get(&format!("{mr}/ai_review")).await["labels"]["can_apply"], false);
+    assert_eq!(rep.post(&format!("{mr}/ai_review/labels"), json!({})).await.0, 403);
+    let st = owner.ok_post(&format!("{mr}/ai_review/labels"), json!({})).await;
+    assert_eq!((st["labels"]["applied"].as_bool(), st["labels"]["can_apply"].as_bool()), (Some(true), Some(false)), "{st}");
+    assert_eq!(labels().await, ["bug", "kept"]);
+    assert_eq!(owner.post(&format!("{mr}/ai_review/labels"), json!({})).await.0, 409, "applied once");
+
+    // none fits: said in the thread of who asked
+    let again = ask().await;
+    assert_ne!(again["id"], asked["id"]);
+    let job = runner.next().await;
+    let mut r = review(&job, json!([]));
+    r["labels"] = json!([]);
+    report_and_finish(&srv, job, Some(r), true).await;
+    let said = last_note(&owner, &mr).await;
+    assert_eq!(said["parent_id"], again["id"], "{said}");
+    assert!(said["body"].as_str().unwrap().contains("suggests no other label"), "{said}");
+}
+
+/// What a project has the AI do by itself: once per merge request, when it is
+/// ready, one command after the other, within the instance's limit.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_ai_acts_by_itself_on_a_ready_merge_request(pool: sqlx::PgPool) {
+    let (srv, owner, project, work) = with_ai(pool, 1).await;
+    let settings = format!("/api/v1/projects/{project}/ai_review");
+    let admin = srv.user("root", true).await;
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/labels"), json!({ "name": "bug", "color": "#ef4444", "description": "" })).await;
+
+    // off unless chosen
+    let auto = |s: &Value| (s["auto_describe"].clone(), s["auto_labels"].clone(), s["auto_review"].clone());
+    assert_eq!(auto(&owner.ok_get(&settings).await), (json!("off"), json!("off"), json!(false)));
+    open(&srv, &owner, project, &work, "quiet", "Quiet").await;
+    wait_jobs(&srv.state).await;
+    assert!(runner.idle().await, "nothing by itself");
+    let (code, body) = owner.put(&settings, json!({ "auto_labels": "sometimes" })).await;
+    assert!((400..500).contains(&code), "{code} {body}");
+    // one at a time: each leaves the others, and whether it is on, as they were
+    owner.ok_put(&settings, json!({ "auto_review": true })).await;
+    owner.ok_put(&settings, json!({ "auto_labels": "suggest" })).await;
+    let s = owner.ok_put(&settings, json!({ "auto_describe": "suggest" })).await;
+    assert_eq!(auto(&s), (json!("suggest"), json!("suggest"), json!(true)));
+    assert_eq!(s["enabled"], true);
+    assert_eq!(auto(&owner.ok_put(&settings, json!({ "enabled": true })).await), auto(&s), "kept when not said");
+
+    // a draft waits until it is ready
+    let iid = open(&srv, &owner, project, &work, "topic", "Draft: divide").await;
+    let mr = format!("/api/v1/projects/{project}/merge_requests/{iid}");
+    wait_jobs(&srv.state).await;
+    assert!(runner.idle().await, "a draft");
+    owner.ok_put(&mr, json!({ "title": "Divide" })).await;
+    wait_jobs(&srv.state).await;
+    let first = runner.next().await;
+    assert_eq!(first.get("FORGUST_AI_COMMAND").as_deref(), Some("describe"));
+    // one at a time, on the merge request and on the instance
+    let other = open(&srv, &owner, project, &work, "other", "Other").await;
+    wait_jobs(&srv.state).await;
+    assert!(runner.idle().await, "the only place is taken");
+
+    // pushed to meanwhile: described again, as it is now; nothing is said of it
+    must(git(&work, &["checkout", "-q", "topic"]).await);
+    commit_file(&work, "src/more.rs", "fn more() {}\n", "more").await;
+    must(git(&work, &["push", "-q", "origin", "topic"]).await);
+    wait_jobs(&srv.state).await;
+    let mut r = review(&first, json!([]));
+    r["description"] = json!({ "title": "Old", "body": "Old" });
+    report_and_finish(&srv, first, Some(r), true).await;
+    wait_jobs(&srv.state).await;
+
+    // each in turn, both merge requests', whatever the order between the two
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        let job = runner.next().await;
+        let command = job.get("FORGUST_AI_COMMAND").unwrap();
+        seen.push((job.get("CI_MERGE_REQUEST_IID").unwrap(), command.clone()));
+        let mut r = review(&job, json!([]));
+        match command.as_str() {
+            "describe" => r["description"] = json!({ "title": "New", "body": "New" }),
+            // none fits: nobody asked, so nothing is said
+            "labels" => r["labels"] = json!([]),
+            _ => {}
+        }
+        report_and_finish(&srv, job, Some(r), true).await;
+        wait_jobs(&srv.state).await;
+    }
+    for i in [iid, other] {
+        let mut of: Vec<&str> = seen.iter().filter(|(n, _)| *n == i.to_string()).map(|(_, c)| c.as_str()).collect();
+        // described again: queued once its report is read, by when the labels may have been asked for
+        if i == iid && of[0] == "labels" {
+            of.swap(0, 1);
+        }
+        assert_eq!(of, ["describe", "labels", "review"], "!{i}: {seen:?}");
+    }
+    let notes = owner.ok_get(&format!("{mr}/notes")).await;
+    let said: Vec<&str> = notes
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["author_username"].as_str().is_some_and(|a| a.starts_with("ai-review-bot")) && n["system"] == false)
+        .map(|n| n["body"].as_str().unwrap())
+        .collect();
+    assert_eq!(said.len(), 2, "its description and its review: {said:?}");
+    assert!(said[0].starts_with("**AI description**") && said[1].starts_with("**AI review**"), "{said:?}");
+    assert_eq!(owner.ok_get(&mr).await["title"], "Divide", "suggested, not applied");
+
+    // once per merge request
+    owner.ok_put(&mr, json!({ "title": "Draft: Divide" })).await;
+    owner.ok_put(&mr, json!({ "title": "Divide" })).await;
+    wait_jobs(&srv.state).await;
+    assert!(runner.idle().await, "gone over already");
+}
+
+/// Applied without a person, where the project chose so: what the author
+/// wrote stays, and no issue is closed on a model's word.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn automatic_suggestions_are_applied_when_the_project_says_so(pool: sqlx::PgPool) {
+    let (srv, owner, project, work) = with_ai(pool, 1).await;
+    let settings = format!("/api/v1/projects/{project}/ai_review");
+    let admin = srv.user("root", true).await;
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
+    for name in ["bug", "kept"] {
+        owner.ok_post(&format!("/api/v1/projects/{project}/labels"), json!({ "name": name, "color": "#ef4444", "description": "" })).await;
+    }
+    for title in ["One", "Two"] {
+        owner.ok_post(&format!("/api/v1/projects/{project}/issues"), json!({ "title": title })).await;
+    }
+    owner.ok_put(&settings, json!({ "auto_describe": "apply", "auto_labels": "apply" })).await;
+
+    // two merge requests: the second's description closes an issue its author did not say
+    for (branch, model_says) in [("topic", "- Divides, closes #1"), ("other", "- Divides, closes #2")] {
+        let iid = open(&srv, &owner, project, &work, branch, "Divide").await;
+        let mr = format!("/api/v1/projects/{project}/merge_requests/{iid}");
+        owner.ok_put(&mr, json!({ "description": "Closes #1" })).await;
+        owner.ok_put(&format!("{mr}/labels"), json!({ "labels": ["kept"] })).await;
+        wait_jobs(&srv.state).await;
+        let job = runner.next().await;
+        let mut r = review(&job, json!([]));
+        r["description"] = json!({ "title": "Divide by zero", "body": model_says });
+        report_and_finish(&srv, job, Some(r), true).await;
+        wait_jobs(&srv.state).await;
+        let (m, st) = (owner.ok_get(&mr).await, owner.ok_get(&format!("{mr}/ai_review")).await);
+        let all = owner.ok_get(&format!("{mr}/notes")).await;
+        let all = all.as_array().unwrap();
+        if branch == "topic" {
+            assert_eq!(m["title"], "Divide by zero");
+            assert_eq!(m["description"], "Closes #1\n\n---\n\n- Divides, closes #1", "under the author's text");
+            assert_eq!((st["describe"]["applied"].as_bool(), st["describe"]["can_apply"].as_bool()), (Some(true), Some(false)), "{st}");
+            let was = |n: &Value| {
+                let said = n["body"].as_str().unwrap();
+                n["system"] == true
+                    && said.starts_with("wrote the title and the description (`")
+                    && said.ends_with("): the title was `Divide`")
+            };
+            assert!(all.iter().any(was), "the author's title is kept: {all:?}");
+            assert!(all.iter().all(|n| n["system"] == true), "no comment for what is applied: {all:?}");
+        } else {
+            assert_eq!((m["title"].as_str(), m["description"].as_str()), (Some("Divide"), Some("Closes #1")), "left to a person");
+            assert_eq!((st["describe"]["applied"].as_bool(), st["describe"]["can_apply"].as_bool()), (Some(false), Some(true)), "{st}");
+            let note = all.iter().find(|n| n["system"] == false).expect("a comment to apply it from");
+            assert!(note["body"].as_str().unwrap().contains("**Apply description**"), "{note}");
+        }
+
+        let job = runner.next().await;
+        let mut r = review(&job, json!([]));
+        r["labels"] = json!(["bug"]);
+        report_and_finish(&srv, job, Some(r), true).await;
+        wait_jobs(&srv.state).await;
+        let m = owner.ok_get(&mr).await;
+        assert_eq!(m["labels"].as_array().unwrap().iter().map(|l| l["name"].as_str().unwrap()).collect::<Vec<_>>(), ["bug", "kept"]);
+        let all = owner.ok_get(&format!("{mr}/notes")).await;
+        let comments = all.as_array().unwrap().iter().filter(|n| n["system"] == false).count();
+        assert_eq!(comments, usize::from(branch == "other"), "the labels are in the activity alone: {all}");
+        let st = owner.ok_get(&format!("{mr}/ai_review")).await;
+        assert_eq!((st["labels"]["applied"].as_bool(), st["labels"]["can_apply"].as_bool()), (Some(true), Some(false)), "{st}");
+    }
+
+    // the model could not read it all: left to a person, who is told how much it read
+    let iid = open(&srv, &owner, project, &work, "third", "Divide").await;
+    let mr = format!("/api/v1/projects/{project}/merge_requests/{iid}");
+    wait_jobs(&srv.state).await;
+    for what in ["describe", "labels"] {
+        let job = runner.next().await;
+        let mut r = review(&job, json!([]));
+        // files left out, or only parts of them
+        let partly = if what == "describe" {
+            r["left_out"] = json!(1);
+            ""
+        } else {
+            r["trimmed"] = json!(true);
+            ", without the parts that only delete lines"
+        };
+        r["description"] = json!({ "title": "Divide by zero", "body": "- Divides" });
+        r["labels"] = json!(["bug"]);
+        report_and_finish(&srv, job, Some(r), true).await;
+        wait_jobs(&srv.state).await;
+        let st = owner.ok_get(&format!("{mr}/ai_review")).await;
+        assert_eq!((st[what]["applied"].as_bool(), st[what]["can_apply"].as_bool()), (Some(false), Some(true)), "{what}: {st}");
+        let note = last_note(&owner, &mr).await;
+        assert!(note["body"].as_str().unwrap().contains(&format!(" Read 1 of 2 files{partly}. Whoever")), "{note}");
+    }
+    let m = owner.ok_get(&mr).await;
+    assert_eq!((m["title"].as_str(), m["labels"].as_array().map(Vec::len)), (Some("Divide"), Some(0)), "{m}");
+
+    // asked by hand: suggested, as ever
+    let mr = format!("/api/v1/projects/{project}/merge_requests/1");
+    owner.ok_post(&format!("{mr}/notes"), json!({ "body": "/describe" })).await;
+    let job = runner.next().await;
+    let mut r = review(&job, json!([]));
+    r["description"] = json!({ "title": "Another", "body": "x" });
+    report_and_finish(&srv, job, Some(r), true).await;
+    assert_eq!(owner.ok_get(&mr).await["title"], "Divide by zero");
+}
+
+/// Applied once per merge request: not again by a retried job, whether the
+/// merge request moved on or not, nor over what someone writes meanwhile.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_retried_job_applies_nothing_again(pool: sqlx::PgPool) {
+    let (srv, owner, project, work) = with_ai(pool, 1).await;
+    let admin = srv.user("root", true).await;
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
+    owner.ok_put(&format!("/api/v1/projects/{project}/ai_review"), json!({ "auto_describe": "apply" })).await;
+    let iid = open(&srv, &owner, project, &work, "topic", "Divide").await;
+    let mr = format!("/api/v1/projects/{project}/merge_requests/{iid}");
+    owner.ok_put(&mr, json!({ "description": "Mine" })).await;
+    wait_jobs(&srv.state).await;
+    let job = runner.next().await;
+    let mut last = job.get("CI_JOB_ID").unwrap();
+    let mut r = review(&job, json!([]));
+    r["description"] = json!({ "title": "First", "body": "```rust\nunclosed" });
+    report_and_finish(&srv, job, Some(r), true).await;
+    wait_jobs(&srv.state).await;
+    let after = owner.ok_get(&mr).await;
+    assert_eq!((after["title"].as_str(), after["description"].as_str()), (Some("First"), Some("Mine\n\n---\n\n```rust\nunclosed")));
+
+    for pushed in [false, true] {
+        if pushed {
+            commit_file(&work, "src/more.rs", "fn more() {}\n", "more").await;
+            must(git(&work, &["push", "-q", "origin", "topic"]).await);
+            wait_jobs(&srv.state).await;
+        }
+        owner.ok_post(&format!("/api/v1/projects/{project}/jobs/{last}/retry"), json!({})).await;
+        let job = runner.next().await;
+        last = job.get("CI_JOB_ID").unwrap();
+        let mut r = review(&job, json!([]));
+        r["description"] = json!({ "title": "Second", "body": "Second" });
+        report_and_finish(&srv, job, Some(r), true).await;
+        wait_jobs(&srv.state).await;
+        let m = owner.ok_get(&mr).await;
+        assert_eq!((&m["title"], &m["description"]), (&after["title"], &after["description"]), "pushed: {pushed}");
+        let all = owner.ok_get(&format!("{mr}/notes")).await;
+        assert!(all.as_array().unwrap().iter().all(|n| n["system"] == true), "nothing more said: {all}");
+        assert!(runner.idle().await, "not asked again");
+    }
+}
+
+/// What waits for a place: not started for who was blocked meanwhile; and a
+/// backport is not gone over by itself.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn what_waits_is_checked_again(pool: sqlx::PgPool) {
+    let (srv, owner, project, work) = with_ai(pool, 1).await;
+    let admin = srv.user("root", true).await;
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
+    owner.ok_put(&format!("/api/v1/projects/{project}/ai_review"), json!({ "auto_review": true })).await;
+    open(&srv, &owner, project, &work, "topic", "Divide").await;
+    wait_jobs(&srv.state).await;
+    let first = runner.next().await;
+    let dave = srv.user("dave", false).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    open(&srv, &dave, project, &work, "other", "Other").await;
+    wait_jobs(&srv.state).await;
+    let waiting = async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ai_review_queue").fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(waiting().await, 1);
+    sqlx::query("UPDATE users SET state = 'blocked' WHERE username = 'dave'").execute(&srv.state.db).await.unwrap();
+    let r = review(&first, json!([]));
+    report_and_finish(&srv, first, Some(r), true).await;
+    wait_jobs(&srv.state).await;
+    assert!(runner.idle().await, "not in the name of who was blocked");
+    assert_eq!(waiting().await, 0);
+
+    // made by Forgust from changes gone over already
+    let mr = forgust_db::merge_requests::find(&srv.state.db, project, 1).await.unwrap().unwrap();
+    let user = forgust_db::users::find(&srv.state.db, mr.author_id.unwrap()).await.unwrap().unwrap();
+    let p = forgust_db::projects::find(&srv.state.db, project).await.unwrap().unwrap();
+    must(git(&work, &["push", "-q", "origin", "topic:refs/heads/copy"]).await);
+    wait_jobs(&srv.state).await;
+    let req = forgust_server::services::mr::CreateMr {
+        source_branch: "copy",
+        target_branch: "main",
+        title: "Copy",
+        description: "",
+        draft: false,
+        squash: false,
+        stack_on: None,
+        remove_source_branch: false,
+        generated: true,
+    };
+    forgust_server::services::mr::create(&srv.state, &forgust_server::auth::Principal::member(user), &p, req).await.unwrap();
+    wait_jobs(&srv.state).await;
+    assert!(runner.idle().await, "a generated merge request is left alone");
+}
+
+/// An instance with AI review set up, `places` runs at once, and a project
+/// that has it on: (server, its owner, project, a clone).
+async fn with_ai(pool: sqlx::PgPool, places: u32) -> (TestServer, Client, i64, std::path::PathBuf) {
+    let srv = TestServer::start_with(pool, |c| {
+        c.ai_review.enabled = true;
+        c.ai_review.base_url = "http://models.internal/v1".into();
+        c.ai_review.model = "m".into();
+        c.ai_review.max_concurrent = places;
+    })
+    .await;
+    let owner = srv.user("olivia", false).await;
+    let (_, _, project) = org_project(&owner).await;
+    let project = project.to_string().parse().unwrap();
+    let work = srv.work_dir("ai-auto");
+    seed_repo(&work).await;
+    must(git(&work, &["remote", "add", "origin", &srv.http_url("olivia", "acme/platform/api")]).await);
+    must(git(&work, &["push", "-q", "origin", "main"]).await);
+    owner.ok_put(&format!("/api/v1/projects/{project}/bot"), json!({ "enabled": true })).await;
+    owner.ok_put(&format!("/api/v1/projects/{project}/ai_review"), json!({ "enabled": true })).await;
+    (srv, owner, project, work)
+}
+
+/// A merge request of a new `branch` of main.
+async fn open(srv: &TestServer, owner: &Client, project: i64, work: &std::path::Path, branch: &str, title: &str) -> i64 {
+    must(git(work, &["checkout", "-q", "-b", branch, "main"]).await);
+    commit_file(work, &format!("src/{branch}.rs"), "fn divide() -> i32 {\n    1 / 0\n}\n", branch).await;
+    must(git(work, &["push", "-q", "origin", branch]).await);
+    wait_jobs(&srv.state).await;
+    let body = json!({ "source_branch": branch, "title": title });
+    owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests"), body).await["iid"].as_i64().unwrap()
+}
+
+/// The newest comment a person or a bot wrote.
+async fn last_note(c: &Client, mr: &str) -> Value {
+    let notes = c.ok_get(&format!("{mr}/notes")).await;
+    notes.as_array().unwrap().iter().filter(|n| n["system"] == false).max_by_key(|n| n["id"].as_i64()).unwrap().clone()
 }
 
 /// A renamed file: the job names it by its new path, removed lines too. A

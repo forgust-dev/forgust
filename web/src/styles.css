@@ -964,6 +964,23 @@ a.dropdown-item:focus-visible {
   color: var(--text-muted);
   font-size: 12px;
 }
+/* what an AI suggestion says in full, folded under its line */
+.ai-suggestion > summary {
+  overflow-wrap: anywhere;
+}
+.ai-suggestion > .markdown {
+  margin-top: 8px;
+}
+/* switches that go together, under what they are about */
+.switches legend {
+  margin-bottom: 10px;
+  padding: 0;
+  font-weight: 600;
+}
+/* one that depends on the one above */
+.switch-under {
+  padding-left: 42px;
+}
 /* boxes to tick, as cards (Boxes, components/controls.tsx): three to a line, under what the line is about */
 .boxes {
   container: boxes / inline-size;
@@ -971,7 +988,8 @@ a.dropdown-item:focus-visible {
   flex-direction: column;
   gap: 16px;
 }
-.boxes > fieldset {
+.boxes > fieldset,
+.switches {
   min-width: 0;
   margin: 0;
   padding: 0;

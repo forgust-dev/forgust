@@ -8,13 +8,13 @@ use anyhow::{Context, bail};
 use serde_json::{Value, json};
 
 use super::convert;
-use super::diff::Changed;
+use super::diff::{Changed, Unread};
 use super::patch::{self, Style};
 use super::prompt::{self, About};
 use super::provider::Provider;
 use super::settings::Settings;
 use super::yaml;
-use crate::report::Command;
+use crate::report::{Command, LabelChoice};
 
 /// The model's context when the administrator did not say.
 pub const DEFAULT_CONTEXT_TOKENS: u32 = 32_768;
@@ -33,8 +33,12 @@ pub struct Request {
     pub command: Command,
     /// `ask`'s question.
     pub question: Option<String>,
+    /// `labels`' choices.
+    pub labels: Vec<LabelChoice>,
     /// The changed files, in the diff's order.
     pub files: Vec<Changed>,
+    /// The changed files the model is not shown.
+    pub unread: Vec<Unread>,
     pub title: String,
     pub description: String,
     pub branch: String,
@@ -49,6 +53,8 @@ pub struct Request {
 pub struct Answer {
     pub json: Value,
     pub left_out: Vec<String>,
+    /// Without the hunks that only delete lines.
+    pub trimmed: bool,
 }
 
 /// What answers: the model, or canned answers in tests.
@@ -78,6 +84,7 @@ pub async fn ask(provider: &dyn Provider, request: &Request, context_tokens: u32
         description: &request.description,
         branch: &request.branch,
         question: request.question.as_deref().unwrap_or_default(),
+        labels: &request.labels,
         settings: &request.settings,
         max_findings: request.max_findings,
         files: request.files.len(),
@@ -89,7 +96,7 @@ pub async fn ask(provider: &dyn Provider, request: &Request, context_tokens: u32
     let reserve = (context / 8).max(1500);
     let room = context.saturating_sub(reserve) * CHARS_PER_TOKEN;
     let style = if request.command == Command::Review { Style::Numbered } else { Style::Plain };
-    let fitted = patch::fit(&request.files, style, room.saturating_sub(bare.system.len() + bare.user.len()));
+    let fitted = patch::fit(&request.files, &request.unread, style, room.saturating_sub(bare.system.len() + bare.user.len()));
     if fitted.left_out.len() == request.files.len() {
         bail!("no changed file fits in the model's context of {context_tokens} tokens (the reviewer option CONTEXT_TOKENS)");
     }
@@ -105,7 +112,7 @@ pub async fn ask(provider: &dyn Provider, request: &Request, context_tokens: u32
     for attempt in 1..=ATTEMPTS {
         let answer = provider.complete(&p.system, &p.user).await?;
         if let Some(json) = read(request.command, &answer) {
-            return Ok(Answer { json, left_out: fitted.left_out });
+            return Ok(Answer { json, left_out: fitted.left_out, trimmed: fitted.trimmed });
         }
         eprintln!("the model's answer could not be read, it starts with:\n{}", prompt::clip(&answer, 500));
         if attempt < ATTEMPTS {
@@ -132,6 +139,7 @@ fn read(command: Command, answer: &str) -> Option<Value> {
         Command::Describe => Some(Value::Object(yaml::load(answer, yaml::DESCRIBE)?)).filter(|v| convert::describe(v).is_some()),
         // the provider gives no empty answer
         Command::Ask => Some(json!({ "answer": answer.trim() })),
+        Command::Labels => Some(Value::Object(yaml::load(answer, yaml::LABELS)?)).filter(|v| convert::labels(v, &[]).is_some()),
     }
 }
 
@@ -167,7 +175,9 @@ mod tests {
         Request {
             command,
             question: None,
+            labels: Vec::new(),
             files: diff::filter(PATCH).files,
+            unread: Vec::new(),
             title: "Fix\npaging".into(),
             description: "Pages.".into(),
             branch: "fix/paging".into(),
@@ -185,7 +195,7 @@ mod tests {
     #[test]
     fn a_review_reads_as_pr_agent_writes_it() {
         let p = Scripted::new(vec![Ok(REVIEW.into())]);
-        let Answer { json, left_out } = run(&p, &request(Command::Review), DEFAULT_CONTEXT_TOKENS).unwrap();
+        let Answer { json, left_out, .. } = run(&p, &request(Command::Review), DEFAULT_CONTEXT_TOKENS).unwrap();
         let issue = &json["review"]["key_issues_to_review"][0];
         assert_eq!((issue["relevant_file"].as_str(), issue["start_line"].as_i64()), (Some("shop/paging.py\n"), Some(5)));
         assert_eq!(json["review"]["estimated_effort_to_review_[1-5]"], 2);
@@ -236,6 +246,20 @@ mod tests {
         let json = run(&p, &r, DEFAULT_CONTEXT_TOKENS).unwrap().json;
         assert_eq!(json, json!({ "answer": "No: page 1 skips a page." }));
         assert!(p.asked.lock().unwrap()[0].1.contains("The PR Questions:\n======\nIs page() right?\n======"));
+    }
+
+    #[test]
+    fn labels_of_the_projects() {
+        let label = |name: &str, description: &str| LabelChoice { name: name.into(), description: description.into() };
+        let r = Request { labels: vec![label("bug", "Something is broken"), label("Good first issue", "")], ..request(Command::Labels) };
+        let p = Scripted::new(vec![Ok("Sure, here they are.".into()), Ok("```yaml\nlabels:\n- bug\n- made_up\n```".into())]);
+        let json = run(&p, &r, DEFAULT_CONTEXT_TOKENS).unwrap().json;
+        assert_eq!(p.asked.lock().unwrap().len(), 2, "prose is no list: asked again");
+        assert_eq!(convert::labels(&json, &r.labels).unwrap(), ["bug"]);
+        // none fits: an answer too
+        let p = Scripted::new(vec![Ok("labels: []".into())]);
+        let json = run(&p, &r, DEFAULT_CONTEXT_TOKENS).unwrap().json;
+        assert_eq!(convert::labels(&json, &r.labels).unwrap(), Vec::<String>::new());
     }
 
     #[test]

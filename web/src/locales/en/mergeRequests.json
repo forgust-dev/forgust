@@ -110,8 +110,14 @@
     "closes": "Closes",
     "closes_hint": "Closed when this merge request merges"
   },
+  "ai_labels": {
+    "applied": "Labels applied",
+    "suggested": "Suggested labels: {{labels}}",
+    "apply": "Apply labels"
+  },
   "describe": {
     "applied": "Description applied",
+    "suggested": "Suggested title and description: “{{title}}”",
     "title": "Apply the suggested description?",
     "body": "The title becomes “{{title}}”, and the AI's description replaces the current one. The suggestion stays in this comment.",
     "action": "Apply",

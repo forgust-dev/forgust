@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ai_review_queue (merge_request_id, command, user_id)\n         SELECT $1, $2, $3::bigint WHERE $3::bigint IS NOT NULL ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "292da178b6d02c671757aafae921a183c9819df33875c882ba270cb5967a62c3"
+}

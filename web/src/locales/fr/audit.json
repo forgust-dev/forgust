@@ -478,6 +478,8 @@
     "ai_review_disabled": "<who/> a désactivé la relecture par IA<in> dans <about/></in>",
     "ai_review_requested": "<who/> a interrogé l’IA sur <mr/><in> dans <about/></in>",
     "ai_description_applied": "<who/> a repris le titre et la description de l’IA pour <mr/><in> dans <about/></in>",
+    "ai_labels_applied": "<who/> a appliqué les labels de l’IA à <mr/><in> dans <about/></in>",
+    "ai_review_auto_changed": "<who/> a modifié ce que l’IA fait d’elle-même<in> dans <about/></in>",
     "smart_view_enabled": "<who/> a activé la Smart View<in> dans <about/></in>",
     "smart_view_disabled": "<who/> a désactivé la Smart View<in> dans <about/></in>",
     "analytics_metrics_enabled": "<who/> a ajouté les statistiques de <about/> aux métriques Prometheus",
