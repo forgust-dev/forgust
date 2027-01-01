@@ -45,8 +45,8 @@ tokio = { workspace = true, optional = true }
 futures = { workspace = true, optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"], optional = true }
 # the model answers in YAML
-saphyr = { version = "0.4.1", optional = true }
-saphyr-parser = { version = "0.4.1", optional = true }
+saphyr = { version = "0.5.0", optional = true }
+saphyr-parser = { version = "0.5.0", optional = true }
 
 [dev-dependencies]
 axum = "0.8"
