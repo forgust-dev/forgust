@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import type { CDPSession, Locator, Page } from "@playwright/test";
 import { test, expect, P, at, freshProject, isMobile } from "./fixtures";
 
@@ -13,6 +14,7 @@ const labels = (page: Page) => page.locator(".bottom-bar > .bottom-bar-item .bot
 const entry = (page: Page, name: string) => page.locator(".bottom-bar > .bottom-bar-item").filter({ hasText: new RegExp(`^${name}(:|$)`) });
 const shown = (page: Page) => page.locator(".bar-pages.open");
 const pages = (page: Page) => shown(page).locator(".bottom-bar-label");
+const LANGUAGES = readdirSync(new URL("../src/locales/", import.meta.url));
 
 /** A finger on the screen: `down` on something, `to` something else (or a point), `up`. */
 class Finger {
@@ -228,13 +230,19 @@ test("nothing sticks out of a phone's screen, in any of a project's pages", asyn
       await expect(page.locator("main h1").first()).toBeVisible();
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth), path).toBe(390);
     }
-    // all that More holds in reach on the smallest one, and on its side
-    for (const [width, height] of [[320, 568], [844, 390]]) {
-      await page.setViewportSize({ width, height });
-      await entry(page, "More").tap();
-      await expect(shown(page)).toHaveCSS("opacity", "1");
-      for (const it of await shown(page).getByRole("link").all()) await expect(it).toBeInViewport({ ratio: 1 });
-      await entry(page, "More").tap();
+    // all that More holds in reach on the smallest one, on its side and on half a screen, in each language's words
+    const more = page.locator("[data-menu=more]");
+    for (const language of LANGUAGES) {
+      await page.evaluate((l) => localStorage.setItem("forgust.language", JSON.stringify(l)), language);
+      await page.reload();
+      for (const [width, height] of [[320, 568], [844, 390], [360, 420]]) {
+        await page.setViewportSize({ width, height });
+        await more.tap();
+        await expect(shown(page)).toHaveCSS("opacity", "1");
+        for (const it of await shown(page).getByRole("link").all()) await expect(it).toBeInViewport({ ratio: 1 });
+        expect.soft(await shown(page).evaluate((e) => e.scrollWidth - e.clientWidth), `${language}, ${width} px`).toBe(0);
+        await more.tap();
+      }
     }
   } finally {
     await remove();
