@@ -27,10 +27,16 @@ use forgust_diff::{DiffHunk, DiffLineKind};
 use super::diff::{Changed, Unread};
 
 /// What pr-agent tells the model of the files left out.
-const LEFT_OUT: &str = "Additional modified files (insufficient token budget to process):";
+pub const LEFT_OUT: &str = "Additional modified files (insufficient token budget to process):";
 
 /// The files there is nothing to show of: a description says them too.
 const UNREAD: &str = "Other changed files, whose content is not shown:";
+
+/// The files the other requests of a review show.
+pub const ELSEWHERE: &str = "Other changed files, reviewed in other requests:";
+
+/// The files the model was shown and said nothing of.
+pub const NOT_DESCRIBED: &str = "Other changed files, not described above:";
 
 /// Said of the files shown without all their hunks.
 const TRIMMED: &str = "Hunks that only delete lines are not shown (insufficient token budget).";
@@ -44,92 +50,125 @@ pub enum Style {
     Plain,
 }
 
-/// The changes shown, and the files that did not fit.
+/// The changes of one request.
+#[derive(Debug, Default, PartialEq)]
+pub struct Part {
+    pub diff: String,
+    /// The files it shows.
+    pub files: Vec<String>,
+}
+
+/// The changes shown, in one part or more, and the files that did not fit.
 #[derive(Debug, Default, PartialEq)]
 pub struct Fitted {
-    pub diff: String,
+    pub parts: Vec<Part>,
     pub left_out: Vec<String>,
     /// Not all fitted, and hunks that only delete lines were dropped.
     pub trimmed: bool,
 }
 
 /// A file as it is shown.
-struct Part<'a> {
+struct Shown<'a> {
     file: &'a Changed,
     text: String,
     /// Without its hunks that only delete lines.
     trimmed: bool,
 }
 
-/// The files while they fit in `max_chars`, those that say most of the change
-/// first; then the others, named as many as fit too: those that did not fit,
-/// and `unread`, those there is nothing to show of.
-pub fn fit(files: &[Changed], unread: &[Unread], style: Style, max_chars: usize) -> Fitted {
+/// The changes for one request, with the names of the files it does not show,
+/// as many as fit too; and what of them it has.
+pub fn whole(files: &[Changed], unread: &[Unread], style: Style, max_chars: usize) -> (String, Fitted) {
     // named even when the files take all the room, in an eighth of it at most
-    let unread: Vec<String> = unread.iter().map(told).collect();
-    let unread = named(UNREAD, &unread, max_chars / 8);
+    let unread = not_shown(unread, max_chars / 8);
     let max_chars = max_chars.saturating_sub(size(&unread));
-    let parts = parts(files, style, max_chars);
-    let note = if parts.iter().any(|p| p.trimmed) { TRIMMED } else { "" };
-    let (shown, rest) = pack(parts, max_chars.saturating_sub(size(note)));
+    let fitted = fit(files, style, max_chars, 1, usize::MAX);
+    let diff = fitted.parts.first().map(|p| p.diff.as_str()).unwrap_or_default();
+    let left_out = named(LEFT_OUT, &fitted.left_out, max_chars.saturating_sub(diff.len()).saturating_sub(2));
+    (joined([diff, &left_out, &unread]), fitted)
+}
 
-    let trimmed = shown.iter().any(|p| p.trimmed);
-    let left_out: Vec<String> = rest.iter().map(|p| p.file.path.clone()).collect();
-    let mut diff = String::new();
-    // each part after the first is set off by a blank line
-    let mut push = |text: &str| {
-        if !diff.is_empty() && !text.is_empty() {
-            diff.push_str("\n\n");
+/// The files while they fit in `max_parts` parts of `max_chars` and
+/// `max_files`, those that say most of the change first ([`rank`]). When not
+/// all do, without the hunks that only delete lines, as pr-agent does, and a
+/// file of nothing else last.
+pub fn fit(files: &[Changed], style: Style, max_chars: usize, max_parts: usize, max_files: usize) -> Fitted {
+    let mut all: Vec<Shown> = files.iter().map(|file| Shown { file, text: render(file, style, |_| true), trimmed: false }).collect();
+    all.sort_by_cached_key(|f| rank(&f.file.path));
+    let (mut packs, mut rest) = pack(all, max_chars, max_parts, max_files);
+    while !rest.is_empty() {
+        // what is longer than a part takes no room from the others: they stay whole
+        let too_long = |f: &Shown| f.text.len() > max_chars;
+        let only_too_long = rest.iter().all(too_long);
+        let mut all: Vec<Shown> = packs.into_iter().flatten().chain(rest).collect();
+        let mut shorter = false;
+        for f in all.iter_mut().filter(|f| !f.trimmed && (!only_too_long || too_long(f))) {
+            let hunks = &f.file.hunks;
+            if hunks.iter().any(adds) && !hunks.iter().all(adds) {
+                (f.text, f.trimmed, shorter) = (render(f.file, style, adds), true, true);
+            }
         }
-        diff.push_str(text);
-        diff.len()
-    };
-    for p in &shown {
-        push(&p.text);
+        all.sort_by_cached_key(|f| (!f.file.hunks.iter().any(adds), rank(&f.file.path)));
+        let note = if all.iter().any(|f| f.trimmed) { size(TRIMMED) } else { 0 };
+        (packs, rest) = pack(all, max_chars.saturating_sub(note), max_parts, max_files);
+        if !shorter {
+            break;
+        }
     }
-    let used = push(if trimmed { note } else { "" });
-    push(&named(LEFT_OUT, &left_out, max_chars.saturating_sub(used).saturating_sub(2)));
-    push(&unread);
-    Fitted { diff, left_out, trimmed }
+
+    let trimmed = packs.iter().flatten().any(|f| f.trimmed);
+    let part = |files: Vec<Shown>| Part {
+        diff: joined(files.iter().map(|f| f.text.as_str()).chain(files.iter().any(|f| f.trimmed).then_some(TRIMMED))),
+        files: files.iter().map(|f| f.file.path.clone()).collect(),
+    };
+    Fitted { parts: packs.into_iter().map(part).collect(), left_out: rest.iter().map(|f| f.file.path.clone()).collect(), trimmed }
+}
+
+/// The texts, each set off by a blank line.
+pub fn joined<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for t in texts.into_iter().filter(|t| !t.is_empty()) {
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(t);
+    }
+    out
 }
 
 /// The room a text takes, with the blank line before it.
-fn size(text: &str) -> usize {
+pub fn size(text: &str) -> usize {
     if text.is_empty() { 0 } else { text.len().saturating_add(2) }
 }
 
-/// The files in the order they are read ([`rank`]). When not all fit in
-/// `max_chars`, without the hunks that only delete lines, as pr-agent does,
-/// and a file of nothing else last.
-fn parts(files: &[Changed], style: Style, max_chars: usize) -> Vec<Part<'_>> {
-    let mut parts: Vec<Part> = files.iter().map(|file| Part { file, text: render(file, style, |_| true), trimmed: false }).collect();
-    let whole = parts.iter().fold(0usize, |n, p| n.saturating_add(size(&p.text)));
-    let all_fit = whole <= max_chars.saturating_add(2);
-    parts.sort_by_cached_key(|p| (!all_fit && !p.file.hunks.iter().any(adds), rank(&p.file.path)));
-    if !all_fit {
-        for p in &mut parts {
-            let hunks = &p.file.hunks;
-            if hunks.iter().any(adds) && !hunks.iter().all(adds) {
-                p.text = render(p.file, style, adds);
-                p.trimmed = true;
+/// The files in order, in `max_parts` parts of `max_chars` and `max_files` at
+/// most, each filled with those that fit; and the files no part has room for.
+fn pack(files: Vec<Shown<'_>>, max_chars: usize, max_parts: usize, max_files: usize) -> (Vec<Vec<Shown<'_>>>, Vec<Shown<'_>>) {
+    let (mut parts, mut rest) = (Vec::new(), files);
+    while parts.len() < max_parts && !rest.is_empty() {
+        let (mut used, mut n) = (0usize, 0usize);
+        let (part, others): (Vec<Shown>, Vec<Shown>) = rest.into_iter().partition(|f| {
+            // no blank line before the first
+            let after = used.saturating_add(if used == 0 { f.text.len() } else { size(&f.text) });
+            let fits = after <= max_chars && n < max_files;
+            if fits {
+                used = after;
+                n = n.saturating_add(1);
             }
+            fits
+        });
+        rest = others;
+        // what is left is longer than a part
+        if part.is_empty() {
+            break;
         }
+        parts.push(part);
     }
-    parts
+    (parts, rest)
 }
 
-/// Those that fit in `max_chars`, and the others.
-fn pack(parts: Vec<Part<'_>>, max_chars: usize) -> (Vec<Part<'_>>, Vec<Part<'_>>) {
-    let mut used = 0usize;
-    parts.into_iter().partition(|p| {
-        // no blank line before the first
-        let after = used.saturating_add(if used == 0 { p.text.len() } else { size(&p.text) });
-        let fits = after <= max_chars;
-        if fits {
-            used = after;
-        }
-        fits
-    })
+/// The files there is nothing to show of, as the model is told of them.
+pub fn not_shown(files: &[Unread], max_chars: usize) -> String {
+    named(UNREAD, &files.iter().map(told).collect::<Vec<_>>(), max_chars)
 }
 
 /// A file there is nothing to show of, as the model is told of it.
@@ -140,7 +179,7 @@ fn told(f: &Unread) -> String {
 
 /// `names` under `title`, one a line, while they fit in `max_chars`; the
 /// others are counted. Nothing without names.
-fn named(title: &str, names: &[String], max_chars: usize) -> String {
+pub fn named(title: &str, names: &[String], max_chars: usize) -> String {
     if names.is_empty() {
         return String::new();
     }
@@ -258,6 +297,55 @@ index 1111111..2222222 100644
 
     fn changed(path: &str, patch: &str) -> Changed {
         Changed { path: path.into(), ..super::super::diff::filter(patch).files.remove(0) }
+    }
+
+    struct One {
+        diff: String,
+        left_out: Vec<String>,
+        trimmed: bool,
+    }
+
+    /// In one request.
+    fn fit(files: &[Changed], unread: &[Unread], style: Style, max_chars: usize) -> One {
+        let (diff, Fitted { left_out, trimmed, .. }) = whole(files, unread, style, max_chars);
+        One { diff, left_out, trimmed }
+    }
+
+    fn lines_of(name: &str, sign: char, n: usize) -> String {
+        format!("diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1,{n} +1,{n} @@\n a\n{}", format!("{sign}line\n").repeat(n))
+    }
+
+    #[test]
+    fn what_does_not_fit_in_a_part_goes_in_the_next() {
+        let files: Vec<Changed> =
+            (0..7).map(|i| changed(&format!("f{i}.py"), PATCH)).chain([changed("big.py", &lines_of("big", '+', 300))]).collect();
+        let max = 2 * render(&files[0], Style::Plain, |_| true).len() + 150;
+        let shown = |f: &Fitted| f.parts.iter().map(|p| p.files.join(" ")).collect::<Vec<_>>();
+        let f = super::fit(&files, Style::Plain, max, 3, usize::MAX);
+        assert_eq!(shown(&f), ["f0.py f1.py", "f2.py f3.py", "f4.py f5.py"]);
+        assert_eq!(f.left_out, ["f6.py", "big.py"]);
+        assert!(f.parts.iter().all(|p| p.diff.len() <= max), "{f:?}");
+        // enough parts for all but what is longer than one
+        let f = super::fit(&files, Style::Plain, max, 9, usize::MAX);
+        assert_eq!((f.parts.len(), f.left_out), (4, vec!["big.py".to_string()]));
+        // small files: as many as an answer has room for
+        let f = super::fit(&files[..3], Style::Plain, 10_000, 9, 2);
+        assert_eq!((shown(&f), f.left_out.len()), (vec!["f0.py f1.py".to_string(), "f2.py".to_string()], 0));
+    }
+
+    /// A file no request has room for costs the others nothing.
+    #[test]
+    fn a_file_longer_than_a_request_leaves_the_others_whole() {
+        let both = |name: &str, n: usize| changed(name, &format!("{}@@ -900 +900,2 @@\n x\n+new\n", lines_of(name, '-', n)));
+        let files = [both("a.py", 10), both("b.py", 10), changed("big.py", &lines_of("big.py", '+', 500))];
+        for parts in [1, 9] {
+            let f = super::fit(&files, Style::Plain, 1000, parts, usize::MAX);
+            assert!(!f.trimmed && f.parts[0].diff.matches("-line").count() == 20, "{f:?}");
+            assert_eq!(f.left_out, ["big.py"]);
+        }
+        // one that fits once it is shorter: it alone is
+        let f = super::fit(&[both("a.py", 10), both("big.py", 500)], Style::Plain, 1000, 1, usize::MAX);
+        assert!(f.trimmed && f.left_out.is_empty() && f.parts[0].diff.matches("-line").count() == 10, "{f:?}");
     }
 
     fn gone(path: &str, from: Option<&str>, reason: &'static str) -> Unread {

@@ -23,8 +23,8 @@ The model is asked with pr-agent's prompts for `/review`, `/describe`, `/labels`
 Around them, the job does a simpler version of what pr-agent does:
 
 - **The changes** are shown in pr-agent's format: a review's with the new file's line numbers (`__new hunk__`, `__old hunk__`). Hunks have git's three lines of context, not pr-agent's eight before and four after: the server takes a comment only on a line of its own diff, which has three.
-- **The model's context** (`CONTEXT_TOKENS`, below) holds the prompt, an eighth for the answer (at least 1,500 tokens), and the changes, estimated at three characters a token (pr-agent counts with a tokenizer). When not all files fit, hunks that only delete lines are dropped, as pr-agent does, and code goes first, then tests, data, and documentation last; those past the context are listed to the model as left out, and in the report as not reviewed. The model is also told of the files it is shown nothing of (deleted, moved, binary, generated), so that a description can say them. A review is one request (pr-agent can split a large merge request into several requests).
-- **The answer** is YAML, read with pr-agent's repairs for what models break (a fence or prose around it, a value without `|`, code indented less than its block, diff markers, tabs). Its first repair skips a key with nothing after it, whose list would otherwise become text. An answer that still can't be read is asked for once more; an endpoint's error or a timeout is not.
+- **The model's context** (`CONTEXT_TOKENS`, below) holds the prompt, an eighth for the answer (at least 1,500 tokens), and the changes, estimated at three characters a token (pr-agent counts with a tokenizer). When not all files fit, hunks that only delete lines are dropped, as pr-agent does, and code goes first, then tests, data, and documentation last; those past the context are listed to the model as left out, and in the report as not reviewed. The model is also told of the files it is shown nothing of (deleted, moved, binary, generated), so that a description can say them. A review or a description that does not fit can take several requests (`MAX_REQUESTS`, below), each on a part of the files, four at a time. Each part of a review names the files the others have. Reviews are merged as pr-agent merges them: what any part found, and the most cautious of their judgements. A description has each part's files described, then its title and summary written from that (pr-agent's large pull requests). The files of a request that fails are reported as not reviewed, and the next `/review` covers them again.
+- **The answer** is YAML, read with pr-agent's repairs for what models break (a fence or prose around it, a value without `|`, code indented less than its block, diff markers, tabs). Its first repair skips a key with nothing after it, whose list would otherwise become text. An answer that still can't be read is asked for once more; an endpoint's error or a timeout is not, but for a busy one (429 or 503), asked again twice, after the time it says (a minute at most).
 - **The language** of `.forgust/ai.toml` is asked for in pr-agent's words.
 
 Nothing else of pr-agent runs: none of its settings, and nothing from the repository. What the author wrote (the title, the description, the question) and the project's instructions are values of the prompt, never part of its template.
@@ -93,11 +93,12 @@ Options: Forgust's **Reviewer options** (`[ai_review.options]`) become `AI_REVIE
 | Option | Default | |
 |---|---|---|
 | `CONTEXT_TOKENS` | `32768` | The model's context, in tokens. The changes are fitted into it, and what did not fit is listed as not reviewed. |
+| `MAX_REQUESTS` | `1` | The requests one review or description may take (1–32) when the changes do not fit in `CONTEXT_TOKENS`. Each uses more of the model's allowance. A description takes one more, for its title and summary. `/labels` and `/ask` are always one request. |
 | `REQUEST_TIMEOUT_SECS` | `600` | Per request to the model. |
 | `TEMPERATURE` | the endpoint's | pr-agent asks for `0.2`. Some models (OpenAI's reasoning models) take only their own. |
 | `EXTRA_BODY` | none | A JSON object added to each request's body, for an endpoint's own parameters. For example, `{"chat_template_kwargs": {"enable_thinking": false}}` turns off a Qwen model's thinking on vLLM, and `{"thinking_token_budget": 4000}` bounds it. |
 
-The options of earlier versions (`MAX_DIFF_BYTES`, `MAX_REQUESTS`, `JSON_MODE`) are no longer read: the changes are fitted into `CONTEXT_TOKENS`, in one request, and the prompts ask for YAML. The job's log names the options it does not read.
+The options of earlier versions (`MAX_DIFF_BYTES`, `JSON_MODE`) are no longer read: the changes are fitted into `CONTEXT_TOKENS`, and the prompts ask for YAML. The job's log names the options it does not read.
 
 ## The report: `review.json`
 

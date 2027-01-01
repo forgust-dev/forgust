@@ -993,6 +993,37 @@ async fn a_retried_job_applies_nothing_again(pool: sqlx::PgPool) {
     }
 }
 
+/// A review some of whose requests failed: what it missed is the next one's
+/// too, which starts where the last complete one ended.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_review_that_missed_files_is_not_where_the_next_starts(pool: sqlx::PgPool) {
+    let (srv, owner, project, work) = with_ai(pool, 1).await;
+    let admin = srv.user("root", true).await;
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
+    let iid = open(&srv, &owner, project, &work, "topic", "Divide").await;
+    let path = format!("/api/v1/projects/{project}/merge_requests/{iid}/ai_review");
+    let mut bases = Vec::new();
+    let mut heads = Vec::new();
+    for failed in [2, 0, 0] {
+        owner.ok_post(&path, json!({})).await;
+        let job = runner.next().await;
+        bases.push(job.get("FORGUST_REVIEW_BASE_SHA").unwrap());
+        heads.push(job.get("FORGUST_REVIEW_HEAD_SHA").unwrap());
+        let mut r = review(&job, json!([]));
+        r["failed"] = json!(failed);
+        report_and_finish(&srv, job, Some(r), true).await;
+        wait_jobs(&srv.state).await;
+        let latest = owner.ok_get(&path).await["latest"].clone();
+        assert_eq!(latest["state"], "posted");
+        assert_eq!(latest["error"].as_str(), (failed > 0).then_some("2 files not read: a request to the model failed"));
+        commit_file(&work, &format!("src/more{}.rs", heads.len()), "fn more() {}\n", "more").await;
+        must(git(&work, &["push", "-q", "origin", "topic"]).await);
+        wait_jobs(&srv.state).await;
+    }
+    assert_eq!(bases[1], bases[0], "all of it again");
+    assert_eq!(bases[2], heads[1], "since the complete one");
+}
+
 /// What waits for a place: not started for who was blocked meanwhile; and a
 /// backport is not gone over by itself.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

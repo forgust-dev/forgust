@@ -65,10 +65,14 @@ pub struct Report {
     /// How many files the model was shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<u32>,
-    /// How many of `skipped` were left out for their size: too long, or past
-    /// the model's context.
+    /// How many of `skipped` the model should have read and did not: too long,
+    /// past its context, or in a request that failed.
     #[serde(default)]
     pub left_out: u32,
+    /// How many of those were in a request that failed: asked again, they may
+    /// be read.
+    #[serde(default)]
+    pub failed: u32,
     /// The files were shown without the hunks that only delete lines, for
     /// lack of room.
     #[serde(default)]

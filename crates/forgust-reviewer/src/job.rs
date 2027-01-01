@@ -5,6 +5,7 @@
 pub mod convert;
 pub mod diff;
 pub mod engine;
+pub mod merge;
 pub mod patch;
 pub mod prompt;
 pub mod provider;
@@ -78,15 +79,15 @@ fn review_into(job: &Job, engine: &dyn Engine, report: &mut Report) -> anyhow::R
         settings,
         max_findings: job.max_comments,
     };
-    let engine::Answer { json, left_out, trimmed } = engine.run(&request)?;
+    let engine::Answer { json, left_out, failed, trimmed } = engine.run(&request)?;
+    report.failed = failed as u32;
     report.trimmed = trimmed;
     report.left_out += left_out.len() as u32;
     report.read = Some(paths.len().saturating_sub(left_out.len()) as u32);
-    let reason = "past what the model could read";
-    report.skipped.extend(left_out.into_iter().map(|path| report::Skipped { path, reason: reason.into() }));
+    report.skipped.extend(left_out);
     match job.command {
         Command::Review => {
-            let c = convert::review(&json, &paths, |p| diff::git_show(&job.dir, &job.head_sha, p, MAX_FILE_BYTES));
+            let c = convert::review(&json, &paths, job.max_comments, |p| diff::git_show(&job.dir, &job.head_sha, p, MAX_FILE_BYTES));
             report.summary = c.summary;
             report.comments = c.comments;
         }
@@ -148,6 +149,7 @@ const KNOWN: &[&str] = &[
     "CA_FILE",
     "MAX_COMMENTS",
     "CONTEXT_TOKENS",
+    "MAX_REQUESTS",
     "REQUEST_TIMEOUT_SECS",
     "TEMPERATURE",
     "EXTRA_BODY",
@@ -206,7 +208,8 @@ fn from_env() -> anyhow::Result<(Job, engine::Model)> {
         other => bail!("unknown AI_REVIEW_PROVIDER `{other}` (this version knows: openai)"),
     };
     let context_tokens = option("CONTEXT_TOKENS")?.unwrap_or(engine::DEFAULT_CONTEXT_TOKENS);
-    Ok((job, engine::Model { provider, context_tokens }))
+    let max_requests = option("MAX_REQUESTS")?.unwrap_or(1).clamp(1, engine::MOST_REQUESTS);
+    Ok((job, engine::Model { provider, context_tokens, max_requests }))
 }
 
 /// Run the job: write the report in the current directory, and exit non-zero
@@ -270,7 +273,7 @@ mod tests {
         fn run(&self, review: &engine::Request) -> anyhow::Result<engine::Answer> {
             *self.asked.lock().unwrap() = Some(review.clone());
             let json = self.answer.lock().unwrap().take().expect("asked once")?;
-            Ok(engine::Answer { json, left_out: Vec::new(), trimmed: false })
+            Ok(engine::Answer { json, left_out: Vec::new(), failed: 0, trimmed: false })
         }
     }
 

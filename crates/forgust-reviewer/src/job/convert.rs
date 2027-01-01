@@ -6,7 +6,7 @@
 use serde_json::Value;
 
 use super::prompt::{label_key, label_keys, one_line};
-use crate::report::{Comment, Description, LabelChoice, MAX_SUGGESTION_LINES, Suggestion};
+use crate::report::{Comment, Description, LabelChoice, MAX_DESCRIPTION_CHARS, MAX_SUGGESTION_LINES, Suggestion};
 
 /// How far from the line the model gave a fix's code is looked for.
 const SEARCH_LINES: usize = 10;
@@ -21,7 +21,7 @@ pub struct Converted {
 }
 
 /// A string field of pr-agent's, trimmed (its YAML leaves a final newline).
-fn text(v: &Value, key: &str) -> String {
+pub(super) fn text(v: &Value, key: &str) -> String {
     match &v[key] {
         Value::String(s) => s.trim().to_string(),
         Value::Number(n) => n.to_string(),
@@ -40,24 +40,26 @@ fn line(v: &Value, key: &str) -> Option<u32> {
 }
 
 /// A path as the model wrote it, without what it adds around one.
-fn path_of(raw: &str) -> String {
+pub(super) fn path_of(raw: &str) -> String {
     raw.trim().trim_matches('`').trim_start_matches("./").to_string()
 }
 
-/// Convert `json`, pr-agent's output on the files `reviewed`; `file` reads a
-/// file of the reviewed commit.
-pub fn review(json: &Value, reviewed: &[String], file: impl Fn(&str) -> Option<String>) -> Converted {
+/// Which of the files `shown` the model names: as it writes them, in quotes as
+/// it was shown them, or `a/x` for `x`. None for a path it made up.
+pub(super) fn shown_as<'a>(raw: &str, shown: &'a [String]) -> Option<&'a String> {
+    let path = path_of(raw);
+    let bare = path.trim_matches(['\'', '"']);
+    let exact = |p: &str| shown.iter().find(|s| *s == p);
+    exact(&path).or_else(|| exact(bare)).or_else(|| shown.iter().find(|s| bare.ends_with(&format!("/{s}"))))
+}
+
+/// Convert `json`, pr-agent's output on the files `reviewed`, of which
+/// `max_comments` are posted; `file` reads a file of the reviewed commit.
+pub fn review(json: &Value, reviewed: &[String], max_comments: usize, file: impl Fn(&str) -> Option<String>) -> Converted {
     let r = &json["review"];
     let mut out = Converted::default();
     for issue in r["key_issues_to_review"].as_array().into_iter().flatten() {
-        let mut path = path_of(&text(issue, "relevant_file"));
-        if !reviewed.contains(&path) {
-            // "a/x" for "x", or a path the model made up
-            match reviewed.iter().find(|p| path.ends_with(&format!("/{p}"))) {
-                Some(p) => path = p.clone(),
-                None => continue,
-            }
-        }
+        let Some(path) = shown_as(&text(issue, "relevant_file"), reviewed).cloned() else { continue };
         let (header, content) = (text(issue, "issue_header"), text(issue, "issue_content"));
         if content.is_empty() {
             continue;
@@ -72,7 +74,8 @@ pub fn review(json: &Value, reviewed: &[String], file: impl Fn(&str) -> Option<S
         };
         out.comments.push(Comment { path, new_line: Some(start), old_line: None, body, suggestion });
     }
-    out.summary = summary(r, &out.comments);
+    // a concern is told by a comment that is posted, not by one past the limit
+    out.summary = summary(r, &out.comments[..out.comments.len().min(max_comments)]);
     out
 }
 
@@ -106,9 +109,30 @@ pub fn describe(json: &Value) -> Option<Description> {
         })
         .collect();
     if !files.is_empty() {
-        body.push_str(&format!("\n\n### Changes\n\n{}", files.join("\n")));
+        body.push_str(&changes(&files, MAX_DESCRIPTION_CHARS.saturating_sub(body.chars().count())));
     }
     Some(Description { title, body })
+}
+
+/// What changed by file, folded: of many files, it is longer than the rest.
+/// Closed within `max_chars`, where the server cuts a description.
+fn changes(files: &[String], max_chars: usize) -> String {
+    let n = files.len();
+    let mut out = format!("\n\n<details>\n<summary>Changes in {n} {}</summary>\n\n", if n == 1 { "file" } else { "files" });
+    const END: &str = "\n</details>";
+    // with room for the end, and for how many are not listed
+    let room = max_chars.saturating_sub(END.len() + 40);
+    let mut used = out.chars().count();
+    for (i, f) in files.iter().enumerate() {
+        used += f.chars().count() + 1;
+        if used > room {
+            out.push_str(&format!("- and {} more\n", n - i));
+            break;
+        }
+        out.push_str(f);
+        out.push('\n');
+    }
+    out + END
 }
 
 /// pr-agent's answer (`ask`), when it gave one.
@@ -157,8 +181,7 @@ fn text_raw(v: &Value, key: &str) -> Option<String> {
 /// no line comment already tells.
 fn summary(r: &Value, comments: &[Comment]) -> String {
     let mut parts = Vec::new();
-    let effort = r.as_object().and_then(|o| o.iter().find(|(k, _)| k.starts_with("estimated_effort_to_review")).map(|(_, v)| v.clone()));
-    if let Some(n) = effort.as_ref().and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))) {
+    if let Some(n) = effort(r) {
         parts.push(format!("**Estimated effort to review:** {n}/5"));
     }
     let risk = text(r, "risk_level");
@@ -170,13 +193,29 @@ fn summary(r: &Value, comments: &[Comment]) -> String {
         let yes = tests.to_ascii_lowercase().starts_with("yes");
         parts.push(format!("**Tests:** {}", if yes { "the changes include tests" } else { "no relevant tests" }));
     }
-    let security = text(r, "security_concerns");
-    // "No", "No.", "None": not "Nonce reuse: ..."
-    let first = security.split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default().to_ascii_lowercase();
-    if !security.is_empty() && !matches!(first.as_str(), "no" | "none") && !told(&security, comments) {
-        parts.push(format!("**Security concerns:** {security}"));
+    // several requests', each its own
+    let concerns = match &r["security_concerns"] {
+        Value::Array(l) => l.as_slice(),
+        v => std::slice::from_ref(v),
+    };
+    let security: Vec<&str> =
+        concerns.iter().filter_map(Value::as_str).map(str::trim).filter(|c| !says_no(c) && !told(c, comments)).collect();
+    if !security.is_empty() {
+        parts.push(format!("**Security concerns:** {}", security.join("\n\n")));
     }
     parts.join("\n\n")
+}
+
+/// The effort: its key ends with its scale (`_[1-5]`).
+pub(super) fn effort(r: &Value) -> Option<u64> {
+    let (_, v) = r.as_object()?.iter().find(|(k, _)| k.starts_with("estimated_effort_to_review"))?;
+    v.as_u64().or_else(|| v.as_str()?.trim().parse().ok())
+}
+
+/// "No", "No.", "None", or nothing: not "Nonce reuse: ..."
+pub(super) fn says_no(answer: &str) -> bool {
+    let first = answer.split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default().to_ascii_lowercase();
+    answer.trim().is_empty() || matches!(first.as_str(), "no" | "none")
 }
 
 /// The concern is a comment's already: pr-agent names it first (`SQL
@@ -281,7 +320,7 @@ mod tests {
     #[test]
     fn a_real_review_with_its_fixes_put_back_on_the_file() {
         let json: Value = serde_json::from_str(include_str!("testdata/review-qwen-thinking.json")).unwrap();
-        let c = review(&json, &reviewed(), files);
+        let c = review(&json, &reviewed(), 10, files);
         // the SQL injection is a comment's: not told twice
         assert_eq!(c.summary, "**Estimated effort to review:** 4/5\n\n**Tests:** no relevant tests");
         assert_eq!(c.comments.len(), 3);
@@ -324,7 +363,7 @@ mod tests {
     #[test]
     fn another_real_review() {
         let json: Value = serde_json::from_str(include_str!("testdata/review-qwen.json")).unwrap();
-        let c = review(&json, &reviewed(), files);
+        let c = review(&json, &reviewed(), 10, files);
         type At<'a> = (&'a str, Option<u32>, Option<(u32, u32)>);
         let at: Vec<At> =
             c.comments.iter().map(|c| (c.path.as_str(), c.new_line, c.suggestion.as_ref().map(|s| (s.from_line, s.to_line)))).collect();
@@ -338,7 +377,7 @@ mod tests {
             { "relevant_file": "shop/paging.py", "issue_header": "X", "issue_content": "no line" },
             { "relevant_file": "./shop/paging.py\n", "issue_header": "", "issue_content": "a line", "start_line": "5", "end_line": 2 },
         ] } });
-        let c = review(&json, &reviewed(), files);
+        let c = review(&json, &reviewed(), 10, files);
         assert_eq!(
             c.comments,
             vec![Comment { path: "shop/paging.py".into(), new_line: Some(5), old_line: None, body: "a line".into(), suggestion: None }]
@@ -353,14 +392,14 @@ mod tests {
             "key_issues_to_review": [
                 { "relevant_file": "shop/paging.py", "issue_header": "SQL Injection", "issue_content": "x", "start_line": 5 },
             ] } });
-        let c = review(&json, &reviewed(), files);
+        let c = review(&json, &reviewed(), 10, files);
         assert_eq!(c.summary, "**Security concerns:** Sensitive information exposure: the token is logged.");
         for no in ["No\n", "No.", "none"] {
             let none = serde_json::json!({ "review": { "security_concerns": no } });
-            assert_eq!(review(&none, &reviewed(), files).summary, "", "{no}");
+            assert_eq!(review(&none, &reviewed(), 10, files).summary, "", "{no}");
         }
         let nonce = serde_json::json!({ "review": { "security_concerns": "Nonce reuse: the IV is fixed." } });
-        assert_eq!(review(&nonce, &reviewed(), files).summary, "**Security concerns:** Nonce reuse: the IV is fixed.");
+        assert_eq!(review(&nonce, &reviewed(), 10, files).summary, "**Security concerns:** Nonce reuse: the IV is fixed.");
     }
 
     #[test]
@@ -370,12 +409,15 @@ mod tests {
         assert_eq!(d.title, "Add bulk notify, fix pagination, add role-based user query");
         assert!(d.body.starts_with("**Type:** Enhancement, Bug fix, Documentation\n\n- Fixed pagination logic"), "{}", d.body);
         assert!(d.body.contains("\n\n```mermaid\nflowchart LR\n"), "{}", d.body);
-        assert!(d.body.contains("### Changes\n\n- `shop/notify.py`: "), "{}", d.body);
+        assert!(d.body.contains("<summary>Changes in 4 files</summary>\n\n- `shop/notify.py`: "), "{}", d.body);
         assert_eq!(describe(&serde_json::json!({ "title": "x" })), None, "no summary, no description");
         let d = describe(&serde_json::json!({ "title": "t", "description": "d", "pr_files": [
             { "filename": "a.rs", "changes_title": "Adds a" }, { "filename": ".pr_agent.toml", "changes_title": "..." } ] }))
         .unwrap();
-        assert_eq!(d.body, "d\n\n### Changes\n\n- `a.rs`: Adds a", "a placeholder is no change said");
+        assert_eq!(
+            d.body, "d\n\n<details>\n<summary>Changes in 1 file</summary>\n\n- `a.rs`: Adds a\n\n</details>",
+            "a placeholder is no change said"
+        );
     }
 
     #[test]
@@ -425,5 +467,26 @@ mod tests {
         assert_eq!(got(&["docs_2"]), ["docs"]);
         // a description two labels share names neither
         assert_eq!(got(&["words"]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_concern_whose_comment_is_past_the_limit_is_still_said() {
+        let issue = |h: &str| serde_json::json!({ "relevant_file": "'a.rs'", "issue_header": h, "issue_content": "x", "start_line": 1 });
+        let json = serde_json::json!({ "review": { "security_concerns": ["SQL injection: in a"], "key_issues_to_review": [issue("Bug"), issue("SQL injection")] } });
+        let said = |max: usize| review(&json, &["a.rs".into()], max, |_| None);
+        assert_eq!(said(2).comments.len(), 2, "a path in quotes, as the prompt shows it");
+        assert_eq!(said(2).summary, "");
+        assert_eq!(said(1).summary, "**Security concerns:** SQL injection: in a");
+    }
+
+    #[test]
+    fn a_long_list_of_files_is_folded_and_closed() {
+        let files: Vec<Value> = (0..900)
+            .map(|i| serde_json::json!({ "filename": format!("src/file_{i}.rs"), "changes_title": "Rename the é things" }))
+            .collect();
+        let d = describe(&serde_json::json!({ "title": "t", "description": "- d", "pr_files": files })).unwrap();
+        assert!(d.body.starts_with("- d\n\n<details>\n<summary>Changes in 900 files</summary>\n\n- `src/file_0.rs`: Rename"), "{}", d.body);
+        assert!(d.body.ends_with(" more\n\n</details>"), "{}", d.body);
+        assert!(d.body.chars().count() <= MAX_DESCRIPTION_CHARS);
     }
 }

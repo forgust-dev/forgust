@@ -565,7 +565,7 @@
     "image": "Reviewer image",
     "image_hint": "Empty: the one released with this server, which follows each upgrade. Or an image of your own that runs forgust-review with the same contract",
     "options": "Reviewer options",
-    "options_hint": "One NAME=value per line, given to the job as AI_REVIEW_NAME and shown in its variables: no secrets. For example CONTEXT_TOKENS (the model's context, in tokens) or TEMPERATURE; the <a>reviewer's README</a> lists them.",
+    "options_hint": "One NAME=value per line, given to the job as AI_REVIEW_NAME and shown in its variables: no secrets. For example CONTEXT_TOKENS (the model's context, in tokens) or MAX_REQUESTS (the requests a large merge request may take); the <a>reviewer's README</a> lists them.",
     "secrets": "Secret options",
     "secrets_set": "Set: {{names}}. Typing replaces all of them.",
     "secrets_hint": "Like the options, masked in the job: a second key, cloud credentials",

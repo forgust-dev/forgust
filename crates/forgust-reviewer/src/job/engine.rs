@@ -4,17 +4,21 @@
 //! The result is the JSON pr-agent writes (`--json-output`), which
 //! [`super::convert`] turns into the report.
 
+use std::collections::HashSet;
+
 use anyhow::{Context, bail};
+use futures::StreamExt;
 use serde_json::{Value, json};
 
 use super::convert;
 use super::diff::{Changed, Unread};
-use super::patch::{self, Style};
-use super::prompt::{self, About};
+use super::merge;
+use super::patch::{self, ELSEWHERE, Fitted, LEFT_OUT, NOT_DESCRIBED, Part, Style, joined, named};
+use super::prompt::{self, About, Prompt};
 use super::provider::Provider;
 use super::settings::Settings;
 use super::yaml;
-use crate::report::{Command, LabelChoice};
+use crate::report::{Command, LabelChoice, Skipped};
 
 /// The model's context when the administrator did not say.
 pub const DEFAULT_CONTEXT_TOKENS: u32 = 32_768;
@@ -24,6 +28,13 @@ pub const DEFAULT_TIMEOUT_SECS: u64 = 600;
 /// Characters per token, counted low as pr-agent does without a tokenizer:
 /// changes are cut before a model's context, never past it.
 const CHARS_PER_TOKEN: usize = 3;
+/// What `MAX_REQUESTS` may be at most.
+pub const MOST_REQUESTS: usize = 32;
+/// Requests at the same time: more only wait at a small endpoint, where the
+/// wait counts in their timeout.
+const AT_ONCE: usize = 4;
+/// What a file's description takes of an answer, at most but for a few.
+const TOKENS_PER_FILE: usize = 120;
 /// Answers asked for at most, when the model's cannot be read.
 const ATTEMPTS: u32 = 2;
 
@@ -48,11 +59,13 @@ pub struct Request {
     pub max_findings: usize,
 }
 
-/// pr-agent's JSON output, and the files that did not fit in the model's context.
+/// pr-agent's JSON output, and the files the model did not read after all.
 #[derive(Debug)]
 pub struct Answer {
     pub json: Value,
-    pub left_out: Vec<String>,
+    pub left_out: Vec<Skipped>,
+    /// How many of them were in a request that failed.
+    pub failed: usize,
     /// Without the hunks that only delete lines.
     pub trimmed: bool,
 }
@@ -67,17 +80,21 @@ pub struct Model {
     pub provider: Box<dyn Provider>,
     /// Its context, in tokens: the changes are fitted into it.
     pub context_tokens: u32,
+    /// The requests a review or a description may take when they do not fit in
+    /// one, a description's title and summary not counted.
+    pub max_requests: usize,
 }
 
 impl Engine for Model {
     fn run(&self, request: &Request) -> anyhow::Result<Answer> {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().context("starting the job's runtime")?;
-        runtime.block_on(ask(&*self.provider, request, self.context_tokens))
+        runtime.block_on(ask(&*self.provider, request, self.context_tokens, self.max_requests))
     }
 }
 
-/// Ask `provider` for `request`, with the changes fitted in `context_tokens`.
-pub async fn ask(provider: &dyn Provider, request: &Request, context_tokens: u32) -> anyhow::Result<Answer> {
+/// Ask `provider` for `request`, with the changes fitted in `context_tokens`:
+/// in one request, or in `max_requests` at most.
+pub async fn ask(provider: &dyn Provider, request: &Request, context_tokens: u32, max_requests: usize) -> anyhow::Result<Answer> {
     let date = prompt::today();
     let about = About {
         title: &request.title,
@@ -90,29 +107,122 @@ pub async fn ask(provider: &dyn Provider, request: &Request, context_tokens: u32
         files: request.files.len(),
         date: &date,
     };
+    let command = request.command;
     // the room left for the changes, besides the prompt and the answer
-    let bare = prompt::render(request.command, &about, "")?;
+    let bare = prompt::render(command, &about, "")?;
     let context = context_tokens as usize;
     let reserve = (context / 8).max(1500);
-    let room = context.saturating_sub(reserve) * CHARS_PER_TOKEN;
-    let style = if request.command == Command::Review { Style::Numbered } else { Style::Plain };
-    let fitted = patch::fit(&request.files, &request.unread, style, room.saturating_sub(bare.system.len() + bare.user.len()));
-    if fitted.left_out.len() == request.files.len() {
+    let room = (context.saturating_sub(reserve) * CHARS_PER_TOKEN).saturating_sub(bare.system.len() + bare.user.len());
+    let style = if command == Command::Review { Style::Numbered } else { Style::Plain };
+    let (diff, one) = patch::whole(&request.files, &request.unread, style, room);
+    let [part] = one.parts.as_slice() else {
         bail!("no changed file fits in the model's context of {context_tokens} tokens (the reviewer option CONTEXT_TOKENS)");
+    };
+    if !one.left_out.is_empty() && max_requests > 1 {
+        let unread = patch::not_shown(&request.unread, room / 8);
+        // names of files, besides what is shown of the others
+        let names = room / 16;
+        let split = |room: usize, max_files: usize| {
+            let f = patch::fit(&request.files, style, room, max_requests, max_files);
+            Some(f).filter(|f| f.parts.len() > 1)
+        };
+        match command {
+            Command::Review => {
+                if let Some(f) = split(room.saturating_sub(patch::size(&unread) + 2 * names), usize::MAX) {
+                    let left_out = named(LEFT_OUT, &f.left_out, names);
+                    let ask = |p: &Part| {
+                        let others: Vec<String> = f.parts.iter().flat_map(|o| &o.files).filter(|o| !p.files.contains(o)).cloned().collect();
+                        prompt::render(
+                            command,
+                            &about,
+                            &joined([&p.diff, &named(ELSEWHERE, &others, names), &left_out, &unread].map(|s| s.as_str())),
+                        )
+                    };
+                    let prompts = f.parts.iter().map(ask).collect::<anyhow::Result<Vec<_>>>()?;
+                    let (answers, left_out, failed) = each(provider, &f, &prompts, |_, a| read(command, a)).await?;
+                    return Ok(Answer { json: merge::review(&answers), left_out, failed, trimmed: f.trimmed });
+                }
+            }
+            // pr-agent's large pull requests: the files, then the rest from what was said of them
+            Command::Describe => {
+                if let Some(f) = split(room, (reserve / TOKENS_PER_FILE).max(1)) {
+                    let prompts = f.parts.iter().map(|p| prompt::describe_files(&about, &p.diff)).collect::<anyhow::Result<Vec<_>>>()?;
+                    let of = |p: &Part, a: &str| merge::files(&Value::Object(yaml::load(a, yaml::DESCRIBE)?), &p.files);
+                    let (files, left_out, failed) = each(provider, &f, &prompts, of).await?;
+                    let files = files.concat();
+                    // what it is not told of, the summary would not know changed
+                    let paths: Vec<String> = left_out.iter().map(|s| s.path.clone()).collect();
+                    let said: HashSet<&str> =
+                        files.iter().filter_map(|f| f["filename"].as_str()).chain(paths.iter().map(String::as_str)).collect();
+                    let unsaid: Vec<String> =
+                        f.parts.iter().flat_map(|p| &p.files).filter(|p| !said.contains(p.as_str())).cloned().collect();
+                    let others =
+                        joined([&named(NOT_DESCRIBED, &unsaid, names), &named(LEFT_OUT, &paths, names), &unread].map(|s| s.as_str()));
+                    let said = merge::walkthrough(&files, room.saturating_sub(patch::size(&others)));
+                    let p = prompt::describe_headers(&about, &joined([said.trim_end(), &others]))?;
+                    let mut json = answer(provider, &p, files.len(), |a| read(command, a)).await?;
+                    json["pr_files"] = Value::Array(files);
+                    return Ok(Answer { json, left_out, failed, trimmed: f.trimmed });
+                }
+            }
+            // one answer, or one list of labels, is not made of several
+            Command::Ask | Command::Labels => {}
+        }
     }
-    if !fitted.left_out.is_empty() {
-        eprintln!("left out, past the model's context: {}", fitted.left_out.join(", "));
+    let json = answer(provider, &prompt::render(command, &about, &diff)?, part.files.len(), |a| read(command, a)).await?;
+    Ok(Answer { json, left_out: past(&one), failed: 0, trimmed: one.trimmed })
+}
+
+/// The files that did not fit.
+fn past(f: &Fitted) -> Vec<Skipped> {
+    if !f.left_out.is_empty() {
+        eprintln!("left out, past the model's context: {}", f.left_out.join(", "));
     }
-    let p = prompt::render(request.command, &about, &fitted.diff)?;
-    eprintln!(
-        "asking the model: {} files, about {} tokens",
-        request.files.len() - fitted.left_out.len(),
-        (p.system.len() + p.user.len()) / CHARS_PER_TOKEN
-    );
+    skipped(&f.left_out, "past what the model could read")
+}
+
+fn skipped(paths: &[String], reason: &str) -> Vec<Skipped> {
+    paths.iter().map(|path| Skipped { path: path.clone(), reason: reason.into() }).collect()
+}
+
+/// What was answered on each part, the files left out, and how many of these
+/// were in a request that failed: the others are kept. When all failed, that
+/// is the error.
+async fn each<T>(
+    provider: &dyn Provider,
+    fitted: &Fitted,
+    prompts: &[Prompt],
+    read: impl Fn(&Part, &str) -> Option<T>,
+) -> anyhow::Result<(Vec<T>, Vec<Skipped>, usize)> {
+    let (read, parts) = (&read, &fitted.parts);
+    let asked: Vec<_> = parts.iter().zip(prompts).map(|(part, p)| answer(provider, p, part.files.len(), move |a| read(part, a))).collect();
+    let answered: Vec<_> = futures::stream::iter(asked).buffered(AT_ONCE).collect().await;
+    let (mut answers, mut left_out, mut failed, mut error) = (Vec::new(), past(fitted), 0, None);
+    for (part, a) in parts.iter().zip(answered) {
+        match a {
+            Ok(a) => answers.push(a),
+            Err(e) => {
+                eprintln!("a request failed, its {} files are left out: {e:#}", part.files.len());
+                left_out.extend(skipped(&part.files, "its request to the model failed"));
+                failed += part.files.len();
+                error.get_or_insert(e);
+            }
+        }
+    }
+    match error {
+        Some(e) if answers.is_empty() => Err(e),
+        _ => Ok((answers, left_out, failed)),
+    }
+}
+
+/// The answer to one prompt on `files` files, asked for once more when it
+/// cannot be read.
+async fn answer<T>(provider: &dyn Provider, p: &Prompt, files: usize, read: impl Fn(&str) -> Option<T>) -> anyhow::Result<T> {
+    eprintln!("asking the model: {files} files, about {} tokens", (p.system.len() + p.user.len()) / CHARS_PER_TOKEN);
     for attempt in 1..=ATTEMPTS {
         let answer = provider.complete(&p.system, &p.user).await?;
-        if let Some(json) = read(request.command, &answer) {
-            return Ok(Answer { json, left_out: fitted.left_out, trimmed: fitted.trimmed });
+        if let Some(read) = read(&answer) {
+            return Ok(read);
         }
         eprintln!("the model's answer could not be read, it starts with:\n{}", prompt::clip(&answer, 500));
         if attempt < ATTEMPTS {
@@ -187,7 +297,11 @@ mod tests {
     }
 
     fn run(provider: &Scripted, r: &Request, context: u32) -> anyhow::Result<Answer> {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(ask(provider, r, context))
+        run_in(provider, r, context, 1)
+    }
+
+    fn run_in(provider: &Scripted, r: &Request, context: u32, max_requests: usize) -> anyhow::Result<Answer> {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(ask(provider, r, context, max_requests))
     }
 
     const REVIEW: &str = "```yaml\nreview:\n  estimated_effort_to_review_[1-5]: 2\n  relevant_tests: |\n    No\n  key_issues_to_review:\n    - relevant_file: |\n        shop/paging.py\n      issue_header: |\n        Off by one\n      issue_content: |\n        Page 1 skips the first page.\n      start_line: 5\n      end_line: 5\n      existing_code: |\n        start = number * size\n      improved_code: |\n        start = (number - 1) * size\n  security_concerns: |\n    No\n```";
@@ -209,7 +323,7 @@ mod tests {
             "{user}"
         );
         // and the report has it
-        let c = convert::review(&json, &["shop/paging.py".into()], |_| None);
+        let c = convert::review(&json, &["shop/paging.py".into()], 3, |_| None);
         assert_eq!(c.comments[0].body, "**Off by one**\n\nPage 1 skips the first page.");
     }
 
@@ -271,7 +385,7 @@ mod tests {
         let mut r = request(Command::Review);
         r.files.splice(0..0, diff::filter(&big).files);
         let p = Scripted::new(vec![Ok(REVIEW.into())]);
-        assert_eq!(run(&p, &r, 8192).unwrap().left_out, ["big.py"]);
+        assert_eq!(run(&p, &r, 8192).unwrap().left_out, skipped(&["big.py".into()], "past what the model could read"));
         let (system, user) = p.asked.lock().unwrap()[0].clone();
         assert!(user.contains("Additional modified files (insufficient token budget to process):\nbig.py\n"), "{user}");
         assert!(system.len() + user.len() < 8192 * CHARS_PER_TOKEN);
@@ -279,6 +393,93 @@ mod tests {
         let p = Scripted::new(vec![]);
         let e = run(&p, &r, 2000).unwrap_err();
         assert!(e.to_string().starts_with("no changed file fits in the model's context of 2000 tokens"), "{e}");
+    }
+
+    /// Three files, each of which takes most of a request of 8192 tokens.
+    fn large(command: Command) -> Request {
+        let file = |name: &str| {
+            let lines = format!("+x = 1  # a line of {name}\n").repeat(250);
+            diff::filter(&format!("diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1 +1,251 @@\n a\n{lines}")).files
+        };
+        Request { files: ["a.py", "b.py", "c.py"].into_iter().flat_map(file).collect(), ..request(command) }
+    }
+
+    fn finding(path: &str) -> anyhow::Result<String> {
+        Ok(format!(
+            "review:\n  relevant_tests: No\n  key_issues_to_review:\n  - relevant_file: {path}\n    issue_header: Bug\n    issue_content: In {path}\n    start_line: 1\n    end_line: 1\n"
+        ))
+    }
+
+    fn fails() -> anyhow::Result<String> {
+        Err(anyhow::anyhow!("the endpoint answered 500"))
+    }
+
+    fn found(a: &Answer) -> Vec<&str> {
+        a.json["review"]["key_issues_to_review"].as_array().unwrap().iter().map(|i| i["relevant_file"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_large_review_in_several_requests() {
+        let r = large(Command::Review);
+        // one request unless more are allowed
+        let p = Scripted::new(vec![finding("a.py")]);
+        assert_eq!(run_in(&p, &r, 8192, 1).unwrap().left_out.len(), 2);
+
+        let p = Scripted::new(vec![finding("a.py"), finding("b.py"), finding("b.py")]);
+        let a = run_in(&p, &r, 8192, 3).unwrap();
+        assert!(a.left_out.is_empty() && a.failed == 0, "{:?}", a.left_out);
+        assert_eq!(found(&a), ["a.py", "b.py"]);
+        let asked = p.asked.lock().unwrap();
+        assert!(asked.iter().all(|(s, u)| s.len() + u.len() < 8192 * CHARS_PER_TOKEN));
+        for ((_, user), [own, one, other]) in asked.iter().zip([["a", "b", "c"], ["b", "a", "c"], ["c", "a", "b"]]) {
+            assert!(user.contains(&format!("## File: '{own}.py'")) && user.matches("## File: '").count() == 1, "{user}");
+            assert!(user.contains(&format!("\n\n{ELSEWHERE}\n{one}.py\n{other}.py\n")), "{user}");
+        }
+    }
+
+    #[test]
+    fn a_request_that_failed_leaves_its_files_out() {
+        let r = large(Command::Review);
+        let p = Scripted::new(vec![finding("a.py"), fails(), finding("c.py")]);
+        let a = run_in(&p, &r, 8192, 3).unwrap();
+        assert_eq!((a.left_out.clone(), a.failed), (skipped(&["b.py".into()], "its request to the model failed"), 1));
+        assert_eq!(found(&a), ["a.py", "c.py"]);
+        // all of them: no review
+        let p = Scripted::new(vec![fails(), fails(), fails()]);
+        assert_eq!(run_in(&p, &r, 8192, 3).unwrap_err().to_string(), "the endpoint answered 500");
+    }
+
+    #[test]
+    fn a_large_description_from_what_is_said_of_its_files() {
+        let r = large(Command::Describe);
+        let files = || {
+            Ok("pr_files:\n- filename: \"'a.py'\"\n  changes_title: Lines in a\n- filename: c.py\n  changes_title: Lines in c\n"
+                .to_string())
+        };
+        let headers = || Ok("type:\n- Enhancement\ndescription: |\n  - Add lines\ntitle: Add lines\n".to_string());
+        // two files, then one
+        let p = Scripted::new(vec![files(), files(), headers()]);
+        let a = run_in(&p, &r, 8192, 3).unwrap();
+        assert!(a.left_out.is_empty());
+        let (system, user) = p.asked.lock().unwrap()[2].clone();
+        assert!(system.contains("PRDescriptionHeaders") && !user.contains("# a line of"), "{user}");
+        assert!(user.contains("- filename: a.py\n  changes_title: Lines in a\n- filename: c.py\n"), "{user}");
+        assert!(user.contains(&format!("{NOT_DESCRIBED}\nb.py\n")), "shown, and nothing said of it: {user}");
+        let d = convert::describe(&a.json).unwrap();
+        assert_eq!(d.title, "Add lines");
+        assert!(
+            d.body.ends_with("<summary>Changes in 2 files</summary>\n\n- `a.py`: Lines in a\n- `c.py`: Lines in c\n\n</details>"),
+            "{}",
+            d.body
+        );
+
+        // a part that failed is named too; without a title, no description
+        let p = Scripted::new(vec![files(), fails(), headers()]);
+        let a = run_in(&p, &r, 8192, 3).unwrap();
+        assert_eq!((a.failed, a.left_out[0].path.as_str()), (1, "c.py"));
+        assert!(p.asked.lock().unwrap()[2].1.contains(&format!("{LEFT_OUT}\nc.py\n")));
+        let p = Scripted::new(vec![files(), files(), Ok("no".into()), Ok("no".into())]);
+        assert!(run_in(&p, &r, 8192, 3).is_err());
     }
 
     #[test]
@@ -305,7 +506,11 @@ mod tests {
             temperature: None,
             extra_body: json!({ "thinking_token_budget": 4000 }).as_object().cloned().unwrap(),
         };
-        let m = Model { provider: Box::new(OpenAiCompatible::new(&base, "qwen", None, None, options).unwrap()), context_tokens: 32_768 };
+        let m = Model {
+            provider: Box::new(OpenAiCompatible::new(&base, "qwen", None, None, options).unwrap()),
+            max_requests: 1,
+            context_tokens: 32_768,
+        };
         let r = Request { question: Some("Right?".into()), ..request(Command::Ask) };
         assert_eq!(m.run(&r).unwrap().json, json!({ "answer": "Yes." }));
     }
