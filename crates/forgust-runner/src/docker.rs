@@ -64,7 +64,7 @@ use crate::context;
 use crate::executor::{Cancel, Executor, JobResult, Log};
 use crate::functions::Functions;
 use crate::node::NodeRuntime;
-use crate::pool::Pool;
+use crate::pool::{Filled, Pool};
 
 /// The bridge option that turns off traffic between a network's containers.
 const ICC: &str = "com.docker.network.bridge.enable_icc";
@@ -130,7 +130,7 @@ struct Inner {
     actions_swept: std::sync::atomic::AtomicU64,
     /// Warm containers, when jobs can have them (`warm_idle_secs`, not on
     /// Podman).
-    pool: Option<std::sync::Mutex<Pool<Warm>>>,
+    pool: Option<std::sync::Mutex<Pool<Warm, Waiting>>>,
     /// Warm containers made so far: their names' end.
     warm_made: std::sync::atomic::AtomicU64,
     warm_jobs: std::sync::Mutex<HashMap<JobId, WarmJob>>,
@@ -142,6 +142,15 @@ struct WarmJob {
     image: Option<String>,
     /// The label of the warm container it took, removed with it.
     label: Option<String>,
+}
+
+/// A job waiting for a warm container being made.
+struct Waiting {
+    job: JobId,
+    /// The image it pulled: made of another build of the tag, it isn't for it.
+    image_id: String,
+    /// None: the job makes its own.
+    tx: tokio::sync::oneshot::Sender<Option<Warm>>,
 }
 
 /// A job's container, started, its agent waiting for its job.
@@ -735,17 +744,23 @@ impl Inner {
     async fn take_warm(self: &Arc<Self>, job: &Job, image: &Image, local: &LocalImage, name: &str) -> Option<Warm> {
         let pool = self.pool.as_ref().filter(|_| local.platform.is_none())?;
         let image = with_tag(&image.name);
-        let (taken, stale) =
-            pool.lock().unwrap_or_else(|e| e.into_inner()).start(&image, std::time::Instant::now(), |w| w.image_id == local.id);
-        let taken_label = taken.as_ref().map(|w| w.label.clone());
-        self.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job.id, WarmJob { image: Some(image), label: taken_label });
+        let (tx, being_made) = tokio::sync::oneshot::channel();
+        let (taken, stale, waits) = {
+            let mut pool = pool.lock().unwrap_or_else(|e| e.into_inner());
+            let (taken, stale) = pool.start(&image, std::time::Instant::now(), |w| w.image_id == local.id);
+            let waits = taken.is_none() && pool.wait(&image, Waiting { job: job.id, image_id: local.id.clone(), tx });
+            // noted before the pool is let go: what it waits for is handed to a job noted here
+            let label = taken.as_ref().map(|w| w.label.clone());
+            self.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job.id, WarmJob { image: Some(image), label });
+            (taken, stale, waits)
+        };
         if !stale.is_empty() {
             let inner = self.clone();
             tokio::spawn(async move { futures::future::join_all(stale.into_iter().map(|w| inner.remove_warm(w))).await });
         }
         // the next job of the image finds one too
         self.refill();
-        let w = taken?;
+        let w = if waits { being_made.await.ok().flatten()? } else { taken? };
         // its agent may be gone (the engine restarted): the job makes its own
         let renamed =
             self.docker.rename_container(&w.name, bollard::query_parameters::RenameContainerOptions { name: name.to_owned() }).await;
@@ -774,12 +789,36 @@ impl Inner {
                     }
                 };
                 let Some(pool) = &inner.pool else { return };
-                let late = pool.lock().unwrap_or_else(|e| e.into_inner()).filled(&image, made);
-                if let Some(w) = late {
-                    inner.remove_warm(w).await;
-                    pool.lock().unwrap_or_else(|e| e.into_inner()).filled(&image, None);
+                let filled = pool.lock().unwrap_or_else(|e| e.into_inner()).filled(&image, made);
+                match filled {
+                    Filled::Kept => {}
+                    Filled::For(job, made) => inner.hand_over(job, made).await,
+                    Filled::Late(w) => {
+                        inner.remove_warm(w).await;
+                        pool.lock().unwrap_or_else(|e| e.into_inner()).filled(&image, None);
+                    }
                 }
             });
+        }
+    }
+
+    /// The warm container a job waited for, to it: noted as the job's first,
+    /// so that it goes with the job even if that ended meanwhile. One it can't
+    /// have (none made, of another build of the tag, the job gone) goes.
+    async fn hand_over(&self, to: Waiting, made: Option<Warm>) {
+        let fits = made.as_ref().is_some_and(|w| w.image_id == to.image_id);
+        let theirs = fits
+            && match self.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&to.job) {
+                Some(job) => {
+                    job.label = made.as_ref().map(|w| w.label.clone());
+                    true
+                }
+                None => false,
+            };
+        let (given, gone) = if theirs { (made, None) } else { (None, made) };
+        let _ = to.tx.send(given);
+        if let Some(w) = gone {
+            self.remove_warm(w).await;
         }
     }
 
