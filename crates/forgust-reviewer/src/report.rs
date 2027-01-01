@@ -68,6 +68,10 @@ pub struct Report {
     /// How many of `skipped` did not fit in the model's context.
     #[serde(default)]
     pub left_out: u32,
+    /// The files were shown without the hunks that only delete lines, for
+    /// lack of room.
+    #[serde(default)]
+    pub trimmed: bool,
     /// `describe`: a title and a description for the merge request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<Description>,

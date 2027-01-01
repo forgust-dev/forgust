@@ -921,7 +921,14 @@ async fn automatic_suggestions_are_applied_when_the_project_says_so(pool: sqlx::
     for what in ["describe", "labels"] {
         let job = runner.next().await;
         let mut r = review(&job, json!([]));
-        r["left_out"] = json!(1);
+        // files left out, or only parts of them
+        let partly = if what == "describe" {
+            r["left_out"] = json!(1);
+            ""
+        } else {
+            r["trimmed"] = json!(true);
+            ", without the parts that only delete lines"
+        };
         r["description"] = json!({ "title": "Divide by zero", "body": "- Divides" });
         r["labels"] = json!(["bug"]);
         report_and_finish(&srv, job, Some(r), true).await;
@@ -929,7 +936,7 @@ async fn automatic_suggestions_are_applied_when_the_project_says_so(pool: sqlx::
         let st = owner.ok_get(&format!("{mr}/ai_review")).await;
         assert_eq!((st[what]["applied"].as_bool(), st[what]["can_apply"].as_bool()), (Some(false), Some(true)), "{what}: {st}");
         let note = last_note(&owner, &mr).await;
-        assert!(note["body"].as_str().unwrap().contains(" Read 1 of 2 files. Whoever"), "{note}");
+        assert!(note["body"].as_str().unwrap().contains(&format!(" Read 1 of 2 files{partly}. Whoever")), "{note}");
     }
     let m = owner.ok_get(&mr).await;
     assert_eq!((m["title"].as_str(), m["labels"].as_array().map(Vec::len)), (Some("Divide"), Some(0)), "{m}");

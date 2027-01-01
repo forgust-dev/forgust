@@ -77,7 +77,8 @@ fn review_into(job: &Job, engine: &dyn Engine, report: &mut Report) -> anyhow::R
         settings,
         max_findings: job.max_comments,
     };
-    let engine::Answer { json, left_out } = engine.run(&request)?;
+    let engine::Answer { json, left_out, trimmed } = engine.run(&request)?;
+    report.trimmed = trimmed;
     report.left_out = left_out.len() as u32;
     report.read = Some(paths.len().saturating_sub(left_out.len()) as u32);
     let reason = "past what the model could read";
@@ -268,7 +269,7 @@ mod tests {
         fn run(&self, review: &engine::Request) -> anyhow::Result<engine::Answer> {
             *self.asked.lock().unwrap() = Some(review.clone());
             let json = self.answer.lock().unwrap().take().expect("asked once")?;
-            Ok(engine::Answer { json, left_out: Vec::new() })
+            Ok(engine::Answer { json, left_out: Vec::new(), trimmed: false })
         }
     }
 

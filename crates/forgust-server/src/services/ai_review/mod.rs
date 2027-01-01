@@ -851,6 +851,7 @@ pub async fn ingest(state: &AppState, build_id: i64) -> anyhow::Result<()> {
     // all there was to (else it is left to a person, who reads how much it did)
     let apply = run.automatic
         && rep.left_out == 0
+        && !rep.trimmed
         && settings.as_ref().is_some_and(|s| match command {
             report::Command::Describe => s.auto_describe == Auto::Apply.as_str(),
             report::Command::Labels => s.auto_labels == Auto::Apply.as_str(),
@@ -899,8 +900,11 @@ const MAX_SKIPPED: usize = 200;
 
 /// How much of the changes the model read, when not all: " Read 6 of 430 files."
 fn read_of(rep: &Report) -> String {
+    let without = if rep.trimmed { ", without the parts that only delete lines" } else { "" };
     match rep.read {
-        Some(n) if !rep.skipped.is_empty() => format!(" Read {n} of {}.", plural(n as usize + rep.skipped.len(), "file")),
+        Some(n) if rep.trimmed || !rep.skipped.is_empty() => {
+            format!(" Read {n} of {}{without}.", plural(n as usize + rep.skipped.len(), "file"))
+        }
         _ => String::new(),
     }
 }

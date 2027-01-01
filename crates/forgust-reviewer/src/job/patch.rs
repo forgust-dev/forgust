@@ -32,6 +32,9 @@ const LEFT_OUT: &str = "Additional modified files (insufficient token budget to 
 /// The files there is nothing to show of: a description says them too.
 const UNREAD: &str = "Other changed files, whose content is not shown:";
 
+/// Said of the files shown without all their hunks.
+const TRIMMED: &str = "Hunks that only delete lines are not shown (insufficient token budget).";
+
 /// How the changes are shown.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Style {
@@ -46,10 +49,13 @@ pub enum Style {
 pub struct Fitted {
     pub diff: String,
     pub left_out: Vec<String>,
+    /// Not all fitted, and hunks that only delete lines were dropped.
+    pub trimmed: bool,
 }
 
 /// The files while they fit in `max_chars`, those that say most of the change
-/// first ([`rank`]); then the others, named as many as fit too: those that did
+/// first ([`rank`]). When not all do, without the hunks that only delete
+/// lines, as pr-agent does, and a file of nothing else last. Then the others, named as many as fit too: those that did
 /// not fit, and `unread`, those there is nothing to show of.
 pub fn fit(files: &[Changed], unread: &[String], style: Style, max_chars: usize) -> Fitted {
     let mut out = Fitted::default();
@@ -65,14 +71,25 @@ pub fn fit(files: &[Changed], unread: &[String], style: Style, max_chars: usize)
     };
     let mut ordered: Vec<&Changed> = files.iter().collect();
     ordered.sort_by_key(|f| rank(&f.path));
+    let whole = ordered.iter().fold(0usize, |n, f| n.saturating_add(render(f, style, true).len()).saturating_add(2));
+    let all_fit = whole <= max_chars.saturating_add(2);
+    if !all_fit {
+        // stable: by rank still, among each
+        ordered.sort_by_key(|f| !f.hunks.iter().any(adds));
+    }
     for f in ordered {
-        let text = render(f, style);
+        let some_add = f.hunks.iter().any(adds);
+        let text = render(f, style, all_fit || !some_add);
         let gap = if out.diff.is_empty() { 0 } else { 2 };
         if out.diff.len().saturating_add(text.len()).saturating_add(gap) <= max_chars {
             push(&mut out.diff, &text);
+            out.trimmed |= !all_fit && some_add && !f.hunks.iter().all(adds);
         } else {
             out.left_out.push(f.path.clone());
         }
+    }
+    if out.trimmed {
+        push(&mut out.diff, TRIMMED);
     }
     if !out.left_out.is_empty() {
         let room = max_chars.saturating_sub(out.diff.len()).saturating_sub(2);
@@ -127,10 +144,15 @@ fn rank(path: &str) -> u8 {
     }
 }
 
-/// One file, as `style` shows it.
-fn render(f: &Changed, style: Style) -> String {
+/// Whether a hunk adds a line.
+fn adds(h: &DiffHunk) -> bool {
+    h.lines.iter().any(|l| l.kind == DiffLineKind::Add)
+}
+
+/// One file, as `style` shows it: all its hunks, or only those that add a line.
+fn render(f: &Changed, style: Style, all: bool) -> String {
     let mut s = format!("## File: {}\n", quoted(&f.path));
-    for (i, h) in f.hunks.iter().enumerate() {
+    for (i, h) in f.hunks.iter().filter(|h| all || adds(h)).enumerate() {
         // numbered hunks are set apart by a blank line, a plain patch's are not
         let blank = if i == 0 || style == Style::Numbered { "\n" } else { "" };
         let _ = writeln!(s, "{blank}{}", h.header);
@@ -268,6 +290,25 @@ __old hunk__
         let shown: Vec<&str> = f.diff.lines().filter_map(|l| l.strip_prefix("## File: ")).collect();
         assert_eq!(shown, ["'Cargo.toml'", "'src/a.ts'"]);
         assert_eq!(f.left_out, ["CMakeLists.txt", "src/a.test.ts", "tests/b.rs", "data/a.json", "CHANGELOG.md", "docs/index.html"]);
+    }
+
+    #[test]
+    fn hunks_that_only_delete_make_room_when_not_all_fits() {
+        let old: String = (0..200).map(|i| format!("-gone {i}\n")).collect();
+        let both = changed(
+            "a.py",
+            &format!("diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,200 +0,0 @@\n{old}@@ -250 +50,2 @@\n x\n+new\n"),
+        );
+        let only = changed("b.py", &format!("diff --git a/b.py b/b.py\n--- a/b.py\n+++ b/b.py\n@@ -1,201 +1 @@\n{old} x\n"));
+        let files = [only, both, changed("c.py", PATCH)];
+        for style in [Style::Plain, Style::Numbered] {
+            let f = fit(&files, &[], style, 10_000);
+            assert!(!f.trimmed && f.left_out.is_empty() && f.diff.matches("gone 0\n").count() == 2, "{}", f.diff);
+            // room for what is added: the file of deletions alone is left out
+            let f = fit(&files, &[], style, 900);
+            assert!(f.trimmed && f.diff.contains("+new") && f.diff.contains(TRIMMED) && !f.diff.contains("gone"), "{}", f.diff);
+            assert_eq!(f.left_out, ["b.py"]);
+        }
     }
 
     #[test]

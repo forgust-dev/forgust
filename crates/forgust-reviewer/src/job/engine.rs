@@ -53,6 +53,8 @@ pub struct Request {
 pub struct Answer {
     pub json: Value,
     pub left_out: Vec<String>,
+    /// Without the hunks that only delete lines.
+    pub trimmed: bool,
 }
 
 /// What answers: the model, or canned answers in tests.
@@ -110,7 +112,7 @@ pub async fn ask(provider: &dyn Provider, request: &Request, context_tokens: u32
     for attempt in 1..=ATTEMPTS {
         let answer = provider.complete(&p.system, &p.user).await?;
         if let Some(json) = read(request.command, &answer) {
-            return Ok(Answer { json, left_out: fitted.left_out });
+            return Ok(Answer { json, left_out: fitted.left_out, trimmed: fitted.trimmed });
         }
         eprintln!("the model's answer could not be read, it starts with:\n{}", prompt::clip(&answer, 500));
         if attempt < ATTEMPTS {
@@ -193,7 +195,7 @@ mod tests {
     #[test]
     fn a_review_reads_as_pr_agent_writes_it() {
         let p = Scripted::new(vec![Ok(REVIEW.into())]);
-        let Answer { json, left_out } = run(&p, &request(Command::Review), DEFAULT_CONTEXT_TOKENS).unwrap();
+        let Answer { json, left_out, .. } = run(&p, &request(Command::Review), DEFAULT_CONTEXT_TOKENS).unwrap();
         let issue = &json["review"]["key_issues_to_review"][0];
         assert_eq!((issue["relevant_file"].as_str(), issue["start_line"].as_i64()), (Some("shop/paging.py\n"), Some(5)));
         assert_eq!(json["review"]["estimated_effort_to_review_[1-5]"], 2);
