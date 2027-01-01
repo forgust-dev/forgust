@@ -421,9 +421,10 @@ jobs:
           "$RUNNER_TEMP/host/lib/forgust-runner/node/glibc/bin/node" --version
 
   e2e-run:
-    # browser tests against the server built in the job: one machine, with its
-    # own server and database, per Playwright project (desktop and 390 px)
-    name: e2e (${{ matrix.project }})
+    # browser tests against the server built in the job: two machines, each with
+    # its own server and database, per Playwright project (desktop and 390 px).
+    # Playwright splits the spec files in their order, by number of tests.
+    name: e2e (${{ matrix.project }}, ${{ matrix.shard }}/2)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.outputs.rust != 'false' || needs.changes.outputs.web != 'false') }}
     runs-on: ubuntu-latest
@@ -431,6 +432,7 @@ jobs:
       fail-fast: false
       matrix:
         project: [desktop, mobile]
+        shard: [1, 2]
     services:
       postgres:
         image: postgres:17
@@ -459,7 +461,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@4c1076c8ca0c844a9e464ff36e47574445b0b40a # 1.101
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # the four jobs build the same: one saves
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.project == 'desktop' && matrix.shard == 1 }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -480,7 +483,7 @@ jobs:
         working-directory: web
         run: |
           npx playwright install --with-deps chromium
-          npx playwright test --project ${{ matrix.project }}
+          npx playwright test --project ${{ matrix.project }} --shard ${{ matrix.shard }}/2
         env:
           CI: "true"
           FORGUST_E2E_URL: http://127.0.0.1:18491
@@ -491,11 +494,11 @@ jobs:
         if: failure()
         continue-on-error: true
         with:
-          name: playwright-report-${{ matrix.project }}
+          name: playwright-report-${{ matrix.project }}-${{ matrix.shard }}
           path: web/playwright-report
 
   e2e:
-    # one result for both e2e jobs: the status check the main branch requires
+    # one result for the e2e jobs: the status check the main branch requires
     # (skipped counts: nothing the browser tests cover was touched)
     if: always()
     needs: e2e-run
