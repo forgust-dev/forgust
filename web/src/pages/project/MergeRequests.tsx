@@ -559,56 +559,47 @@ function useAiStatus(ctx: Ctx, m: S["MrDetail"]) {
  *  whoever may, once; all it says is in the fold. */
 function BotNote({ ctx, m, n }: { ctx: Ctx; m: S["MrDetail"]; n: S["NoteDto"] }) {
   const { t } = useTranslation("mergeRequests");
-  const { status } = useAiStatus(ctx, m);
+  const confirm = useConfirm();
+  const { path, status, act } = useAiStatus(ctx, m);
   const body = <Markdown className="markdown" html={n.body_html} />;
-  const d = status?.describe?.note_id === n.id ? status.describe : null;
-  const l = status?.labels?.note_id === n.id ? status.labels : null;
-  if (!d && !l) return body;
-  const what = d
-    ? d.applied ? t("describe.applied") : t("describe.suggested", { title: d.title })
-    : l?.applied ? t("ai_labels.applied") : t("ai_labels.suggested", { labels: listed(l?.labels ?? []) });
-  return (
+  const fold = (what: string, apply: ReactNode) => (
     <>
       <details className="ai-suggestion">
         <summary>{what}</summary>
         {body}
       </details>
-      <AiDescriptionApply ctx={ctx} m={m} noteId={n.id} />
-      <AiLabelsApply ctx={ctx} m={m} noteId={n.id} />
+      {apply}
     </>
   );
-}
-
-/** `/describe`'s suggestion, for whoever may edit the merge request. */
-function AiDescriptionApply({ ctx, m, noteId }: { ctx: Ctx; m: S["MrDetail"]; noteId: number }) {
-  const { t } = useTranslation("mergeRequests");
-  const confirm = useConfirm();
-  const { path, status, act } = useAiStatus(ctx, m);
   const d = status?.describe;
-  if (!d?.can_apply || d.note_id !== noteId) return null;
-  const onApply = async () => {
-    const ok = await confirm({ title: t("describe.title"), body: t("describe.body", { title: d.title }), action: t("describe.action") });
-    if (ok) await act(() => api.post(`${path}/description`), t("describe.applied"));
-  };
-  return (
-    <button className="btn small primary suggestion-apply" onClick={onApply}>
-      <FileText size={14} /> {t("describe.apply")}
-    </button>
-  );
-}
-
-/** `/labels`' suggestion, for whoever can push. They add to those it has, and come off like any other: not asked first. */
-function AiLabelsApply({ ctx, m, noteId }: { ctx: Ctx; m: S["MrDetail"]; noteId: number }) {
-  const { t } = useTranslation("mergeRequests");
-  const { path, status, act } = useAiStatus(ctx, m);
+  if (d?.note_id === n.id) {
+    const onApply = async () => {
+      const ok = await confirm({ title: t("describe.title"), body: t("describe.body", { title: d.title }), action: t("describe.action") });
+      if (ok) await act(() => api.post(`${path}/description`), t("describe.applied"));
+    };
+    return fold(
+      d.applied ? t("describe.applied") : t("describe.suggested", { title: d.title }),
+      d.can_apply && (
+        <button className="btn small primary suggestion-apply" onClick={onApply}>
+          <FileText size={14} /> {t("describe.apply")}
+        </button>
+      ),
+    );
+  }
   const l = status?.labels;
-  if (!l?.can_apply || l.note_id !== noteId) return null;
-  const onApply = () => act(() => api.post(`${path}/labels`), t("ai_labels.applied"));
-  return (
-    <button className="btn small primary suggestion-apply" onClick={onApply}>
-      <Tag size={14} /> {t("ai_labels.apply")}
-    </button>
-  );
+  if (l?.note_id === n.id) {
+    // they add to those it has, and come off like any other: not asked first
+    const onApply = () => act(() => api.post(`${path}/labels`), t("ai_labels.applied"));
+    return fold(
+      l.applied ? t("ai_labels.applied") : t("ai_labels.suggested", { labels: listed(l.labels) }),
+      l.can_apply && (
+        <button className="btn small primary suggestion-apply" onClick={onApply}>
+          <Tag size={14} /> {t("ai_labels.apply")}
+        </button>
+      ),
+    );
+  }
+  return body;
 }
 
 /** A title that makes a draft (`is_draft_title` in services/mr.rs). */

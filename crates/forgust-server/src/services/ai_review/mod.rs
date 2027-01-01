@@ -869,7 +869,7 @@ pub async fn ingest(state: &AppState, build_id: i64) -> anyhow::Result<()> {
         _ if run.automatic && run.applied_at.is_some() => Ok(()),
         (Content::Review, Some(latest)) => post(&to, latest, &run, &rep, cfg.max_comments as usize).await,
         (Content::Description { title, body }, _) => to.description(&run, &rep, &title, &body, apply).await,
-        (Content::Answer(answer), _) => to.answer(&run, &rep.model, &answer).await,
+        (Content::Answer(answer), _) => to.answer(&run, &rep, &answer).await,
         (Content::Labels(labels), _) => to.labels(&run, &rep, &labels, apply).await,
         (Content::Review, None) => Err(anyhow::anyhow!("a review of an older version")),
     };
@@ -907,6 +907,11 @@ fn read_of(rep: &Report) -> String {
         }
         _ => String::new(),
     }
+}
+
+/// Who wrote it, and what it is worth: "by `model`. Automated: it can be wrong. Read 6 of 430 files."
+fn by(rep: &Report) -> String {
+    format!("by {}. Automated: it can be wrong.{}", model_of(&rep.model), read_of(rep))
 }
 
 /// What a report gives to post, checked once: a report that gives nothing
@@ -1005,11 +1010,10 @@ impl Posting<'_> {
             return Ok(());
         }
         let body = format!(
-            "**AI description** of the changes up to `{}`, by {}. Automated: it can be wrong.{} Whoever may edit the merge request \
+            "**AI description** of the changes up to `{}`, {} Whoever may edit the merge request \
              can apply it with **Apply description**, under this comment.\n\n**Title:** {title}\n\n{description}",
             short(&run.head_sha),
-            model_of(&rep.model),
-            read_of(rep),
+            by(rep),
         );
         let pipeline = run.pipeline_id;
         self.notes(vec![BotNote::top(body)], async |tx, ids| {
@@ -1094,11 +1098,10 @@ impl Posting<'_> {
         }
         let list = labels.iter().map(|l| super::code(l)).collect::<Vec<_>>().join(", ");
         let body = format!(
-            "**AI labels** for the changes up to `{}`, by {}. Automated: it can be wrong.{} Whoever can push may add them with \
+            "**AI labels** for the changes up to `{}`, {} Whoever can push may add them with \
              **Apply labels**, under this comment.\n\n{list}",
             short(&run.head_sha),
-            model_of(&rep.model),
-            read_of(rep),
+            by(rep),
         );
         self.notes(vec![BotNote::top(body)], async |tx, ids| {
             forgust_db::ai_review::set_labels(&mut *tx, pipeline, &labels, Some(ids[0])).await?;
@@ -1108,14 +1111,10 @@ impl Posting<'_> {
     }
 
     /// `/ask`: the answer, in the thread of the comment that asked.
-    async fn answer(&self, run: &forgust_db::ai_review::Run, model: &str, answer: &str) -> anyhow::Result<()> {
+    async fn answer(&self, run: &forgust_db::ai_review::Run, rep: &Report, answer: &str) -> anyhow::Result<()> {
         let question = run.question.as_deref().unwrap_or_default();
         let quoted = clip(&question.split_whitespace().collect::<Vec<_>>().join(" "), 300);
-        let body = format!(
-            "> {quoted}\n\n{answer}\n\n*AI answer on the changes up to `{}`, by {}. Automated: it can be wrong.*",
-            short(&run.head_sha),
-            model_of(model)
-        );
+        let body = format!("> {quoted}\n\n{answer}\n\n*AI answer on the changes up to `{}`, {}*", short(&run.head_sha), by(rep));
         self.reply(run, body).await
     }
 
@@ -1391,12 +1390,7 @@ async fn post(
         notes.push((note, start, ready));
     }
     let scope = if whole { "the changes".to_string() } else { format!("the changes since `{}`", short(&run.base_sha)) };
-    let mut summary = format!(
-        "**AI review** of {scope} up to `{}`, by {}. Automated: it can be wrong.{}\n\n",
-        short(&run.head_sha),
-        model_of(&rep.model),
-        read_of(rep)
-    );
+    let mut summary = format!("**AI review** of {scope} up to `{}`, {}\n\n", short(&run.head_sha), by(rep));
     let text = clip(rep.summary.trim(), report::MAX_SUMMARY_CHARS);
     if !text.is_empty() {
         summary.push_str(&text);

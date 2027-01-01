@@ -54,8 +54,9 @@ pub fn review(job: &Job, engine: &dyn Engine) -> Report {
 }
 
 fn review_into(job: &Job, engine: &dyn Engine, report: &mut Report) -> anyhow::Result<()> {
-    let diff::Filtered { files, skipped, unread } = diff::filter(&diff::git_diff(&job.dir, &job.base_sha, &job.head_sha)?);
-    report.skipped = skipped;
+    let diff::Filtered { files, unread } = diff::filter(&diff::git_diff(&job.dir, &job.base_sha, &job.head_sha)?);
+    report.skipped = unread.iter().map(|f| report::Skipped { path: f.path.clone(), reason: f.reason.into() }).collect();
+    report.left_out = unread.iter().filter(|f| f.too_long()).count() as u32;
     report.read = Some(0);
     if files.is_empty() {
         if job.command == Command::Review {
@@ -79,7 +80,7 @@ fn review_into(job: &Job, engine: &dyn Engine, report: &mut Report) -> anyhow::R
     };
     let engine::Answer { json, left_out, trimmed } = engine.run(&request)?;
     report.trimmed = trimmed;
-    report.left_out = left_out.len() as u32;
+    report.left_out += left_out.len() as u32;
     report.read = Some(paths.len().saturating_sub(left_out.len()) as u32);
     let reason = "past what the model could read";
     report.skipped.extend(left_out.into_iter().map(|path| report::Skipped { path, reason: reason.into() }));
@@ -319,6 +320,19 @@ mod tests {
         }
     }
 
+    /// Too long to show: the model did not read all there was to.
+    #[test]
+    fn a_file_of_too_many_lines_is_left_out() {
+        let (d, base, _) = repo();
+        std::fs::write(d.path().join("src/big.rs"), "fn x() {}\n".repeat(4000)).unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "big"]);
+        let head = git(d.path(), &["rev-parse", "HEAD"]);
+        let r = review(&job(d.path(), &base, &head), &Canned::new(Ok(serde_json::json!({ "review": { "key_issues_to_review": [] } }))));
+        assert_eq!((r.error.as_deref(), r.read, r.left_out), (None, Some(2), 1));
+        assert!(r.skipped.iter().any(|s| s.path == "src/big.rs" && s.reason == "too many changed lines"), "{:?}", r.skipped);
+    }
+
     #[test]
     fn a_review_of_the_kept_files_with_the_target_branch_guidelines() {
         let (d, base, head) = repo();
@@ -351,7 +365,7 @@ mod tests {
         assert_eq!(r.skipped, vec![report::Skipped { path: "Cargo.lock".into(), reason: "generated or a lock file".into() }]);
         assert_eq!((r.read, r.left_out), (Some(2), 0));
         let asked = engine.asked.lock().unwrap().clone().unwrap();
-        assert_eq!(asked.unread, ["'Cargo.lock': generated or a lock file"]);
+        assert_eq!(asked.unread.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["Cargo.lock"]);
         let lib = asked.files.iter().find(|f| f.path == "src/lib.rs").unwrap();
         assert!(lib.hunks[0].lines.iter().any(|l| l.text == "fn b() { panic!() }"), "{lib:?}");
         assert!(!asked.files.iter().any(|f| f.path == "Cargo.lock"), "{:?}", asked.files);

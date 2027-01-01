@@ -8,7 +8,7 @@ use anyhow::{Context, bail};
 use serde_json::{Value, json};
 
 use super::convert;
-use super::diff::Changed;
+use super::diff::{Changed, Unread};
 use super::patch::{self, Style};
 use super::prompt::{self, About};
 use super::provider::Provider;
@@ -37,8 +37,8 @@ pub struct Request {
     pub labels: Vec<LabelChoice>,
     /// The changed files, in the diff's order.
     pub files: Vec<Changed>,
-    /// The changed files there is nothing to show of, and why.
-    pub unread: Vec<String>,
+    /// The changed files the model is not shown.
+    pub unread: Vec<Unread>,
     pub title: String,
     pub description: String,
     pub branch: String,
