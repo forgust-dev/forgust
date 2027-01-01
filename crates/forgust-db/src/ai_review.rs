@@ -298,9 +298,9 @@ pub async fn set_counts(e: impl PgExecutor<'_>, pipeline_id: i64, posted: i32, d
     Ok(())
 }
 
-/// `/describe`'s suggestion, with the run posted, and the comment it is in: a
-/// new one (a retried job's) is not applied yet.
-pub async fn set_description(e: impl PgExecutor<'_>, pipeline_id: i64, title: &str, description: &str, note_id: i64) -> Result<()> {
+/// `/describe`'s suggestion, with the run posted, and the comment it is in (none
+/// when it is applied at once): a new one (a retried job's) is not applied yet.
+pub async fn set_description(e: impl PgExecutor<'_>, pipeline_id: i64, title: &str, description: &str, note_id: Option<i64>) -> Result<()> {
     sqlx::query!(
         "UPDATE ai_review_runs SET suggested_title = $2, suggested_description = $3, suggestion_note_id = $4,
                 applied_by = NULL, applied_at = NULL WHERE pipeline_id = $1",
@@ -315,7 +315,7 @@ pub async fn set_description(e: impl PgExecutor<'_>, pipeline_id: i64, title: &s
 }
 
 /// `/labels`' suggestion, as [`set_description`].
-pub async fn set_labels(e: impl PgExecutor<'_>, pipeline_id: i64, labels: &[String], note_id: i64) -> Result<()> {
+pub async fn set_labels(e: impl PgExecutor<'_>, pipeline_id: i64, labels: &[String], note_id: Option<i64>) -> Result<()> {
     sqlx::query!(
         "UPDATE ai_review_runs SET suggested_labels = $2, suggestion_note_id = $3, applied_by = NULL, applied_at = NULL WHERE pipeline_id = $1",
         pipeline_id,

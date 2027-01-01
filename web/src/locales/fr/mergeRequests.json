@@ -112,10 +112,12 @@
   },
   "ai_labels": {
     "applied": "Labels appliqués",
+    "suggested": "Labels suggérés : {{labels}}",
     "apply": "Appliquer les labels"
   },
   "describe": {
     "applied": "Description appliquée",
+    "suggested": "Titre et description suggérés : « {{title}} »",
     "title": "Appliquer la description suggérée ?",
     "body": "Le titre devient « {{title}} », et la description de l’IA remplace l’actuelle. La suggestion reste dans ce commentaire.",
     "action": "Appliquer",

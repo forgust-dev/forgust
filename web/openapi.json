@@ -13590,7 +13590,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The comment it is posted in (Apply goes under it)."
+            "description": "The comment it is posted in (Apply goes under it); none when it was applied without a person."
           },
           "state": {
             "type": "string",
@@ -13634,7 +13634,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The comment they are posted in (Apply goes under it); none when none fits."
+            "description": "The comment they are posted in (Apply goes under it); none when none fits, or when they were put on without a person."
           },
           "state": {
             "type": "string",

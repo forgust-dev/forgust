@@ -70,8 +70,15 @@ test("ai review: suggested labels are applied from their comment", async ({ page
     });
     await page.goto(`${web}/-/merge_requests/${mr.iid}`);
     const comment = page.locator(`#note_${note.id}`);
+    // a line that says which, the rest in its fold
+    await expect(comment.getByText("Suggested labels: bug")).toBeVisible();
+    await expect(comment.getByText("for the changes")).toBeHidden();
     await comment.getByRole("button", { name: "Apply labels" }).click();
+    // on the merge request now: the comment folds, and still opens
     await expect(comment.getByText("Labels applied")).toBeVisible();
+    await expect(comment.getByText("for the changes")).toBeHidden();
+    await comment.getByText("Labels applied").click();
+    await expect(comment.getByText("for the changes")).toBeVisible();
     await expect(comment.getByRole("button", { name: "Apply labels" })).toHaveCount(0);
   } finally {
     await remove();

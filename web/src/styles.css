@@ -964,6 +964,13 @@ a.dropdown-item:focus-visible {
   color: var(--text-muted);
   font-size: 12px;
 }
+/* what an AI suggestion says in full, folded under its line */
+.ai-suggestion > summary {
+  overflow-wrap: anywhere;
+}
+.ai-suggestion > .markdown {
+  margin-top: 8px;
+}
 /* switches that go together, under what they are about */
 .switches legend {
   margin-bottom: 10px;

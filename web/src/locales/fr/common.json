@@ -301,6 +301,8 @@
     "commits_forced_many": "{{count}} de commits ont été poussés (push forcé)",
     "commits_forced_other": "{{count}} commits ont été poussés (push forcé)",
     "branch_was_updated": "La branche a été mise à jour",
+    "ai_description": "a écrit la description ({{model}})",
+    "ai_title": "a écrit le titre et la description ({{model}}) : le titre était {{was}}",
     "new_target": "a remplacé la branche cible par {{target}}",
     "revert_opened": "a ouvert {{ref}}, qui annule celle-ci"
   },

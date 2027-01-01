@@ -974,8 +974,8 @@ impl Posting<'_> {
         Ok(())
     }
 
-    /// `/describe`: the suggestion, kept to apply and posted as a note; then,
-    /// with `apply`, applied without a person.
+    /// `/describe`: with `apply`, applied without a person, which the activity
+    /// says; else, or when it could not be, kept to apply and posted as a note.
     async fn description(
         &self,
         run: &forgust_db::ai_review::Run,
@@ -984,35 +984,28 @@ impl Posting<'_> {
         description: &str,
         apply: bool,
     ) -> anyhow::Result<()> {
-        let how = match apply {
-            true => {
-                "This project has it applied by itself, under what the author wrote. Where it was not, whoever may edit the merge request can"
-            }
-            false => "Whoever may edit the merge request can",
-        };
+        if apply && self.applied(run, "ai_description_applied", self.write_description(run, model, title, description).await).await {
+            return Ok(());
+        }
         let body = format!(
-            "**AI description** of the changes up to `{}`, by {}. Automated: it can be wrong. {how} apply it with **Apply \
-             description**, under this comment.\n\n**Title:** {title}\n\n{description}",
+            "**AI description** of the changes up to `{}`, by {}. Automated: it can be wrong. Whoever may edit the merge request \
+             can apply it with **Apply description**, under this comment.\n\n**Title:** {title}\n\n{description}",
             short(&run.head_sha),
             model_of(model),
         );
         let pipeline = run.pipeline_id;
         self.notes(vec![BotNote::top(body)], async |tx, ids| {
-            forgust_db::ai_review::set_description(&mut *tx, pipeline, title, description, ids[0]).await?;
+            forgust_db::ai_review::set_description(&mut *tx, pipeline, title, description, Some(ids[0])).await?;
             Ok(())
         })
-        .await?;
-        if apply {
-            self.applied(run, "ai_description_applied", self.write_description(run, title, description).await).await;
-        }
-        Ok(())
+        .await
     }
 
     /// The suggested title, and the description under what the author wrote
     /// (Markdown a model leaves open would hide what follows it). Not when
     /// someone edits them meanwhile, nor when it would close an issue the
     /// author did not say: those are left to a person. Whether it was.
-    async fn write_description(&self, run: &forgust_db::ai_review::Run, title: &str, description: &str) -> ApiResult<bool> {
+    async fn write_description(&self, run: &forgust_db::ai_review::Run, model: &str, title: &str, description: &str) -> ApiResult<bool> {
         let (state, p) = (self.state, self.project);
         let Some(mr) = mrdb::find_by_id(&state.db, self.mr.id).await? else { return Ok(false) };
         let whole = match mr.description.trim_end() {
@@ -1029,10 +1022,12 @@ impl Posting<'_> {
         if !mrdb::replace_text(&mut *tx, mr.id, (&mr.title, &mr.description), title, &whole).await? {
             return Ok(false);
         }
-        if title != mr.title {
-            let was = format!("changed the title, which was {}", super::code(&mr.title));
-            mrdb::add_note(&mut *tx, mr.id, Some(self.bot.id), None, &was, true, false, mrdb::Position::default()).await?;
-        }
+        let said = match title == mr.title {
+            true => format!("wrote the description ({})", model_of(model)),
+            false => format!("wrote the title and the description ({}): the title was {}", model_of(model), super::code(&mr.title)),
+        };
+        mrdb::add_note(&mut *tx, mr.id, Some(self.bot.id), None, &said, true, false, mrdb::Position::default()).await?;
+        forgust_db::ai_review::set_description(&mut *tx, run.pipeline_id, title, description, None).await?;
         forgust_db::ai_review::set_applied(&mut *tx, run.pipeline_id, self.bot.id).await?;
         tx.commit().await?;
         // another type in the title: the bot labels it again
@@ -1040,19 +1035,20 @@ impl Posting<'_> {
         Ok(true)
     }
 
-    /// What came of applying a suggestion without a person: one that was not
-    /// applied stays in its comment, for a person to apply.
-    async fn applied(&self, run: &forgust_db::ai_review::Run, event: &str, applied: ApiResult<bool>) {
-        match applied {
+    /// Whether a suggestion was applied without a person: one that was not is
+    /// posted, for a person to apply.
+    async fn applied(&self, run: &forgust_db::ai_review::Run, event: &str, applied: ApiResult<bool>) -> bool {
+        match &applied {
             Ok(true) => audit_applied(self.state, &Principal::member(self.bot.clone()), self.project, self.mr, run, event).await,
             Ok(false) => tracing::debug!(pipeline = run.pipeline_id, "AI suggestion left to a person"),
             Err(e) => tracing::warn!(pipeline = run.pipeline_id, error = ?e, "AI suggestion not applied by itself"),
         }
+        applied.unwrap_or(false)
     }
 
     /// `/labels`: those of the project's the merge request does not have yet,
-    /// kept to apply and posted as a note; then, with `apply`, put on without
-    /// a person. When there is none, that, to who asked.
+    /// put on without a person with `apply`, which the activity says; else kept
+    /// to apply and posted as a note. When there is none, that, to who asked.
     async fn labels(&self, run: &forgust_db::ai_review::Run, model: &str, named: &[String], apply: bool) -> anyhow::Result<()> {
         let state = self.state;
         let mr = [self.mr.id];
@@ -1064,32 +1060,32 @@ impl Posting<'_> {
             let body = format!("The AI ({}) suggests no other label. Automated: it can be wrong.", model_of(model));
             return self.reply(run, body).await;
         }
-        let how = match apply {
-            true => "This project has them put on by themselves. Where they were not, whoever can push may add them",
-            false => "Whoever can push may add them",
-        };
-        let list = labels.iter().map(|l| super::code(l)).collect::<Vec<_>>().join(", ");
-        let body = format!(
-            "**AI labels** for the changes up to `{}`, by {}. Automated: it can be wrong. {how} with **Apply labels**, under this \
-             comment.\n\n{list}",
-            short(&run.head_sha),
-            model_of(model),
-        );
         let pipeline = run.pipeline_id;
-        self.notes(vec![BotNote::top(body)], async |tx, ids| {
-            forgust_db::ai_review::set_labels(&mut *tx, pipeline, &labels, ids[0]).await?;
-            Ok(())
-        })
-        .await?;
         if apply {
             let put_on = async {
                 super::mr::add_labels(state, &Principal::member(self.bot.clone()), self.project, self.mr, &labels).await?;
-                forgust_db::ai_review::set_applied(&state.db, pipeline, self.bot.id).await?;
+                let mut tx = state.db.begin().await?;
+                forgust_db::ai_review::set_labels(&mut *tx, pipeline, &labels, None).await?;
+                forgust_db::ai_review::set_applied(&mut *tx, pipeline, self.bot.id).await?;
+                tx.commit().await?;
                 Ok(true)
             };
-            self.applied(run, "ai_labels_applied", put_on.await).await;
+            if self.applied(run, "ai_labels_applied", put_on.await).await {
+                return Ok(());
+            }
         }
-        Ok(())
+        let list = labels.iter().map(|l| super::code(l)).collect::<Vec<_>>().join(", ");
+        let body = format!(
+            "**AI labels** for the changes up to `{}`, by {}. Automated: it can be wrong. Whoever can push may add them with \
+             **Apply labels**, under this comment.\n\n{list}",
+            short(&run.head_sha),
+            model_of(model),
+        );
+        self.notes(vec![BotNote::top(body)], async |tx, ids| {
+            forgust_db::ai_review::set_labels(&mut *tx, pipeline, &labels, Some(ids[0])).await?;
+            Ok(())
+        })
+        .await
     }
 
     /// `/ask`: the answer, in the thread of the comment that asked.

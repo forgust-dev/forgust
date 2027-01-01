@@ -123,7 +123,7 @@ pub struct AiDescription {
     pub applied: bool,
     /// The viewer may apply it (edits the merge request).
     pub can_apply: bool,
-    /// The comment it is posted in (Apply goes under it).
+    /// The comment it is posted in (Apply goes under it); none when it was applied without a person.
     pub note_id: Option<i64>,
     pub error: Option<String>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -139,7 +139,7 @@ pub struct AiLabels {
     pub applied: bool,
     /// The viewer may apply them (can push).
     pub can_apply: bool,
-    /// The comment they are posted in (Apply goes under it); none when none fits.
+    /// The comment they are posted in (Apply goes under it); none when none fits, or when they were put on without a person.
     pub note_id: Option<i64>,
 }
 

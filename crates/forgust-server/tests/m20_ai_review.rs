@@ -874,18 +874,25 @@ async fn automatic_suggestions_are_applied_when_the_project_says_so(pool: sqlx::
         report_and_finish(&srv, job, Some(r), true).await;
         wait_jobs(&srv.state).await;
         let (m, st) = (owner.ok_get(&mr).await, owner.ok_get(&format!("{mr}/ai_review")).await);
-        let note = last_note(&owner, &mr).await["body"].as_str().unwrap().to_string();
+        let all = owner.ok_get(&format!("{mr}/notes")).await;
+        let all = all.as_array().unwrap();
         if branch == "topic" {
             assert_eq!(m["title"], "Divide by zero");
             assert_eq!(m["description"], "Closes #1\n\n---\n\n- Divides, closes #1", "under the author's text");
             assert_eq!((st["describe"]["applied"].as_bool(), st["describe"]["can_apply"].as_bool()), (Some(true), Some(false)), "{st}");
-            let all = owner.ok_get(&format!("{mr}/notes")).await;
-            let was = |n: &Value| n["system"] == true && n["body"] == "changed the title, which was `Divide`";
-            assert!(all.as_array().unwrap().iter().any(was), "the author's title is kept: {all}");
+            let was = |n: &Value| {
+                let said = n["body"].as_str().unwrap();
+                n["system"] == true
+                    && said.starts_with("wrote the title and the description (`")
+                    && said.ends_with("): the title was `Divide`")
+            };
+            assert!(all.iter().any(was), "the author's title is kept: {all:?}");
+            assert!(all.iter().all(|n| n["system"] == true), "no comment for what is applied: {all:?}");
         } else {
             assert_eq!((m["title"].as_str(), m["description"].as_str()), (Some("Divide"), Some("Closes #1")), "left to a person");
             assert_eq!((st["describe"]["applied"].as_bool(), st["describe"]["can_apply"].as_bool()), (Some(false), Some(true)), "{st}");
-            assert!(note.contains("**Apply description**"), "{note}");
+            let note = all.iter().find(|n| n["system"] == false).expect("a comment to apply it from");
+            assert!(note["body"].as_str().unwrap().contains("**Apply description**"), "{note}");
         }
 
         let job = runner.next().await;
@@ -895,7 +902,9 @@ async fn automatic_suggestions_are_applied_when_the_project_says_so(pool: sqlx::
         wait_jobs(&srv.state).await;
         let m = owner.ok_get(&mr).await;
         assert_eq!(m["labels"].as_array().unwrap().iter().map(|l| l["name"].as_str().unwrap()).collect::<Vec<_>>(), ["bug", "kept"]);
-        assert!(last_note(&owner, &mr).await["body"].as_str().unwrap().ends_with("\n\n`bug`"));
+        let all = owner.ok_get(&format!("{mr}/notes")).await;
+        let comments = all.as_array().unwrap().iter().filter(|n| n["system"] == false).count();
+        assert_eq!(comments, usize::from(branch == "other"), "the labels are in the activity alone: {all}");
         let st = owner.ok_get(&format!("{mr}/ai_review")).await;
         assert_eq!((st["labels"]["applied"].as_bool(), st["labels"]["can_apply"].as_bool()), (Some(true), Some(false)), "{st}");
     }
@@ -946,8 +955,8 @@ async fn a_retried_job_applies_nothing_again(pool: sqlx::PgPool) {
         wait_jobs(&srv.state).await;
         let m = owner.ok_get(&mr).await;
         assert_eq!((&m["title"], &m["description"]), (&after["title"], &after["description"]), "pushed: {pushed}");
-        let said = last_note(&owner, &mr).await;
-        assert!(said["body"].as_str().unwrap().contains("**Title:** First"), "nothing more said: {said}");
+        let all = owner.ok_get(&format!("{mr}/notes")).await;
+        assert!(all.as_array().unwrap().iter().all(|n| n["system"] == true), "nothing more said: {all}");
         assert!(runner.idle().await, "not asked again");
     }
 }

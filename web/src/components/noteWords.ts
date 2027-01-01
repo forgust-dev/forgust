@@ -1,7 +1,7 @@
 /* What Forgust writes in an activity ("assigned to @bob"), in the language chosen. The server keeps
  * these notes in English, in a few fixed forms (services/issues.rs, people.rs, milestones.rs,
  * refs.rs, and for merge requests mr.rs, auto_merge.rs, merge_train.rs, stack.rs, suggestions.rs and
- * bot/mod.rs, bot/backports.rs); a form this does not know shows as it is written. */
+ * bot/mod.rs, bot/backports.rs, ai_review/mod.rs); a form this does not know shows as it is written. */
 import i18next from "i18next";
 import { inLocale, listed } from "../words";
 
@@ -99,6 +99,9 @@ const FORMS: [RegExp, (m: RegExpExecArray) => string | undefined][] = [
   [/^added version \d+ \(\d+ commits?\)$/, () => t("note.new_commits")],
   [/^changed the target branch to (`.+`)$/, (m) => t("note.new_target", { target: m[1] })],
   [/^applied a suggestion to (`.+`) \(([0-9a-f]+)\)$/, (m) => t("note.suggestion", { path: m[1], sha: m[2] })],
+  // the AI, where the project has it applied without a person
+  [/^wrote the description \((`.+`)\)$/, (m) => t("note.ai_description", { model: m[1] })],
+  [/^wrote the title and the description \((`[^`]+`)\): the title was (`.+`)$/, (m) => t("note.ai_title", { model: m[1], was: m[2] })],
   [/^stacked on (!\d+)$/, (m) => t("note.stacked", { ref: m[1] })],
   [/^(!\d+) stacked on top$/, (m) => t("note.stacked_on_top", { ref: m[1] })],
   [/^retargeted to (`.+`) after (!\d+) merged$/, (m) => t("note.retargeted", { target: m[1], ref: m[2] })],

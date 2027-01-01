@@ -7622,7 +7622,7 @@ export interface components {
             finished_at?: string | null;
             /**
              * Format: int64
-             * @description The comment it is posted in (Apply goes under it).
+             * @description The comment it is posted in (Apply goes under it); none when it was applied without a person.
              */
             note_id?: number | null;
             /** @description pending, posted, outdated or failed */
@@ -7638,7 +7638,7 @@ export interface components {
             labels: string[];
             /**
              * Format: int64
-             * @description The comment they are posted in (Apply goes under it); none when none fits.
+             * @description The comment they are posted in (Apply goes under it); none when none fits, or when they were put on without a person.
              */
             note_id?: number | null;
             /** @description pending, posted, outdated or failed */

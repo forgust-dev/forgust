@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { Trans, useTranslation } from "react-i18next";
 import { useAhead, useQueries, useQuery, useQueryClient } from "../../api/query";
 import { api, qs, refLink, type S } from "../../api/client";
-import { ago, dayTime, moment } from "../../words";
+import { ago, dayTime, listed, moment } from "../../words";
 import { useSession } from "../../session";
 import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, ImportedMark, InternalMark, InternalToggle, Q, Spinner, UserLink, noteAuthor, useSend, useWaiting, Tabs } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
@@ -555,20 +555,27 @@ function useAiStatus(ctx: Ctx, m: S["MrDetail"]) {
   return { path, status: data, act };
 }
 
-/** Under a comment of the AI's that suggests something: Apply, for whoever may, once; then that it was. */
-function ApplySuggestion({ of, icon, apply, applied, onApply }: { of: { applied: boolean; can_apply: boolean }; icon: ReactNode; apply: string; applied: string; onApply: () => unknown }) {
-  if (of.applied) {
-    return (
-      <div className="suggestion-state small">
-        <Check size={13} /> {applied}
-      </div>
-    );
-  }
-  if (!of.can_apply) return null;
+/** A comment of a bot's. One of the AI's that suggests something is a line that says what, with Apply under it for
+ *  whoever may, once; all it says is in the fold. */
+function BotNote({ ctx, m, n }: { ctx: Ctx; m: S["MrDetail"]; n: S["NoteDto"] }) {
+  const { t } = useTranslation("mergeRequests");
+  const { status } = useAiStatus(ctx, m);
+  const body = <Markdown className="markdown" html={n.body_html} />;
+  const d = status?.describe?.note_id === n.id ? status.describe : null;
+  const l = status?.labels?.note_id === n.id ? status.labels : null;
+  if (!d && !l) return body;
+  const what = d
+    ? d.applied ? t("describe.applied") : t("describe.suggested", { title: d.title })
+    : l?.applied ? t("ai_labels.applied") : t("ai_labels.suggested", { labels: listed(l?.labels ?? []) });
   return (
-    <button className="btn small primary suggestion-apply" onClick={() => void onApply()}>
-      {icon} {apply}
-    </button>
+    <>
+      <details className="ai-suggestion">
+        <summary>{what}</summary>
+        {body}
+      </details>
+      <AiDescriptionApply ctx={ctx} m={m} noteId={n.id} />
+      <AiLabelsApply ctx={ctx} m={m} noteId={n.id} />
+    </>
   );
 }
 
@@ -578,12 +585,16 @@ function AiDescriptionApply({ ctx, m, noteId }: { ctx: Ctx; m: S["MrDetail"]; no
   const confirm = useConfirm();
   const { path, status, act } = useAiStatus(ctx, m);
   const d = status?.describe;
-  if (!d || d.note_id !== noteId) return null;
+  if (!d?.can_apply || d.note_id !== noteId) return null;
   const onApply = async () => {
     const ok = await confirm({ title: t("describe.title"), body: t("describe.body", { title: d.title }), action: t("describe.action") });
     if (ok) await act(() => api.post(`${path}/description`), t("describe.applied"));
   };
-  return <ApplySuggestion of={d} icon={<FileText size={14} />} apply={t("describe.apply")} applied={t("describe.applied")} onApply={onApply} />;
+  return (
+    <button className="btn small primary suggestion-apply" onClick={onApply}>
+      <FileText size={14} /> {t("describe.apply")}
+    </button>
+  );
 }
 
 /** `/labels`' suggestion, for whoever can push. They add to those it has, and come off like any other: not asked first. */
@@ -591,9 +602,13 @@ function AiLabelsApply({ ctx, m, noteId }: { ctx: Ctx; m: S["MrDetail"]; noteId:
   const { t } = useTranslation("mergeRequests");
   const { path, status, act } = useAiStatus(ctx, m);
   const l = status?.labels;
-  if (!l || l.note_id !== noteId) return null;
+  if (!l?.can_apply || l.note_id !== noteId) return null;
   const onApply = () => act(() => api.post(`${path}/labels`), t("ai_labels.applied"));
-  return <ApplySuggestion of={l} icon={<Tag size={14} />} apply={t("ai_labels.apply")} applied={t("ai_labels.applied")} onApply={onApply} />;
+  return (
+    <button className="btn small primary suggestion-apply" onClick={onApply}>
+      <Tag size={14} /> {t("ai_labels.apply")}
+    </button>
+  );
 }
 
 /** A title that makes a draft (`is_draft_title` in services/mr.rs). */
@@ -788,11 +803,11 @@ function Thread({ ctx, m, root, replies, boxed, isNew }: { ctx: Ctx; m: S["MrDet
                     </button>
                   </div>
                 </form>
+              ) : n.author_bot ? (
+                <BotNote ctx={ctx} m={m} n={n} />
               ) : (
                 <Markdown className="markdown" html={n.body_html} />
               )}
-              {n.author_bot && <AiDescriptionApply ctx={ctx} m={m} noteId={n.id} />}
-              {n.author_bot && <AiLabelsApply ctx={ctx} m={m} noteId={n.id} />}
               {hasSuggestion(n.body) &&
                 (n.suggestion_applied_sha ? (
                   <div className="suggestion-state small">
