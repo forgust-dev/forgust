@@ -6,7 +6,7 @@
 use serde_json::Value;
 
 use super::prompt::{label_key, label_keys, one_line};
-use crate::report::{Comment, Description, LabelChoice, MAX_SUGGESTION_LINES, Suggestion};
+use crate::report::{Comment, Description, LabelChoice, MAX_DESCRIPTION_CHARS, MAX_SUGGESTION_LINES, Suggestion};
 
 /// How far from the line the model gave a fix's code is looked for.
 const SEARCH_LINES: usize = 10;
@@ -109,9 +109,30 @@ pub fn describe(json: &Value) -> Option<Description> {
         })
         .collect();
     if !files.is_empty() {
-        body.push_str(&format!("\n\n### Changes\n\n{}", files.join("\n")));
+        body.push_str(&changes(&files, MAX_DESCRIPTION_CHARS.saturating_sub(body.chars().count())));
     }
     Some(Description { title, body })
+}
+
+/// What changed by file, folded: of many files, it is longer than the rest.
+/// Closed within `max_chars`, where the server cuts a description.
+fn changes(files: &[String], max_chars: usize) -> String {
+    let n = files.len();
+    let mut out = format!("\n\n<details>\n<summary>Changes in {n} {}</summary>\n\n", if n == 1 { "file" } else { "files" });
+    const END: &str = "\n</details>";
+    // with room for the end, and for how many are not listed
+    let room = max_chars.saturating_sub(END.len() + 40);
+    let mut used = out.chars().count();
+    for (i, f) in files.iter().enumerate() {
+        used += f.chars().count() + 1;
+        if used > room {
+            out.push_str(&format!("- and {} more\n", n - i));
+            break;
+        }
+        out.push_str(f);
+        out.push('\n');
+    }
+    out + END
 }
 
 /// pr-agent's answer (`ask`), when it gave one.
@@ -388,12 +409,15 @@ mod tests {
         assert_eq!(d.title, "Add bulk notify, fix pagination, add role-based user query");
         assert!(d.body.starts_with("**Type:** Enhancement, Bug fix, Documentation\n\n- Fixed pagination logic"), "{}", d.body);
         assert!(d.body.contains("\n\n```mermaid\nflowchart LR\n"), "{}", d.body);
-        assert!(d.body.contains("### Changes\n\n- `shop/notify.py`: "), "{}", d.body);
+        assert!(d.body.contains("<summary>Changes in 4 files</summary>\n\n- `shop/notify.py`: "), "{}", d.body);
         assert_eq!(describe(&serde_json::json!({ "title": "x" })), None, "no summary, no description");
         let d = describe(&serde_json::json!({ "title": "t", "description": "d", "pr_files": [
             { "filename": "a.rs", "changes_title": "Adds a" }, { "filename": ".pr_agent.toml", "changes_title": "..." } ] }))
         .unwrap();
-        assert_eq!(d.body, "d\n\n### Changes\n\n- `a.rs`: Adds a", "a placeholder is no change said");
+        assert_eq!(
+            d.body, "d\n\n<details>\n<summary>Changes in 1 file</summary>\n\n- `a.rs`: Adds a\n\n</details>",
+            "a placeholder is no change said"
+        );
     }
 
     #[test]
@@ -453,5 +477,16 @@ mod tests {
         assert_eq!(said(2).comments.len(), 2, "a path in quotes, as the prompt shows it");
         assert_eq!(said(2).summary, "");
         assert_eq!(said(1).summary, "**Security concerns:** SQL injection: in a");
+    }
+
+    #[test]
+    fn a_long_list_of_files_is_folded_and_closed() {
+        let files: Vec<Value> = (0..900)
+            .map(|i| serde_json::json!({ "filename": format!("src/file_{i}.rs"), "changes_title": "Rename the é things" }))
+            .collect();
+        let d = describe(&serde_json::json!({ "title": "t", "description": "- d", "pr_files": files })).unwrap();
+        assert!(d.body.starts_with("- d\n\n<details>\n<summary>Changes in 900 files</summary>\n\n- `src/file_0.rs`: Rename"), "{}", d.body);
+        assert!(d.body.ends_with(" more\n\n</details>"), "{}", d.body);
+        assert!(d.body.chars().count() <= MAX_DESCRIPTION_CHARS);
     }
 }

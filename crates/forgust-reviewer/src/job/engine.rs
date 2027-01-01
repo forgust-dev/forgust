@@ -467,7 +467,11 @@ mod tests {
         assert!(user.contains(&format!("{NOT_DESCRIBED}\nb.py\n")), "shown, and nothing said of it: {user}");
         let d = convert::describe(&a.json).unwrap();
         assert_eq!(d.title, "Add lines");
-        assert!(d.body.ends_with("### Changes\n\n- `a.py`: Lines in a\n- `c.py`: Lines in c"), "{}", d.body);
+        assert!(
+            d.body.ends_with("<summary>Changes in 2 files</summary>\n\n- `a.py`: Lines in a\n- `c.py`: Lines in c\n\n</details>"),
+            "{}",
+            d.body
+        );
 
         // a part that failed is named too; without a title, no description
         let p = Scripted::new(vec![files(), fails(), headers()]);
