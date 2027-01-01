@@ -110,6 +110,10 @@
     "closes": "Closes",
     "closes_hint": "Closed when this merge request merges"
   },
+  "ai_labels": {
+    "applied": "Labels applied",
+    "apply": "Apply labels"
+  },
   "describe": {
     "applied": "Description applied",
     "title": "Apply the suggested description?",

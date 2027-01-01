@@ -200,6 +200,7 @@ const OAUTH_WRITES: &[(&str, &str)] = &[
     ("PUT", "/api/v1/projects/{id}/merge_requests/{iid}"),
     ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/ai_review"),
     ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/ai_review/description"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/ai_review/labels"),
     ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/approve"),
     ("DELETE", "/api/v1/projects/{id}/merge_requests/{iid}/auto_merge"),
     ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/auto_merge"),

@@ -13,7 +13,7 @@ import { DetailHead } from "../../components/DetailHead";
 import { EditLabelsButton, LabelList, LabelPicker, SystemText, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleList, PeoplePicker } from "../../components/people";
 import { Select, Switch } from "../../components/controls";
-import { ArrowRight, Check, ChevronDown, FileDiff, FileText, GitBranch, GitPullRequestClosed, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, RotateCcw } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, FileDiff, FileText, GitBranch, GitPullRequestClosed, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, RotateCcw, Tag } from "lucide-react";
 import { attentionQuery, fetchers, keys } from "../../prefetch";
 import { Lasted, StatusIcon, statusWord } from "./ci/Status";
 import { pipelineQuery } from "./ci/Pipelines";
@@ -545,43 +545,55 @@ function MrFacts({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   );
 }
 
-/** Under the AI's comment that holds `/describe`'s suggestion: Apply, for
- *  whoever may edit the merge request, once; then who applied it. */
-function AiDescriptionApply({ ctx, m, noteId }: { ctx: Ctx; m: S["MrDetail"]; noteId: number }) {
-  const { t } = useTranslation("mergeRequests");
+/** The AI's status on a merge request, and `act`, which reads it again after, with the merge request:
+ *  one request for every comment of the page (the same key). */
+function useAiStatus(ctx: Ctx, m: S["MrDetail"]) {
   const qc = useQueryClient();
-  const confirm = useConfirm();
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}/ai_review`;
-  // one request for every comment of the page (the same key)
-  const q = useQuery({ queryKey: ["mr", ctx.p.id, m.iid, "ai_review"], queryFn: () => api.get<S["AiReviewStatus"]>(path) });
-  // the merge request's title and description change too
+  const { data } = useQuery({ queryKey: ["mr", ctx.p.id, m.iid, "ai_review"], queryFn: () => api.get<S["AiReviewStatus"]>(path) });
   const act = useAct(() => qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] }));
-  const d = q.data?.describe;
-  if (!d || d.note_id !== noteId) return null;
-  if (d.applied) {
+  return { path, status: data, act };
+}
+
+/** Under a comment of the AI's that suggests something: Apply, for whoever may, once; then that it was. */
+function ApplySuggestion({ of, icon, apply, applied, onApply }: { of: { applied: boolean; can_apply: boolean }; icon: ReactNode; apply: string; applied: string; onApply: () => unknown }) {
+  if (of.applied) {
     return (
       <div className="suggestion-state small">
-        <Check size={13} /> {t("describe.applied")}
+        <Check size={13} /> {applied}
       </div>
     );
   }
-  if (!d.can_apply || !d.title) return null;
-  const title = d.title;
+  if (!of.can_apply) return null;
   return (
-    <button
-      className="btn small primary suggestion-apply"
-      onClick={async () => {
-        const ok = await confirm({
-          title: t("describe.title"),
-          body: t("describe.body", { title }),
-          action: t("describe.action"),
-        });
-        if (ok) await act(() => api.post(`${path}/description`), t("describe.applied"));
-      }}
-    >
-      <FileText size={14} /> {t("describe.apply")}
+    <button className="btn small primary suggestion-apply" onClick={() => void onApply()}>
+      {icon} {apply}
     </button>
   );
+}
+
+/** `/describe`'s suggestion, for whoever may edit the merge request. */
+function AiDescriptionApply({ ctx, m, noteId }: { ctx: Ctx; m: S["MrDetail"]; noteId: number }) {
+  const { t } = useTranslation("mergeRequests");
+  const confirm = useConfirm();
+  const { path, status, act } = useAiStatus(ctx, m);
+  const d = status?.describe;
+  if (!d || d.note_id !== noteId) return null;
+  const onApply = async () => {
+    const ok = await confirm({ title: t("describe.title"), body: t("describe.body", { title: d.title }), action: t("describe.action") });
+    if (ok) await act(() => api.post(`${path}/description`), t("describe.applied"));
+  };
+  return <ApplySuggestion of={d} icon={<FileText size={14} />} apply={t("describe.apply")} applied={t("describe.applied")} onApply={onApply} />;
+}
+
+/** `/labels`' suggestion, for whoever can push. They add to those it has, and come off like any other: not asked first. */
+function AiLabelsApply({ ctx, m, noteId }: { ctx: Ctx; m: S["MrDetail"]; noteId: number }) {
+  const { t } = useTranslation("mergeRequests");
+  const { path, status, act } = useAiStatus(ctx, m);
+  const l = status?.labels;
+  if (!l || l.note_id !== noteId) return null;
+  const onApply = () => act(() => api.post(`${path}/labels`), t("ai_labels.applied"));
+  return <ApplySuggestion of={l} icon={<Tag size={14} />} apply={t("ai_labels.apply")} applied={t("ai_labels.applied")} onApply={onApply} />;
 }
 
 /** A title that makes a draft (`is_draft_title` in services/mr.rs). */
@@ -780,6 +792,7 @@ function Thread({ ctx, m, root, replies, boxed, isNew }: { ctx: Ctx; m: S["MrDet
                 <Markdown className="markdown" html={n.body_html} />
               )}
               {n.author_bot && <AiDescriptionApply ctx={ctx} m={m} noteId={n.id} />}
+              {n.author_bot && <AiLabelsApply ctx={ctx} m={m} noteId={n.id} />}
               {hasSuggestion(n.body) &&
                 (n.suggestion_applied_sha ? (
                   <div className="suggestion-state small">

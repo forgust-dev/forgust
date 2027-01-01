@@ -195,7 +195,16 @@
     "sends_model": "A review sends the merge request's changes, title and description to <endpoint/> (model <model/>).",
     "sends_instance": "A review sends the merge request's changes, title and description to the instance's model endpoint.",
     "sends_instance_model": "A review sends the merge request's changes, title and description to the instance's model endpoint (model <model/>).",
-    "config": "A <code>.forgust/ai.toml</code> on the target branch sets the project's instructions and language for <code>/review</code>, <code>/describe</code> and <code>/ask</code>."
+    "config": "A <code>.forgust/ai.toml</code> on the target branch sets the project's instructions and language for <code>/review</code>, <code>/describe</code>, <code>/labels</code> and <code>/ask</code>.",
+    "auto": {
+      "legend": "By itself, when a merge request is opened",
+      "describe": "Suggest a title and a description",
+      "apply_describe": "Apply them without asking: under the author's text",
+      "labels": "Suggest labels",
+      "apply_labels": "Apply them without asking",
+      "review": "Review the changes",
+      "about": "Once per merge request; a draft waits until it is ready. What is not applied is a comment, for a person to apply."
+    }
   },
   "general": {
     "visibility_owner": "Only an Owner changes who sees the project.",

@@ -127,7 +127,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - After it, how far the change got: its release, staging, production, each with its date
 - Stacked merge requests, merge trains, auto-merge
 - Keyboard-driven review
-- AI review with any OpenAI-compatible endpoint: `/review`, `/describe` and `/ask`, with pr-agent's prompts
+- AI review with any OpenAI-compatible endpoint: `/review`, `/describe`, `/labels` and `/ask`, asked for or by themselves on a new merge request, with pr-agent's prompts
 
 ### 🗂️ Planning
 - Issues with labels, milestones and templates, by whose turn it is, or on a board that follows the work by itself: taken, in review, merged, in production

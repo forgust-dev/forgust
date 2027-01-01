@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE merge_requests SET title = $4, description = $5, updated_at = now()\n          WHERE id = $1 AND state = 'opened' AND title = $2 AND description = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4f6f5452d9ccd5511a2e496df79acc52c67e803b73e5e43b837a7c923e312ae4"
+}

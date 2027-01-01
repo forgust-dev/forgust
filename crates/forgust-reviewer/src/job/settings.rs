@@ -19,6 +19,9 @@
 //!
 //! [ask]
 //! instructions = "Answer briefly."
+//!
+//! [labels]
+//! instructions = "At most three."
 //! ```
 
 use anyhow::{anyhow, bail};
@@ -39,7 +42,8 @@ pub struct Settings {
     pub language: Option<String>,
     pub review: Review,
     pub describe: Describe,
-    pub ask: AskSettings,
+    pub ask: Instructions,
+    pub labels: Instructions,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -64,9 +68,10 @@ pub struct Describe {
     pub diagram: Option<bool>,
 }
 
+/// A command with instructions only (`[ask]`, `[labels]`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
-pub struct AskSettings {
+pub struct Instructions {
     pub instructions: Option<String>,
 }
 
@@ -76,6 +81,7 @@ const KEYS: &[(&str, &[&str])] = &[
     ("review", &["instructions", "effort", "tests", "security", "risk"]),
     ("describe", &["instructions", "diagram"]),
     ("ask", &["instructions"]),
+    ("labels", &["instructions"]),
 ];
 
 impl Settings {
@@ -114,6 +120,7 @@ impl Settings {
             Command::Review => &self.review.instructions,
             Command::Describe => &self.describe.instructions,
             Command::Ask => &self.ask.instructions,
+            Command::Labels => &self.labels.instructions,
         };
         i.as_deref().filter(|i| !i.trim().is_empty())
     }

@@ -29,6 +29,8 @@ pub struct Job {
     pub command: Command,
     /// `ask`'s question.
     pub question: Option<String>,
+    /// `labels`' choices: the project's labels.
+    pub labels: Vec<report::LabelChoice>,
     pub dir: PathBuf,
     pub base_sha: String,
     pub head_sha: String,
@@ -65,6 +67,7 @@ fn review_into(job: &Job, engine: &dyn Engine, report: &mut Report) -> anyhow::R
     let request = engine::Request {
         command: job.command,
         question: job.question.clone(),
+        labels: job.labels.clone(),
         files,
         title: job.title.clone(),
         description: job.description.clone(),
@@ -83,6 +86,7 @@ fn review_into(job: &Job, engine: &dyn Engine, report: &mut Report) -> anyhow::R
         }
         Command::Describe => report.description = Some(convert::describe(&json).context("the model wrote no description")?),
         Command::Ask => report.answer = Some(convert::answer(&json).context("the model gave no answer")?),
+        Command::Labels => report.labels = Some(convert::labels(&json, &job.labels).context("the model gave no list of labels")?),
     }
     Ok(())
 }
@@ -162,9 +166,15 @@ fn from_env() -> anyhow::Result<(Job, engine::Model)> {
     if command == Command::Ask && question.is_none() {
         bail!("FORGUST_AI_QUESTION is not set: what is the question?");
     }
+    let labels = match std::env::var("FORGUST_AI_LABELS").ok().filter(|l| !l.is_empty()) {
+        Some(l) => serde_json::from_str(&l).context("FORGUST_AI_LABELS is not a list of labels")?,
+        None if command == Command::Labels => bail!("FORGUST_AI_LABELS is not set: which labels are there to choose from?"),
+        None => Vec::new(),
+    };
     let job = Job {
         command,
         question,
+        labels,
         dir: PathBuf::from(env_or("CI_PROJECT_DIR", ".")),
         base_sha: env("FORGUST_REVIEW_BASE_SHA")?,
         head_sha: env("FORGUST_REVIEW_HEAD_SHA")?,
@@ -217,9 +227,10 @@ pub fn run_from_env() -> i32 {
             1
         }
         None => {
-            match (&report.description, &report.answer) {
-                (Some(d), _) => eprintln!("suggested title: {}", d.title),
-                (_, Some(a)) => eprintln!("answered ({} characters)", a.chars().count()),
+            match (&report.description, &report.answer, &report.labels) {
+                (Some(d), ..) => eprintln!("suggested title: {}", d.title),
+                (_, Some(a), _) => eprintln!("answered ({} characters)", a.chars().count()),
+                (.., Some(l)) => eprintln!("suggested labels: {}", if l.is_empty() { "none".into() } else { l.join(", ") }),
                 _ => eprintln!("{} comments, {} files not reviewed", report.comments.len(), report.skipped.len()),
             }
             0
@@ -290,6 +301,7 @@ mod tests {
         Job {
             command: Command::Review,
             question: None,
+            labels: Vec::new(),
             dir: dir.to_path_buf(),
             base_sha: base.into(),
             head_sha: head.into(),

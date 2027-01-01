@@ -2190,7 +2190,7 @@ export interface paths {
         };
         /** AI review of the project's merge requests (Maintainers). */
         get: operations["get"];
-        /** Turn AI review on or off for the project. */
+        /** Turn AI review on or off for the project, and choose what it does by itself. */
         put: operations["set"];
         post?: never;
         delete?: never;
@@ -3364,6 +3364,23 @@ export interface paths {
          *     merge request (who may edit it).
          */
         post: operations["mr_apply_description"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/merge_requests/{iid}/ai_review/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add the latest AI-suggested labels (`/labels`) to the merge request's (who can push). */
+        post: operations["mr_apply_labels"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7612,6 +7629,21 @@ export interface components {
             state: string;
             title?: string | null;
         };
+        /** @description `/labels`' latest suggestion. */
+        AiLabels: {
+            applied: boolean;
+            /** @description The viewer may apply them (can push). */
+            can_apply: boolean;
+            /** @description Those the merge request did not have. */
+            labels: string[];
+            /**
+             * Format: int64
+             * @description The comment they are posted in (Apply goes under it); none when none fits.
+             */
+            note_id?: number | null;
+            /** @description pending, posted, outdated or failed */
+            state: string;
+        };
         AiReviewRun: {
             base_sha: string;
             /** Format: int32 */
@@ -7638,6 +7670,12 @@ export interface components {
             state: string;
         };
         AiReviewSettings: {
+            /** @description What the AI does by itself when a merge request is ready: a title and a description. */
+            auto_describe: components["schemas"]["Auto"];
+            /** @description Labels. */
+            auto_labels: components["schemas"]["Auto"];
+            /** @description A review. */
+            auto_review: boolean;
             /** @description The instance has AI review on and set up. */
             available: boolean;
             enabled: boolean;
@@ -7645,8 +7683,13 @@ export interface components {
             endpoint?: string | null;
             model: string;
         };
+        /** @description What to change; absent: as it was. */
         AiReviewSettingsBody: {
-            enabled: boolean;
+            auto_describe?: components["schemas"]["Auto"] | null;
+            auto_labels?: components["schemas"]["Auto"] | null;
+            /** @description A review. */
+            auto_review?: boolean | null;
+            enabled?: boolean | null;
         };
         AiReviewStatus: {
             /** @description AI review is on for the project (and the instance). */
@@ -7656,10 +7699,11 @@ export interface components {
             describe?: components["schemas"]["AiDescription"] | null;
             /** @description Where a review sends the code (for who can push). */
             endpoint?: string | null;
+            labels?: components["schemas"]["AiLabels"] | null;
             latest?: components["schemas"]["AiReviewRun"] | null;
             /**
-             * @description The command the AI is at on this merge request (review, describe or
-             *     ask): one at a time.
+             * @description The command the AI is at on this merge request (review, describe,
+             *     labels or ask): one at a time.
              */
             working_on?: string | null;
         };
@@ -7816,6 +7860,11 @@ export interface components {
             response_type?: string;
             scope?: string;
         };
+        /**
+         * @description What the AI does by itself with a suggestion (a description, labels).
+         * @enum {string}
+         */
+        Auto: "off" | "suggest" | "apply";
         AutoMergeBody: {
             method?: components["schemas"]["MergeMethod"] | null;
             /** @description A pipeline that fails cancels it, even where the project does not require one to succeed. */
@@ -20300,6 +20349,25 @@ export interface operations {
         };
     };
     mr_apply_description: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiReviewStatus"];
+                };
+            };
+        };
+    };
+    mr_apply_labels: {
         parameters: {
             query?: never;
             header?: never;

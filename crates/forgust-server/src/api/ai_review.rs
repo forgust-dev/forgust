@@ -1,6 +1,6 @@
 //! AI review: the instance's endpoint (administrators), a project's switch
 //! (Maintainers), and a merge request's reviews (the bot's `/review`, or the
-//! API) and suggested descriptions (`/describe`, applied here).
+//! API) and what the AI suggests for it (`/describe`, `/labels`: applied here).
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -26,20 +26,42 @@ pub struct AiReviewSettings {
     /// The instance has AI review on and set up.
     pub available: bool,
     pub enabled: bool,
+    /// What the AI does by itself when a merge request is ready: a title and a description.
+    pub auto_describe: svc::Auto,
+    /// Labels.
+    pub auto_labels: svc::Auto,
+    /// A review.
+    pub auto_review: bool,
     /// Where the code of reviewed merge requests is sent (host of the endpoint).
     pub endpoint: Option<String>,
     pub model: String,
 }
 
+/// What to change; absent: as it was.
 #[derive(Deserialize, ToSchema)]
 pub struct AiReviewSettingsBody {
-    pub enabled: bool,
+    pub enabled: Option<bool>,
+    /// By itself when a merge request is ready: a title and a description.
+    pub auto_describe: Option<svc::Auto>,
+    /// Labels.
+    pub auto_labels: Option<svc::Auto>,
+    /// A review.
+    pub auto_review: Option<bool>,
 }
 
 async fn settings_of(state: &AppState, project_id: i64) -> ApiResult<AiReviewSettings> {
     let c = svc::config(state).await.map_err(ApiError::Internal)?;
-    let enabled = forgust_db::ai_review::get(&state.db, project_id).await?.is_some_and(|s| s.enabled);
-    Ok(AiReviewSettings { available: svc::usable(&c), enabled, endpoint: svc::endpoint_host(&c), model: c.model })
+    let s = forgust_db::ai_review::get(&state.db, project_id).await?;
+    let auto = |stored: Option<&String>| stored.map_or(svc::Auto::Off, |a| svc::Auto::stored(a));
+    Ok(AiReviewSettings {
+        available: svc::usable(&c),
+        enabled: s.as_ref().is_some_and(|s| s.enabled),
+        auto_describe: auto(s.as_ref().map(|s| &s.auto_describe)),
+        auto_labels: auto(s.as_ref().map(|s| &s.auto_labels)),
+        auto_review: s.as_ref().is_some_and(|s| s.auto_review),
+        endpoint: svc::endpoint_host(&c),
+        model: c.model,
+    })
 }
 
 /// AI review of the project's merge requests (Maintainers).
@@ -53,7 +75,7 @@ pub async fn get(
     Ok(Json(settings_of(&state, p.id).await?))
 }
 
-/// Turn AI review on or off for the project.
+/// Turn AI review on or off for the project, and choose what it does by itself.
 #[utoipa::path(put, path = "/api/v1/projects/{id}/ai_review", request_body = AiReviewSettingsBody, responses((status = 200, body = AiReviewSettings)), tag = "ai_review")]
 pub async fn set(
     State(state): State<AppState>,
@@ -62,7 +84,8 @@ pub async fn set(
     Json(body): Json<AiReviewSettingsBody>,
 ) -> ApiResult<Json<AiReviewSettings>> {
     let p = project_for(&state, &principal, &id, ProjectAction::Admin).await?;
-    svc::configure(&state, &principal, &p, body.enabled).await?;
+    let change = svc::Change { enabled: body.enabled, describe: body.auto_describe, labels: body.auto_labels, review: body.auto_review };
+    svc::configure(&state, &principal, &p, change).await?;
     Ok(Json(settings_of(&state, p.id).await?))
 }
 
@@ -106,7 +129,21 @@ pub struct AiDescription {
     pub finished_at: Option<DateTime<Utc>>,
 }
 
+/// `/labels`' latest suggestion.
 #[derive(Serialize, ToSchema)]
+pub struct AiLabels {
+    /// pending, posted, outdated or failed
+    pub state: String,
+    /// Those the merge request did not have.
+    pub labels: Vec<String>,
+    pub applied: bool,
+    /// The viewer may apply them (can push).
+    pub can_apply: bool,
+    /// The comment they are posted in (Apply goes under it); none when none fits.
+    pub note_id: Option<i64>,
+}
+
+#[derive(Default, Serialize, ToSchema)]
 pub struct AiReviewStatus {
     /// AI review is on for the project (and the instance).
     pub available: bool,
@@ -118,81 +155,102 @@ pub struct AiReviewStatus {
     pub latest: Option<AiReviewRun>,
     /// The latest suggested description.
     pub describe: Option<AiDescription>,
-    /// The command the AI is at on this merge request (review, describe or
-    /// ask): one at a time.
+    /// The latest suggested labels.
+    pub labels: Option<AiLabels>,
+    /// The command the AI is at on this merge request (review, describe,
+    /// labels or ask): one at a time.
     pub working_on: Option<String>,
 }
 
 async fn status_of(state: &AppState, principal: &crate::auth::Principal, p: &Project, mr: &MergeRequest) -> ApiResult<AiReviewStatus> {
     // a project that never turned it on has no reviews: the usual answer, cheap
     let Some(settings) = forgust_db::ai_review::get(&state.db, p.id).await? else {
-        return Ok(AiReviewStatus { available: false, can_request: false, endpoint: None, latest: None, describe: None, working_on: None });
+        return Ok(AiReviewStatus::default());
     };
     use forgust_db::ai_review as runs;
     use svc::report::Command;
     // what does not depend on the rest, at once
-    let (c, pusher, head, review, describe, working_on) = tokio::try_join!(
+    let (c, pusher, head, review, describe, labels, working_on) = tokio::try_join!(
         async { svc::config(state).await.map_err(ApiError::Internal) },
         // where the code goes and why a run failed are for who can push
         crate::auth::authz::asking(can_project(state, principal, ProjectAction::Push, p)),
         async { Ok(forgust_db::merge_requests::latest_diff(&state.db, mr.id).await?.map(|d| d.head_sha)) },
         async { Ok(runs::latest(&state.db, mr.id, Command::Review.name()).await?) },
         async { Ok(runs::latest(&state.db, mr.id, Command::Describe.name()).await?) },
+        async { Ok(runs::latest(&state.db, mr.id, Command::Labels.name()).await?) },
         async { Ok(runs::going(&state.db, mr.id).await?) },
     )?;
     let on = svc::usable(&c) && settings.enabled;
     let open = mr.state == "opened" && !p.archived();
     let can_request = on && open && pusher;
     let current = |r: &runs::Run| head.as_deref() == Some(r.head_sha.as_str());
-    let latest = match review {
-        Some(r) => {
-            let (pl, shown) = shown_state(state, &r).await?;
-            let incremental = runs::is_incremental(&state.db, mr.id, r.pipeline_id, &r.base_sha).await?;
-            Some(AiReviewRun {
-                incremental,
-                pipeline_iid: pl.as_ref().map_or(0, |pl| pl.iid),
-                pipeline_status: pl.map_or_else(String::new, |pl| pl.status),
-                current: current(&r),
-                state: shown,
-                base_sha: r.base_sha,
-                head_sha: r.head_sha,
-                comments_posted: r.comments_posted,
-                comments_dropped: r.comments_dropped,
-                error: r.error.filter(|_| pusher),
-                created_at: r.created_at,
-                finished_at: r.finished_at,
-            })
-        }
-        None => None,
+    let latest = async {
+        ApiResult::Ok(match review {
+            Some(r) => {
+                let (pl, shown) = shown_state(state, &r).await?;
+                let incremental = runs::is_incremental(&state.db, mr.id, r.pipeline_id, &r.base_sha).await?;
+                Some(AiReviewRun {
+                    incremental,
+                    pipeline_iid: pl.as_ref().map_or(0, |pl| pl.iid),
+                    pipeline_status: pl.map_or_else(String::new, |pl| pl.status),
+                    current: current(&r),
+                    state: shown,
+                    base_sha: r.base_sha,
+                    head_sha: r.head_sha,
+                    comments_posted: r.comments_posted,
+                    comments_dropped: r.comments_dropped,
+                    error: r.error.filter(|_| pusher),
+                    created_at: r.created_at,
+                    finished_at: r.finished_at,
+                })
+            }
+            None => None,
+        })
     };
-    let describe = match describe {
-        Some(r) => {
-            let (_, shown) = shown_state(state, &r).await?;
-            let applied = r.applied_at.is_some();
-            let can_apply = r.state == "posted"
-                && !applied
-                && open
-                && crate::auth::authz::asking(crate::services::mr::may_edit(state, principal, p, mr)).await.is_ok();
-            Some(AiDescription {
-                can_apply,
-                note_id: r.suggestion_note_id,
-                state: shown,
-                current: current(&r),
-                title: r.suggested_title,
-                description: r.suggested_description,
-                applied,
-                error: r.error.filter(|_| pusher),
-                finished_at: r.finished_at,
-            })
-        }
-        None => None,
+    let describe = async {
+        ApiResult::Ok(match describe {
+            Some(r) => {
+                let (_, shown) = shown_state(state, &r).await?;
+                let applied = r.applied_at.is_some();
+                let can_apply = r.state == "posted"
+                    && !applied
+                    && open
+                    && crate::auth::authz::asking(crate::services::mr::may_edit(state, principal, p, mr)).await.is_ok();
+                Some(AiDescription {
+                    can_apply,
+                    note_id: r.suggestion_note_id,
+                    state: shown,
+                    current: current(&r),
+                    title: r.suggested_title,
+                    description: r.suggested_description,
+                    applied,
+                    error: r.error.filter(|_| pusher),
+                    finished_at: r.finished_at,
+                })
+            }
+            None => None,
+        })
     };
+    let labels = async {
+        ApiResult::Ok(match labels {
+            Some(r) => {
+                let (_, shown) = shown_state(state, &r).await?;
+                let applied = r.applied_at.is_some();
+                let labels = r.suggested_labels.unwrap_or_default();
+                let can_apply = r.state == "posted" && !applied && !labels.is_empty() && open && pusher;
+                Some(AiLabels { can_apply, note_id: r.suggestion_note_id, state: shown, labels, applied })
+            }
+            None => None,
+        })
+    };
+    let (latest, describe, labels) = tokio::try_join!(latest, describe, labels)?;
     Ok(AiReviewStatus {
         available: on,
         can_request,
         endpoint: (on && pusher).then(|| svc::endpoint_host(&c)).flatten(),
         latest,
         describe,
+        labels,
         working_on,
     })
 }
@@ -226,7 +284,7 @@ pub async fn mr_request(
 ) -> ApiResult<Json<AiReviewStatus>> {
     let p = project_for(&state, &principal, &id, ProjectAction::ReadCode).await?;
     let mr = forgust_db::merge_requests::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
-    svc::request(&state, &principal, &p, &mr, svc::Ask::Review, None).await?;
+    svc::request(&state, &principal, &p, &mr, svc::Ask::Review, svc::From::Request).await?;
     Ok(Json(status_of(&state, &principal, &p, &mr).await?))
 }
 
@@ -242,6 +300,19 @@ pub async fn mr_apply_description(
     let mr = forgust_db::merge_requests::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
     svc::apply_description(&state, &principal, &p, &mr).await?;
     let mr = forgust_db::merge_requests::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
+    Ok(Json(status_of(&state, &principal, &p, &mr).await?))
+}
+
+/// Add the latest AI-suggested labels (`/labels`) to the merge request's (who can push).
+#[utoipa::path(post, path = "/api/v1/projects/{id}/merge_requests/{iid}/ai_review/labels", responses((status = 200, body = AiReviewStatus)), tag = "ai_review")]
+pub async fn mr_apply_labels(
+    State(state): State<AppState>,
+    SignedIn(_, principal): SignedIn,
+    Path((id, iid)): Path<(String, i64)>,
+) -> ApiResult<Json<AiReviewStatus>> {
+    let p = project_for(&state, &principal, &id, ProjectAction::ReadCode).await?;
+    let mr = forgust_db::merge_requests::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
+    svc::apply_labels(&state, &principal, &p, &mr).await?;
     Ok(Json(status_of(&state, &principal, &p, &mr).await?))
 }
 

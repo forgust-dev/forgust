@@ -27,11 +27,12 @@ pub enum Kind {
     /// AI commands (ADR-0032): run by the AI review job, where it is on.
     Review,
     Describe,
+    Labels,
     Ask,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 19] = [
+    pub const ALL: [Kind; 20] = [
         Kind::Assign,
         Kind::Unassign,
         Kind::Label,
@@ -50,6 +51,7 @@ impl Kind {
         Kind::Revert,
         Kind::Review,
         Kind::Describe,
+        Kind::Labels,
         Kind::Ask,
     ];
 
@@ -73,6 +75,7 @@ impl Kind {
             Kind::Revert => "revert",
             Kind::Review => "review",
             Kind::Describe => "describe",
+            Kind::Labels => "labels",
             Kind::Ask => "ask",
         }
     }
@@ -116,6 +119,7 @@ impl Kind {
             Kind::Revert => "Undo it once merged, in another merge request",
             Kind::Review => "AI review of the changes, in line comments",
             Kind::Describe => "AI-suggested title and description, to apply",
+            Kind::Labels => "AI-suggested labels, to apply",
             Kind::Ask => "Ask the AI a question about the changes",
         }
     }
@@ -128,7 +132,7 @@ impl Kind {
 
     /// Runs the AI review job: offered only where AI review is on.
     pub fn ai(self) -> bool {
-        matches!(self, Kind::Review | Kind::Describe | Kind::Ask)
+        matches!(self, Kind::Review | Kind::Describe | Kind::Labels | Kind::Ask)
     }
 
     /// A command of a project whose AI review is on (`ai`) or off.

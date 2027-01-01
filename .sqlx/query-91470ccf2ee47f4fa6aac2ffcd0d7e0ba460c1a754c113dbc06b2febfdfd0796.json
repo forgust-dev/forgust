@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH added AS (\n             INSERT INTO merge_request_labels (merge_request_id, label_id)\n             SELECT $2, id FROM labels WHERE project_id = $1 AND name = ANY($3) ON CONFLICT DO NOTHING RETURNING label_id)\n         SELECT l.name FROM added a JOIN labels l ON l.id = a.label_id ORDER BY lower(l.name)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "labels",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "91470ccf2ee47f4fa6aac2ffcd0d7e0ba460c1a754c113dbc06b2febfdfd0796"
+}

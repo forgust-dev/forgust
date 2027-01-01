@@ -437,7 +437,16 @@
     "sends_model": "Una revisión envía los cambios, el título y la descripción de la merge request a <endpoint/> (modelo <model/>).",
     "sends_instance": "Una revisión envía los cambios, el título y la descripción de la merge request al endpoint del modelo de la instancia.",
     "sends_instance_model": "Una revisión envía los cambios, el título y la descripción de la merge request al endpoint del modelo de la instancia (modelo <model/>).",
-    "config": "Un archivo <code>.forgust/ai.toml</code> en la rama de destino define las instrucciones y el idioma del proyecto para <code>/review</code>, <code>/describe</code> y <code>/ask</code>."
+    "config": "Un archivo <code>.forgust/ai.toml</code> en la rama de destino define las instrucciones y el idioma del proyecto para <code>/review</code>, <code>/describe</code>, <code>/labels</code> y <code>/ask</code>.",
+    "auto": {
+      "legend": "Por sí sola, al abrir una merge request",
+      "describe": "Sugerir un título y una descripción",
+      "apply_describe": "Aplicarlos sin preguntar: debajo del texto del autor",
+      "labels": "Sugerir etiquetas",
+      "apply_labels": "Aplicarlas sin preguntar",
+      "review": "Revisar los cambios",
+      "about": "Una sola vez por merge request; un borrador espera a estar listo. Lo que no se aplica queda en un comentario, para que una persona lo aplique."
+    }
   },
   "metrics": {
     "description": "Las estadísticas de este proyecto en /metrics de la instancia, como indicadores (gauges) etiquetados con su ruta: tiempos de respuesta, revisión y fusión, trabajo abierto, pipelines, cobertura y contribuidores de los últimos 30 días.",

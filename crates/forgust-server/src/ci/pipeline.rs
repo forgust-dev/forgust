@@ -302,6 +302,7 @@ fn unit_secs(u: &str) -> Option<i64> {
 pub(crate) async fn status_changed(state: &AppState, pipeline: &forgust_db::ci::Pipeline, status: &str) {
     crate::services::renovate::on_pipeline_finished(state, pipeline, status).await;
     crate::services::sbom::on_pipeline_finished(state, pipeline, status).await;
+    crate::services::ai_review::on_pipeline_finished(state, pipeline, status).await;
     state.events.publish(Event::Pipeline { project_id: pipeline.project_id, pipeline_id: pipeline.id, status: status.to_string() });
     crate::ci::hooks::pipeline(state, pipeline.project_id, pipeline.id).await;
     crate::ci::on_pipeline_status(state, pipeline).await;

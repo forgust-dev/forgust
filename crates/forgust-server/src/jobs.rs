@@ -920,6 +920,33 @@ impl TaskHandler for ReadAiReview {
     }
 }
 
+/// Start the AI runs a project has done by themselves. One at a time: they
+/// share the instance's places.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct StartAiReviews {}
+
+impl StartAiReviews {
+    pub fn request(self) -> JobRequest {
+        JobRequest {
+            task: Self::IDENTIFIER,
+            job_key: Some(Self::IDENTIFIER.into()),
+            payload: serde_json::to_value(&self).unwrap_or_default(),
+            queue: Some(Self::IDENTIFIER.into()),
+            max_attempts: Some(3),
+        }
+    }
+}
+
+impl TaskHandler for StartAiReviews {
+    const IDENTIFIER: &'static str = "start_ai_reviews";
+
+    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
+        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
+        crate::services::ai_review::start_queued(state).await.map_err(|e| format!("{e:#}"))?;
+        Ok::<(), String>(())
+    }
+}
+
 /// Map a commit for the Smart View (`map` is its row of `smart_view_maps`). One at a time on
 /// the instance: each takes a process of its own, its CPU and its memory.
 #[derive(Debug, Serialize, Deserialize)]
@@ -1249,6 +1276,7 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<MeasureRepositories>()
         .define_job::<ReadSecurityReports>()
         .define_job::<ReadAiReview>()
+        .define_job::<StartAiReviews>()
         .define_job::<MapCommit>()
         .define_job::<ResolveSecurityFindings>()
         .define_job::<MergeTrainPipeline>()

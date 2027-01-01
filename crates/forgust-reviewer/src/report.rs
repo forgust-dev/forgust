@@ -29,6 +29,8 @@ pub enum Command {
     Describe,
     /// `answer`, to `FORGUST_AI_QUESTION`.
     Ask,
+    /// `labels`, of those in `FORGUST_AI_LABELS`.
+    Labels,
 }
 
 impl Command {
@@ -37,11 +39,12 @@ impl Command {
             Command::Review => "review",
             Command::Describe => "describe",
             Command::Ask => "ask",
+            Command::Labels => "labels",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Command> {
-        [Command::Review, Command::Describe, Command::Ask].into_iter().find(|c| c.name() == name)
+        [Command::Review, Command::Describe, Command::Ask, Command::Labels].into_iter().find(|c| c.name() == name)
     }
 }
 
@@ -65,6 +68,9 @@ pub struct Report {
     /// `ask`: the answer (Markdown).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
+    /// `labels`: the names of those that fit, of the project's (none may).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<String>>,
     /// The review could not be made (the endpoint failed, nothing usable came back).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -108,6 +114,14 @@ pub struct Suggestion {
 pub struct Description {
     pub title: String,
     pub body: String,
+}
+
+/// A label of the project's the model may choose (`FORGUST_AI_LABELS`, a JSON list).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LabelChoice {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

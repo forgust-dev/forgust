@@ -273,6 +273,10 @@
     "closes": "Cierra",
     "closes_hint": "Se cierra cuando se fusiona esta merge request"
   },
+  "ai_labels": {
+    "applied": "Etiquetas aplicadas",
+    "apply": "Aplicar etiquetas"
+  },
   "describe": {
     "applied": "Descripción aplicada",
     "title": "¿Aplicar la descripción sugerida?",

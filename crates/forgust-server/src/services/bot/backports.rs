@@ -334,6 +334,7 @@ async fn one(
                 squash: false,
                 stack_on: None,
                 remove_source_branch: true,
+                generated: true,
             };
             mr::create(state, &principal, p, req).await?
         }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,\n                error, created_at, finished_at, command, question, note_id, internal, suggested_title, suggested_description, suggestion_note_id, applied_at\n           FROM ai_review_runs WHERE pipeline_id = $1",
+  "query": "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,\n                error, created_at, finished_at, command, question, note_id, internal, suggested_title, suggested_description, suggested_labels, automatic, suggestion_note_id, applied_at\n           FROM ai_review_runs WHERE merge_request_id = $1 AND command = $2 ORDER BY created_at DESC, pipeline_id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -192,6 +192,28 @@
       },
       {
         "ordinal": 17,
+        "name": "suggested_labels",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "suggested_labels"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "automatic",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "automatic"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
         "name": "suggestion_note_id",
         "type_info": "Int8",
         "origin": {
@@ -202,7 +224,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 20,
         "name": "applied_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -215,7 +237,8 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int8",
+        "Text"
       ]
     },
     "nullable": [
@@ -237,8 +260,10 @@
       true,
       true,
       true,
+      false,
+      true,
       true
     ]
   },
-  "hash": "b45b525c54c6f3c5c6d10b1e1bde78a6b99211422eacf9ddac047b8a9dcda6fd"
+  "hash": "df51438a34e33304c6beb2c1ef769efdba2c3a87453e568f1dc1a6ba4c4c8416"
 }

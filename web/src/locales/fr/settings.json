@@ -195,7 +195,16 @@
     "sends_model": "Une relecture envoie les modifications, le titre et la description de la merge request à <endpoint/> (modèle <model/>).",
     "sends_instance": "Une relecture envoie les modifications, le titre et la description de la merge request au service de modèle de l’instance.",
     "sends_instance_model": "Une relecture envoie les modifications, le titre et la description de la merge request au service de modèle de l’instance (modèle <model/>).",
-    "config": "Un fichier <code>.forgust/ai.toml</code> sur la branche cible définit les instructions et la langue du projet pour <code>/review</code>, <code>/describe</code> et <code>/ask</code>."
+    "config": "Un fichier <code>.forgust/ai.toml</code> sur la branche cible définit les instructions et la langue du projet pour <code>/review</code>, <code>/describe</code>, <code>/labels</code> et <code>/ask</code>.",
+    "auto": {
+      "legend": "D’elle-même, à l’ouverture d’une merge request",
+      "describe": "Suggérer un titre et une description",
+      "apply_describe": "Les appliquer sans demander : sous le texte de l’auteur",
+      "labels": "Suggérer des labels",
+      "apply_labels": "Les appliquer sans demander",
+      "review": "Relire les modifications",
+      "about": "Une seule fois par merge request ; un brouillon attend d’être prêt. Ce qui n’est pas appliqué est un commentaire, qu’une personne peut appliquer."
+    }
   },
   "general": {
     "visibility_owner": "Seul un propriétaire change qui voit le projet.",

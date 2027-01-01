@@ -53,6 +53,9 @@ pub const DESCRIBE: Shape = Shape {
     last_key: "",
 };
 
+/// Labels (pr-agent's `pr_generate_labels.py`).
+pub const LABELS: Shape = Shape { keys: &["labels:"], first_key: "labels", last_key: "labels" };
+
 /// Deeper than this and an answer is not read: loading and converting recurse.
 const MAX_DEPTH: usize = 32;
 

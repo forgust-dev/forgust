@@ -324,6 +324,24 @@ pub async fn update_details(
     Ok(())
 }
 
+/// Another title and description for an open merge request, if they are still
+/// `was` (title, description): what someone wrote meanwhile is not lost.
+pub async fn replace_text(e: impl PgExecutor<'_>, id: i64, was: (&str, &str), title: &str, description: &str) -> Result<bool> {
+    Ok(sqlx::query!(
+        "UPDATE merge_requests SET title = $4, description = $5, updated_at = now()
+          WHERE id = $1 AND state = 'opened' AND title = $2 AND description = $3",
+        id,
+        was.0,
+        was.1,
+        title,
+        description
+    )
+    .execute(e)
+    .await?
+    .rows_affected()
+        > 0)
+}
+
 pub async fn set_state(e: impl PgExecutor<'_>, id: i64, state: &str) -> Result<()> {
     sqlx::query!(
         "UPDATE merge_requests SET state = $2, closed_at = CASE WHEN $2 = 'closed' THEN now() ELSE NULL END, updated_at = now(),

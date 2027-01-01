@@ -666,6 +666,7 @@ impl Ctx<'_> {
                 | Kind::Revert
                 | Kind::Review
                 | Kind::Describe
+                | Kind::Labels
                 | Kind::Ask,
                 _,
             ) => {
@@ -713,17 +714,19 @@ impl Ctx<'_> {
         let (state, principal, p) = (self.state, self.principal, self.p);
         match c.kind {
             // the AI's: who may push
-            Kind::Review | Kind::Describe | Kind::Ask => {
+            Kind::Review | Kind::Describe | Kind::Labels | Kind::Ask => {
                 let ask = match c.kind {
                     Kind::Review => super::ai_review::Ask::Review,
                     Kind::Describe => super::ai_review::Ask::Describe,
+                    Kind::Labels => super::ai_review::Ask::Labels,
                     _ => match c.args.first() {
                         Some(q) => super::ai_review::Ask::Question(q),
                         None => return refused("write the question after it: `/ask Why does this change …?`"),
                     },
                 };
-                let asked_in = self.note_id.map(|note_id| super::ai_review::AskedIn { note_id, internal: self.internal });
-                super::ai_review::request(state, principal, p, m, ask, asked_in).await?;
+                use super::ai_review::{AskedIn, From};
+                let from = self.note_id.map_or(From::Request, |note_id| From::Comment(AskedIn { note_id, internal: self.internal }));
+                super::ai_review::request(state, principal, p, m, ask, from).await?;
             }
             Kind::Rebase => {
                 super::mr::rebase_source(state, principal, p, m).await?;
