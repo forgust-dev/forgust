@@ -8,9 +8,11 @@ on:
 permissions:
   contents: read
 
-# a new push to a pull request cancels its previous run; runs on main all finish
+# a new push to a pull request cancels its previous run; runs on main all finish,
+# each commit in a group of its own (in a shared one, GitHub keeps a single run
+# waiting and a newer push cancels it)
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
