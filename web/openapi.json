@@ -10560,7 +10560,7 @@
         "tags": [
           "projects"
         ],
-        "summary": "Resolve a URL path to a project, group or user namespace (used by the web app\nfor GitLab-shaped URLs). Old paths report where they moved.",
+        "summary": "Resolve a URL path to a project, group or user namespace (used by the web app\nfor GitLab-shaped URLs). Old paths report where they moved. What a page of a\nproject asks next, the project and where its ref ends, can come with it.",
         "operationId": "resolve_path",
         "parameters": [
           {
@@ -10568,6 +10568,24 @@
             "in": "query",
             "description": "A URL path: group/project, a group or a username.",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "detail",
+            "in": "query",
+            "description": "With the project itself, when the path is a project's.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "description": "A ref of the project, and a path in it: `main/src/lib.rs`.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -31115,6 +31133,17 @@
           "redirected"
         ],
         "properties": {
+          "code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RefResolved",
+                "description": "What `code` names in it, as `/repository/resolve` has it: left out when there is no such ref, or\nwhen its code may not be read."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "full_path": {
             "type": "string"
           },
@@ -31125,6 +31154,17 @@
           "kind": {
             "type": "string",
             "description": "`project`, `group` or `user`"
+          },
+          "project": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDetail",
+                "description": "A project itself, as `/projects/{id}` has it: with `detail`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "redirected": {
             "type": "boolean"

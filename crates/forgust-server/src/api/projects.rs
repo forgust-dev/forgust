@@ -141,12 +141,17 @@ pub async fn project_state(
 #[utoipa::path(get, path = "/api/v1/projects/{id}", responses((status = 200, body = ProjectDetail)), tag = "projects")]
 pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Path<String>) -> ApiResult<Json<ProjectDetail>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Read).await?;
-    let role = project_role(&state, &p, &proj).await?;
+    Ok(Json(detail(&state, &p, &proj).await?))
+}
+
+/// A project as `p`, who may read it, sees it.
+pub(super) async fn detail(state: &AppState, p: &Principal, proj: &forgust_db::projects::Project) -> ApiResult<ProjectDetail> {
+    let role = project_role(state, p, proj).await?;
     let ancestors = forgust_db::namespaces::find_many(&state.db, &proj.traversal_ids).await?;
     let empty = state.storage.is_empty(proj.id).await.unwrap_or(true);
     let pull_mirror = if role.can_read_code { forgust_db::project_mirrors::pulled_from(&state.db, proj.id).await? } else { None };
-    let registry = crate::registry::address(&state, &proj.full_path);
-    let packages = crate::packages::addresses(&state, &proj.id.to_string(), &proj.full_path);
+    let registry = crate::registry::address(state, &proj.full_path);
+    let packages = crate::packages::addresses(state, &proj.id.to_string(), &proj.full_path);
     let mut registry_parts = Vec::new();
     if role.can_read_code && registry.is_some() {
         registry_parts = forgust_db::registry::parts(&state.db, proj.id).await?;
@@ -155,7 +160,7 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
     if role.can_pull_packages && packages.is_some() && forgust_db::packages::any(&state.db, proj.id, forgust_db::packages::PYPI).await? {
         package_formats.push(forgust_db::packages::PYPI);
     }
-    Ok(Json(ProjectDetail {
+    Ok(ProjectDetail {
         access_level: forgust_db::access::name(if role.bypass { 0 } else { role.level }).into(),
         can_read_code: role.can_read_code,
         can_push: role.can_push,
@@ -180,8 +185,8 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
         package_formats,
         registry,
         packages,
-        project: ProjectDto::with_stars(&state.db, &proj, &state.cfg).await?,
-    }))
+        project: ProjectDto::with_stars(&state.db, proj, &state.cfg).await?,
+    })
 }
 
 #[derive(Serialize, ToSchema)]

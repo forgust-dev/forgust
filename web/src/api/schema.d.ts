@@ -5917,7 +5917,8 @@ export interface paths {
         };
         /**
          * Resolve a URL path to a project, group or user namespace (used by the web app
-         *     for GitLab-shaped URLs). Old paths report where they moved.
+         *     for GitLab-shaped URLs). Old paths report where they moved. What a page of a
+         *     project asks next, the project and where its ref ends, can come with it.
          */
         get: operations["resolve_path"];
         put?: never;
@@ -13631,11 +13632,13 @@ export interface components {
             resolved: boolean;
         };
         Resolved: {
+            code?: components["schemas"]["RefResolved"] | null;
             full_path: string;
             /** Format: int64 */
             id: number;
             /** @description `project`, `group` or `user` */
             kind: string;
+            project?: components["schemas"]["ProjectDetail"] | null;
             redirected: boolean;
         };
         RetryBody: {
@@ -24103,6 +24106,10 @@ export interface operations {
             query: {
                 /** @description A URL path: group/project, a group or a username. */
                 path: string;
+                /** @description With the project itself, when the path is a project's. */
+                detail?: boolean;
+                /** @description A ref of the project, and a path in it: `main/src/lib.rs`. */
+                code?: string;
             };
             header?: never;
             path?: never;

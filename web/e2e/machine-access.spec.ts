@@ -580,9 +580,12 @@ test("a group gives access to all its projects; a person's own space has no bots
 test("without registries, nothing about images and packages", async ({ page }) => {
   const { web, remove } = await freshProject(page, "machine-code", { "README.md": "# Code\n" });
   try {
-    await page.route(/\/api\/v1\/projects\/[^/?]+$/, async (route) => {
+    // the project by itself, and as it comes with its address
+    await page.route(/\/api\/v1\/(projects\/[^/?]+$|resolve\?)/, async (route) => {
       const response = await route.fetch();
-      await route.fulfill({ response, json: { ...(await response.json()), registry: null, packages: null } });
+      const json = await response.json();
+      const none = { registry: null, packages: null };
+      await route.fulfill({ response, json: "kind" in json ? { ...json, project: json.project && { ...json.project, ...none } } : { ...json, ...none } });
     });
     // a link kept from when there was one ticks nothing
     await page.goto(`${web}/-/settings/machine_access?give=pull_images`);

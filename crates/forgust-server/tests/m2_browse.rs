@@ -30,6 +30,23 @@ async fn browse_tree_blob_history(pool: sqlx::PgPool) {
     let r = c.ok_get(&format!("{base}/resolve?path=feature/x/src/main.rs")).await;
     assert_eq!(r["ref"], "feature/x");
     assert_eq!(r["path"], "src/main.rs");
+    // the same with the address of its project, and the project: all a page needs to know where it is
+    let at = c.ok_get("/api/v1/resolve?path=acme/platform/api&detail=true&code=feature/x/src/main.rs").await;
+    assert_eq!(at["code"], r);
+    assert_eq!(at["project"], c.ok_get(&format!("/api/v1/projects/{p}")).await);
+    // asked for alone, the address is as it was; no such ref is not an error of the address
+    let at = c.ok_get("/api/v1/resolve?path=acme/platform/api").await;
+    assert_eq!(at, json!({ "kind": "project", "id": p, "full_path": "acme/platform/api", "redirected": false }));
+    let at = c.ok_get("/api/v1/resolve?path=acme/platform/api&code=nowhere/src").await;
+    assert!(at["id"] == p && at.get("code").is_none());
+    // a guest reads the project, not its code: no word of its refs; someone else, nothing
+    let guest = srv.user("gus", false).await;
+    let address = "/api/v1/resolve?path=acme/platform/api&detail=true&code=main/src";
+    assert_eq!(guest.get(address).await.0, 404);
+    c.ok_post(&format!("/api/v1/projects/{p}/members"), json!({ "username": "gus", "access_level": "guest" })).await;
+    let at = guest.ok_get(address).await;
+    assert_eq!(at["project"]["can_read_code"], false);
+    assert!(at.get("code").is_none(), "{at}");
 
     // tree: directories first, last commit for the directory
     let t = c.ok_get(&format!("{base}/tree?ref=feature/x")).await;

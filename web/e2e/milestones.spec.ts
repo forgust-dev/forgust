@@ -178,7 +178,9 @@ test("a milestone's page: what is left, what is done, and who has what is left",
     await page.route(noCode, async (route) => {
       const answer = await route.fetch();
       const body = await answer.json();
-      await route.fulfill({ response: answer, json: { ...body, can_read_code: false } });
+      // the project by itself, and as it comes with its address
+      const json = "kind" in body ? { ...body, project: body.project && { ...body.project, can_read_code: false } } : { ...body, can_read_code: false };
+      await route.fulfill({ response: answer, json });
     });
     await page.reload();
     await expect(left.locator(".item")).toHaveText([/Total|Search|Gift/, /Total|Search|Gift/, /Total|Search|Gift/, "1 merge request, which your role does not show"]);

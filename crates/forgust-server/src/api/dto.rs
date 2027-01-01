@@ -17,6 +17,13 @@ pub struct Resolved {
     pub id: i64,
     pub full_path: String,
     pub redirected: bool,
+    /// A project itself, as `/projects/{id}` has it: with `detail`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<Box<ProjectDetail>>,
+    /// What `code` names in it, as `/repository/resolve` has it: left out when there is no such ref, or
+    /// when its code may not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<super::repo::RefResolved>,
 }
 
 #[derive(Serialize, ToSchema)]
