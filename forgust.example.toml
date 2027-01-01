@@ -262,6 +262,7 @@ max_comments = 10         # line comments one review may post
 # The reviewer's own options, given to the job as AI_REVIEW_<NAME> (see its README):
 # [ai_review.options]      # shown in the job's variables: no secrets
 # CONTEXT_TOKENS = "32768"  # the model's context: the changes are fitted into it
+# MAX_REQUESTS = "1"       # requests a large review or description may take, when it does not fit in one
 # EXTRA_BODY = '{"chat_template_kwargs": {"enable_thinking": false}}'   # added to each request
 # TEMPERATURE = "0.2"     # pr-agent's; unset: the endpoint's default
 # REQUEST_TIMEOUT_SECS = "600"  # per request to the model

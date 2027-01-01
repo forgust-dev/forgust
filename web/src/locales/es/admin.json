@@ -591,7 +591,7 @@
     "image": "Imagen del revisor",
     "image_hint": "Vacío: la publicada con este servidor, que sigue cada actualización. O una imagen propia que ejecute forgust-review con el mismo contrato",
     "options": "Opciones del revisor",
-    "options_hint": "Una NOMBRE=valor por línea, pasada al job como AI_REVIEW_NOMBRE y visible en sus variables: sin secretos. Por ejemplo CONTEXT_TOKENS (el contexto del modelo, en tokens) o TEMPERATURE; el <a>README del revisor</a> las enumera.",
+    "options_hint": "Una NOMBRE=valor por línea, pasada al job como AI_REVIEW_NOMBRE y visible en sus variables: sin secretos. Por ejemplo CONTEXT_TOKENS (el contexto del modelo, en tokens) o MAX_REQUESTS (las solicitudes que puede usar una merge request grande); el <a>README del revisor</a> las enumera.",
     "secrets": "Opciones secretas",
     "secrets_set": "Definidas: {{names}}. Lo que escribas las reemplaza todas.",
     "secrets_hint": "Como las opciones, enmascaradas en el job: una segunda clave, credenciales de la nube",

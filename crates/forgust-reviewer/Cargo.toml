@@ -22,7 +22,7 @@ job = [
     "dep:saphyr",
     "dep:saphyr-parser",
     "dep:async-trait",
-    "dep:tokio",
+    "dep:tokio", "dep:futures",
     "dep:reqwest",
 ]
 
@@ -41,6 +41,7 @@ toml = { version = "1", optional = true }
 minijinja = { version = "3", default-features = false, features = ["builtins", "std_collections"], optional = true }
 async-trait = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
+futures = { workspace = true, optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"], optional = true }
 # the model answers in YAML
 saphyr = { version = "0.4.1", optional = true }

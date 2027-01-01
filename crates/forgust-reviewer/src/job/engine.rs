@@ -9,12 +9,13 @@ use serde_json::{Value, json};
 
 use super::convert;
 use super::diff::{Changed, Unread};
-use super::patch::{self, Style};
-use super::prompt::{self, About};
+use super::merge;
+use super::patch::{self, Fitted, Part, Style, joined};
+use super::prompt::{self, About, Prompt};
 use super::provider::Provider;
 use super::settings::Settings;
 use super::yaml;
-use crate::report::{Command, LabelChoice};
+use crate::report::{Command, LabelChoice, Skipped};
 
 /// The model's context when the administrator did not say.
 pub const DEFAULT_CONTEXT_TOKENS: u32 = 32_768;
@@ -48,11 +49,11 @@ pub struct Request {
     pub max_findings: usize,
 }
 
-/// pr-agent's JSON output, and the files that did not fit in the model's context.
+/// pr-agent's JSON output, and the files the model did not read after all.
 #[derive(Debug)]
 pub struct Answer {
     pub json: Value,
-    pub left_out: Vec<String>,
+    pub left_out: Vec<Skipped>,
     /// Without the hunks that only delete lines.
     pub trimmed: bool,
 }
@@ -67,17 +68,21 @@ pub struct Model {
     pub provider: Box<dyn Provider>,
     /// Its context, in tokens: the changes are fitted into it.
     pub context_tokens: u32,
+    /// The requests a review or a description may take when they do not fit in
+    /// one, a description's title and summary not counted.
+    pub max_requests: usize,
 }
 
 impl Engine for Model {
     fn run(&self, request: &Request) -> anyhow::Result<Answer> {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().context("starting the job's runtime")?;
-        runtime.block_on(ask(&*self.provider, request, self.context_tokens))
+        runtime.block_on(ask(&*self.provider, request, self.context_tokens, self.max_requests))
     }
 }
 
-/// Ask `provider` for `request`, with the changes fitted in `context_tokens`.
-pub async fn ask(provider: &dyn Provider, request: &Request, context_tokens: u32) -> anyhow::Result<Answer> {
+/// Ask `provider` for `request`, with the changes fitted in `context_tokens`:
+/// in one request, or in `max_requests` at most.
+pub async fn ask(provider: &dyn Provider, request: &Request, context_tokens: u32, max_requests: usize) -> anyhow::Result<Answer> {
     let date = prompt::today();
     let about = About {
         title: &request.title,
@@ -90,29 +95,85 @@ pub async fn ask(provider: &dyn Provider, request: &Request, context_tokens: u32
         files: request.files.len(),
         date: &date,
     };
+    let command = request.command;
     // the room left for the changes, besides the prompt and the answer
-    let bare = prompt::render(request.command, &about, "")?;
+    let bare = prompt::render(command, &about, "")?;
     let context = context_tokens as usize;
     let reserve = (context / 8).max(1500);
-    let room = context.saturating_sub(reserve) * CHARS_PER_TOKEN;
-    let style = if request.command == Command::Review { Style::Numbered } else { Style::Plain };
-    let fitted = patch::fit(&request.files, &request.unread, style, room.saturating_sub(bare.system.len() + bare.user.len()));
-    if fitted.left_out.len() == request.files.len() {
+    let room = (context.saturating_sub(reserve) * CHARS_PER_TOKEN).saturating_sub(bare.system.len() + bare.user.len());
+    let style = if command == Command::Review { Style::Numbered } else { Style::Plain };
+    // one answer, or one list of labels, is not made of several
+    let max_parts = if matches!(command, Command::Review | Command::Describe) { max_requests.max(1) } else { 1 };
+    let Fitted { parts, others, left_out, trimmed } = patch::fit(&request.files, &request.unread, style, room, max_parts);
+    if parts.is_empty() {
         bail!("no changed file fits in the model's context of {context_tokens} tokens (the reviewer option CONTEXT_TOKENS)");
     }
-    if !fitted.left_out.is_empty() {
-        eprintln!("left out, past the model's context: {}", fitted.left_out.join(", "));
+    if !left_out.is_empty() {
+        eprintln!("left out, past the model's context: {}", left_out.join(", "));
     }
-    let p = prompt::render(request.command, &about, &fitted.diff)?;
-    eprintln!(
-        "asking the model: {} files, about {} tokens",
-        request.files.len() - fitted.left_out.len(),
-        (p.system.len() + p.user.len()) / CHARS_PER_TOKEN
-    );
+    let mut left_out = skipped(&left_out, "past what the model could read");
+    let all = |p: &Part| joined([p.diff.as_str(), others.as_str()]);
+    let json = match (command, parts.as_slice()) {
+        (_, [part]) => answer(provider, &prompt::render(command, &about, &all(part))?, part.files.len(), |a| read(command, a)).await?,
+        (Command::Review, _) => {
+            let prompts = parts.iter().map(|p| prompt::render(command, &about, &all(p))).collect::<anyhow::Result<Vec<_>>>()?;
+            merge::review(&each(provider, &parts, &prompts, |_, a| read(command, a), &mut left_out).await?)
+        }
+        // pr-agent's large pull requests: the files, then the rest from what was said of them
+        _ => {
+            let prompts = parts.iter().map(|p| prompt::describe_files(&about, &p.diff)).collect::<anyhow::Result<Vec<_>>>()?;
+            let of = |p: &Part, a: &str| merge::files(&Value::Object(yaml::load(a, yaml::DESCRIBE)?), &p.files);
+            let files = each(provider, &parts, &prompts, of, &mut left_out).await?.concat();
+            let said = merge::walkthrough(&files, room.saturating_sub(others.len() + 2));
+            let p = prompt::describe_headers(&about, &joined([said.trim_end(), others.as_str()]))?;
+            let mut json = answer(provider, &p, files.len(), |a| read(command, a)).await?;
+            json["pr_files"] = Value::Array(files);
+            json
+        }
+    };
+    Ok(Answer { json, left_out, trimmed })
+}
+
+fn skipped(paths: &[String], reason: &str) -> Vec<Skipped> {
+    paths.iter().map(|path| Skipped { path: path.clone(), reason: reason.into() }).collect()
+}
+
+/// What was answered on each part, all asked at once. The files of one that
+/// failed are left out; when all did, that is the error.
+async fn each<T>(
+    provider: &dyn Provider,
+    parts: &[Part],
+    prompts: &[Prompt],
+    read: impl Fn(&Part, &str) -> Option<T>,
+    left_out: &mut Vec<Skipped>,
+) -> anyhow::Result<Vec<T>> {
+    let read = &read;
+    let asked = parts.iter().zip(prompts).map(|(part, p)| answer(provider, p, part.files.len(), move |a| read(part, a)));
+    let (mut answers, mut error) = (Vec::new(), None);
+    for (part, a) in parts.iter().zip(futures::future::join_all(asked).await) {
+        match a {
+            Ok(a) => answers.push(a),
+            Err(e) => {
+                eprintln!("a request failed, its {} files are left out: {e:#}", part.files.len());
+                left_out.extend(skipped(&part.files, "its request to the model failed"));
+                error.get_or_insert(e);
+            }
+        }
+    }
+    match error {
+        Some(e) if answers.is_empty() => Err(e),
+        _ => Ok(answers),
+    }
+}
+
+/// The answer to one prompt on `files` files, asked for once more when it
+/// cannot be read.
+async fn answer<T>(provider: &dyn Provider, p: &Prompt, files: usize, read: impl Fn(&str) -> Option<T>) -> anyhow::Result<T> {
+    eprintln!("asking the model: {files} files, about {} tokens", (p.system.len() + p.user.len()) / CHARS_PER_TOKEN);
     for attempt in 1..=ATTEMPTS {
         let answer = provider.complete(&p.system, &p.user).await?;
-        if let Some(json) = read(request.command, &answer) {
-            return Ok(Answer { json, left_out: fitted.left_out, trimmed: fitted.trimmed });
+        if let Some(read) = read(&answer) {
+            return Ok(read);
         }
         eprintln!("the model's answer could not be read, it starts with:\n{}", prompt::clip(&answer, 500));
         if attempt < ATTEMPTS {
@@ -187,7 +248,7 @@ mod tests {
     }
 
     fn run(provider: &Scripted, r: &Request, context: u32) -> anyhow::Result<Answer> {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(ask(provider, r, context))
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(ask(provider, r, context, 1))
     }
 
     const REVIEW: &str = "```yaml\nreview:\n  estimated_effort_to_review_[1-5]: 2\n  relevant_tests: |\n    No\n  key_issues_to_review:\n    - relevant_file: |\n        shop/paging.py\n      issue_header: |\n        Off by one\n      issue_content: |\n        Page 1 skips the first page.\n      start_line: 5\n      end_line: 5\n      existing_code: |\n        start = number * size\n      improved_code: |\n        start = (number - 1) * size\n  security_concerns: |\n    No\n```";
@@ -271,7 +332,7 @@ mod tests {
         let mut r = request(Command::Review);
         r.files.splice(0..0, diff::filter(&big).files);
         let p = Scripted::new(vec![Ok(REVIEW.into())]);
-        assert_eq!(run(&p, &r, 8192).unwrap().left_out, ["big.py"]);
+        assert_eq!(run(&p, &r, 8192).unwrap().left_out, skipped(&["big.py".into()], "past what the model could read"));
         let (system, user) = p.asked.lock().unwrap()[0].clone();
         assert!(user.contains("Additional modified files (insufficient token budget to process):\nbig.py\n"), "{user}");
         assert!(system.len() + user.len() < 8192 * CHARS_PER_TOKEN);
@@ -279,6 +340,94 @@ mod tests {
         let p = Scripted::new(vec![]);
         let e = run(&p, &r, 2000).unwrap_err();
         assert!(e.to_string().starts_with("no changed file fits in the model's context of 2000 tokens"), "{e}");
+    }
+
+    /// Three files, of which two fit in a request of 8192 tokens.
+    fn large(command: Command) -> Request {
+        let file = |name: &str| {
+            let lines = format!("+x = 1  # a line of {name}\n").repeat(250);
+            diff::filter(&format!("diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1 +1,251 @@\n a\n{lines}")).files
+        };
+        Request { files: ["a.py", "b.py", "c.py"].into_iter().flat_map(file).collect(), ..request(command) }
+    }
+
+    fn run_in(provider: &Scripted, r: &Request, max_requests: usize) -> anyhow::Result<Answer> {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(ask(provider, r, 8192, max_requests))
+    }
+
+    fn finding(path: &str) -> String {
+        format!(
+            "review:\n  relevant_tests: No\n  key_issues_to_review:\n  - relevant_file: {path}\n    issue_header: Bug\n    issue_content: In {path}\n    start_line: 1\n    end_line: 1\n"
+        )
+    }
+
+    #[test]
+    fn a_large_review_in_several_requests() {
+        let r = large(Command::Review);
+        // one request unless more are allowed
+        let p = Scripted::new(vec![Ok(finding("a.py"))]);
+        let one = run_in(&p, &r, 1).unwrap();
+        assert!(!one.left_out.is_empty() && p.asked.lock().unwrap().len() == 1);
+
+        let p = Scripted::new(vec![Ok(finding("a.py")), Ok(finding("c.py")), Ok(finding("c.py"))]);
+        let a = run_in(&p, &r, 3).unwrap();
+        assert!(a.left_out.is_empty(), "{:?}", a.left_out);
+        let asked = p.asked.lock().unwrap();
+        assert!(asked.len() > 1 && asked.iter().all(|(s, u)| s.len() + u.len() < 8192 * CHARS_PER_TOKEN));
+        for f in ["a.py", "b.py", "c.py"] {
+            assert_eq!(asked.iter().filter(|(_, u)| u.contains(&format!("## File: '{f}'"))).count(), 1, "{f} is shown once");
+        }
+        let found: Vec<&str> =
+            a.json["review"]["key_issues_to_review"].as_array().unwrap().iter().map(|i| i["relevant_file"].as_str().unwrap()).collect();
+        assert_eq!(found, ["a.py", "c.py"]);
+    }
+
+    #[test]
+    fn a_request_that_failed_leaves_its_files_out() {
+        let r = large(Command::Review);
+        let parts = {
+            let p = Scripted::new((0..3).map(|_| Ok(finding("a.py"))).collect());
+            run_in(&p, &r, 3).unwrap();
+            p.asked.lock().unwrap().len()
+        };
+        let fails = || Err(anyhow::anyhow!("the endpoint answered 429"));
+        let p = Scripted::new(std::iter::once(Ok(finding("a.py"))).chain((1..parts).map(|_| fails())).collect());
+        let a = run_in(&p, &r, 3).unwrap();
+        assert!(a.left_out.iter().any(|s| s.path == "c.py" && s.reason == "its request to the model failed"), "{:?}", a.left_out);
+        assert_eq!(a.json["review"]["key_issues_to_review"].as_array().unwrap().len(), 1);
+        // all of them: no review
+        let p = Scripted::new((0..parts).map(|_| fails()).collect());
+        assert_eq!(run_in(&p, &r, 3).unwrap_err().to_string(), "the endpoint answered 429");
+    }
+
+    #[test]
+    fn a_large_description_from_what_is_said_of_its_files() {
+        let r = large(Command::Describe);
+        let files = "pr_files:\n- filename: a.py\n  changes_title: Lines in a\n- filename: b.py\n  changes_title: Lines in b\n- filename: c.py\n  changes_title: Lines in c\n";
+        let asks = {
+            let p = Scripted::new((0..3).map(|_| Ok(files.into())).chain([Ok("no".into()), Ok("no".into())]).collect());
+            assert!(run_in(&p, &r, 3).is_err(), "the title and the summary cannot be read");
+            p.asked.lock().unwrap().iter().filter(|(s, _)| s.contains("PRFilesWalkthrough")).count()
+        };
+        assert!(asks > 1);
+        let headers = "type:\n- Enhancement\ndescription: |\n  - Add lines\ntitle: Add lines\n";
+        let p = Scripted::new((0..asks).map(|_| Ok(files.into())).chain([Ok(headers.into())]).collect());
+        let a = run_in(&p, &r, 3).unwrap();
+        assert!(a.left_out.is_empty());
+        let (system, user) = p.asked.lock().unwrap().last().unwrap().clone();
+        assert!(
+            system.contains("PRDescriptionHeaders")
+                && user.contains("- filename: b.py\n  changes_title: Lines in b")
+                && !user.contains("# a line of"),
+            "{user}"
+        );
+        let d = convert::describe(&a.json).unwrap();
+        assert_eq!(d.title, "Add lines");
+        assert!(
+            d.body.ends_with("- `a.py`: Lines in a\n- `b.py`: Lines in b\n- `c.py`: Lines in c"),
+            "each once, of the part that has it: {}",
+            d.body
+        );
     }
 
     #[test]
@@ -305,7 +454,11 @@ mod tests {
             temperature: None,
             extra_body: json!({ "thinking_token_budget": 4000 }).as_object().cloned().unwrap(),
         };
-        let m = Model { provider: Box::new(OpenAiCompatible::new(&base, "qwen", None, None, options).unwrap()), context_tokens: 32_768 };
+        let m = Model {
+            provider: Box::new(OpenAiCompatible::new(&base, "qwen", None, None, options).unwrap()),
+            max_requests: 1,
+            context_tokens: 32_768,
+        };
         let r = Request { question: Some("Right?".into()), ..request(Command::Ask) };
         assert_eq!(m.run(&r).unwrap().json, json!({ "answer": "Yes." }));
     }

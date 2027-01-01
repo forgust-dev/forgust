@@ -21,7 +21,7 @@ pub struct Converted {
 }
 
 /// A string field of pr-agent's, trimmed (its YAML leaves a final newline).
-fn text(v: &Value, key: &str) -> String {
+pub(super) fn text(v: &Value, key: &str) -> String {
     match &v[key] {
         Value::String(s) => s.trim().to_string(),
         Value::Number(n) => n.to_string(),
@@ -40,7 +40,7 @@ fn line(v: &Value, key: &str) -> Option<u32> {
 }
 
 /// A path as the model wrote it, without what it adds around one.
-fn path_of(raw: &str) -> String {
+pub(super) fn path_of(raw: &str) -> String {
     raw.trim().trim_matches('`').trim_start_matches("./").to_string()
 }
 
@@ -170,13 +170,22 @@ fn summary(r: &Value, comments: &[Comment]) -> String {
         let yes = tests.to_ascii_lowercase().starts_with("yes");
         parts.push(format!("**Tests:** {}", if yes { "the changes include tests" } else { "no relevant tests" }));
     }
-    let security = text(r, "security_concerns");
-    // "No", "No.", "None": not "Nonce reuse: ..."
-    let first = security.split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default().to_ascii_lowercase();
-    if !security.is_empty() && !matches!(first.as_str(), "no" | "none") && !told(&security, comments) {
-        parts.push(format!("**Security concerns:** {security}"));
+    // several requests', each its own
+    let security: Vec<&str> = match &r["security_concerns"] {
+        Value::Array(l) => l.iter().filter_map(Value::as_str).collect(),
+        v => v.as_str().into_iter().collect(),
+    };
+    let security: Vec<&str> = security.into_iter().map(str::trim).filter(|c| !says_no(c) && !told(c, comments)).collect();
+    if !security.is_empty() {
+        parts.push(format!("**Security concerns:** {}", security.join("\n\n")));
     }
     parts.join("\n\n")
+}
+
+/// "No", "No.", "None", or nothing: not "Nonce reuse: ..."
+pub(super) fn says_no(answer: &str) -> bool {
+    let first = answer.split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default().to_ascii_lowercase();
+    answer.trim().is_empty() || matches!(first.as_str(), "no" | "none")
 }
 
 /// The concern is a comment's already: pr-agent names it first (`SQL

@@ -13,6 +13,8 @@ use crate::report::{Command, LabelChoice};
 
 const REVIEW: &str = include_str!("../../prompts/pr_reviewer_prompts.toml");
 const DESCRIBE: &str = include_str!("../../prompts/pr_description_prompts.toml");
+const DESCRIBE_FILES: &str = include_str!("../../prompts/pr_description_only_files_prompts.toml");
+const DESCRIBE_HEADERS: &str = include_str!("../../prompts/pr_description_only_description_prompts.toml");
 const ASK: &str = include_str!("../../prompts/pr_questions_prompts.toml");
 const LABELS: &str = include_str!("../../prompts/pr_custom_labels.toml");
 const FRAGMENTS: &str = include_str!("../../prompts/prompt_fragments.toml");
@@ -53,8 +55,23 @@ pub fn render(command: Command, about: &About<'_>, diff: &str) -> anyhow::Result
         Command::Ask => (ASK, "pr_questions_prompt"),
         Command::Labels => (LABELS, "pr_custom_labels_prompt"),
     };
+    rendered(file, section, variables(command, about, diff)?)
+}
+
+/// The prompt that has one part of the changes described, file by file.
+pub fn describe_files(about: &About<'_>, diff: &str) -> anyhow::Result<Prompt> {
+    rendered(DESCRIBE_FILES, "pr_description_only_files_prompts", variables(Command::Describe, about, diff)?)
+}
+
+/// The prompt that has the title and the summary written from what was said
+/// of the files.
+pub fn describe_headers(about: &About<'_>, files: &str) -> anyhow::Result<Prompt> {
+    rendered(DESCRIBE_HEADERS, "pr_description_only_description_prompts", variables(Command::Describe, about, files)?)
+}
+
+fn rendered(file: &str, section: &str, vars: BTreeMap<&'static str, Value>) -> anyhow::Result<Prompt> {
     let (system, user) = templates(file, section)?;
-    let vars = Value::from(variables(command, about, diff)?);
+    let vars = Value::from(vars);
     let env = environment(false);
     let render = |name: &str, source: &str| env.render_str(source, &vars).with_context(|| format!("rendering pr-agent's {section}.{name}"));
     Ok(Prompt { system: render("system", &system)?, user: render("user", &user)? })

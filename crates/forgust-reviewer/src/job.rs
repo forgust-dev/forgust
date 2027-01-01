@@ -5,6 +5,7 @@
 pub mod convert;
 pub mod diff;
 pub mod engine;
+pub mod merge;
 pub mod patch;
 pub mod prompt;
 pub mod provider;
@@ -82,8 +83,7 @@ fn review_into(job: &Job, engine: &dyn Engine, report: &mut Report) -> anyhow::R
     report.trimmed = trimmed;
     report.left_out += left_out.len() as u32;
     report.read = Some(paths.len().saturating_sub(left_out.len()) as u32);
-    let reason = "past what the model could read";
-    report.skipped.extend(left_out.into_iter().map(|path| report::Skipped { path, reason: reason.into() }));
+    report.skipped.extend(left_out);
     match job.command {
         Command::Review => {
             let c = convert::review(&json, &paths, |p| diff::git_show(&job.dir, &job.head_sha, p, MAX_FILE_BYTES));
@@ -148,6 +148,7 @@ const KNOWN: &[&str] = &[
     "CA_FILE",
     "MAX_COMMENTS",
     "CONTEXT_TOKENS",
+    "MAX_REQUESTS",
     "REQUEST_TIMEOUT_SECS",
     "TEMPERATURE",
     "EXTRA_BODY",
@@ -206,7 +207,8 @@ fn from_env() -> anyhow::Result<(Job, engine::Model)> {
         other => bail!("unknown AI_REVIEW_PROVIDER `{other}` (this version knows: openai)"),
     };
     let context_tokens = option("CONTEXT_TOKENS")?.unwrap_or(engine::DEFAULT_CONTEXT_TOKENS);
-    Ok((job, engine::Model { provider, context_tokens }))
+    let max_requests = option("MAX_REQUESTS")?.unwrap_or(1).clamp(1, 32);
+    Ok((job, engine::Model { provider, context_tokens, max_requests }))
 }
 
 /// Run the job: write the report in the current directory, and exit non-zero

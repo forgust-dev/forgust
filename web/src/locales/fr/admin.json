@@ -565,7 +565,7 @@
     "image": "Image du relecteur",
     "image_hint": "Vide : celle publiée avec ce serveur, qui suit chaque mise à niveau. Ou votre propre image, qui exécute forgust-review avec le même contrat",
     "options": "Options du relecteur",
-    "options_hint": "Une option NOM=valeur par ligne, transmise au job sous la forme AI_REVIEW_NOM et visible dans ses variables : pas de secrets. Par exemple CONTEXT_TOKENS (le contexte du modèle, en tokens) ou TEMPERATURE ; le <a>README du relecteur</a> les liste.",
+    "options_hint": "Une option NOM=valeur par ligne, transmise au job sous la forme AI_REVIEW_NOM et visible dans ses variables : pas de secrets. Par exemple CONTEXT_TOKENS (le contexte du modèle, en tokens) ou MAX_REQUESTS (les requêtes que peut prendre une grosse merge request) ; le <a>README du relecteur</a> les liste.",
     "secrets": "Options secrètes",
     "secrets_set": "Définies : {{names}}. Toute saisie les remplace toutes.",
     "secrets_hint": "Comme les options, masquées dans le job : une seconde clé, des identifiants cloud",
