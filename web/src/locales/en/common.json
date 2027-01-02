@@ -9,21 +9,21 @@
   "dismiss": "Dismiss",
   "undo": "Undo",
   "just_now": "just now",
+  "date_time": "{{day}}, {{time}}",
   "not_found": {
     "title": "Not found",
     "text": "This page does not exist, or you do not have access to it."
   },
-  "date_time": "{{day}}, {{time}}",
   "weekday_time": "{{day}}, {{time}}",
   "day_time": "{{day}} {{time}}",
   "back_to_home": "Back to Home",
   "page_failed": "This page could not be shown",
+  "page_not_loaded": "It could not be loaded. Check your connection, then reload the page.",
   "visibility": {
     "private": "Private",
     "internal": "Internal",
     "public": "Public"
   },
-  "page_not_loaded": "It could not be loaded. Check your connection, then reload the page.",
   "unreachable": "The server could not be reached. Check your connection.",
   "state": {
     "opened": "Open",
@@ -58,9 +58,9 @@
     "cancel": "Cancel",
     "save": "Save",
     "edit": "Edit",
-    "assign": "Assign",
     "delete": "Delete",
-    "choose": "Choose"
+    "choose": "Choose",
+    "assign": "Assign"
   },
   "copy": {
     "copy": "Copy",
@@ -75,9 +75,6 @@
     "command": "Copy the command for {{name}}"
   },
   "outline": "Outline",
-  "see_lines_one": "See the line",
-  "see_lines_many": "See all {{count}} lines",
-  "see_lines_other": "See all {{count}} lines",
   "bad_diagram": "Not a valid diagram: {{error}}",
   "editor": {
     "write": "Write",
@@ -111,6 +108,9 @@
     "left": "Move left",
     "right": "Move right"
   },
+  "see_lines_one": "See the line",
+  "see_lines_many": "See all {{count}} lines",
+  "see_lines_other": "See all {{count}} lines",
   "date": {
     "previous_month": "Previous month",
     "next_month": "Next month",
@@ -238,10 +238,10 @@
     "visible": "made the issue visible to everyone",
     "approved": "approved",
     "unapproved": "revoked approval",
-    "mentioned_mr": "mentioned in merge request {{ref}}",
     "requested_changes": "requested changes",
-    "mentioned_issue": "mentioned in issue {{ref}}",
+    "mentioned_mr": "mentioned in merge request {{ref}}",
     "merged": "merged into {{target}} ({{sha}})",
+    "mentioned_issue": "mentioned in issue {{ref}}",
     "suggestion": "applied a suggestion to {{path}} ({{sha}})",
     "auto": "set auto-merge: it merges when every check passes",
     "auto_off": "canceled auto-merge",
@@ -290,10 +290,10 @@
     "forced_one": "force-pushed {{count}} commit",
     "forced_many": "force-pushed {{count}} commits",
     "forced_other": "force-pushed {{count}} commits",
-    "backport_asked": "asked for a backport to {{target}} once this is merged",
     "branch_updated": "updated the branch",
-    "commits_pushed_one": "{{count}} commit was pushed",
+    "backport_asked": "asked for a backport to {{target}} once this is merged",
     "backport_off": "canceled the backport to {{target}}",
+    "commits_pushed_one": "{{count}} commit was pushed",
     "backport_opened": "opened {{ref}}, the backport to {{target}}",
     "commits_pushed_many": "{{count}} commits were pushed",
     "commits_pushed_other": "{{count}} commits were pushed",
@@ -301,13 +301,12 @@
     "commits_forced_many": "{{count}} commits were force-pushed",
     "commits_forced_other": "{{count}} commits were force-pushed",
     "branch_was_updated": "The branch was updated",
-    "ai_description": "wrote the description ({{model}})",
-    "ai_title": "wrote the title and the description ({{model}}): the title was {{was}}",
     "new_target": "changed the target branch to {{target}}",
-    "revert_opened": "opened {{ref}}, which reverts this"
+    "revert_opened": "opened {{ref}}, which reverts this",
+    "ai_description": "wrote the description ({{model}})",
+    "ai_title": "wrote the title and the description ({{model}}): the title was {{was}}"
   },
   "and": "{{list}} and {{last}}",
-  "or": "{{a}} or {{b}}",
   "source": {
     "push": "push",
     "web": "run manually",
@@ -352,7 +351,6 @@
   "reach": {
     "not_yet": "not yet",
     "rolled_back": "rolled back {{when}}",
-    "to_start": "waits to be deployed",
     "queued": "queued",
     "deploying": "deploying",
     "failed": "deployment failed",
@@ -368,24 +366,18 @@
     "in_some_other": "in {{count, number}} of them",
     "in": "In <names/>",
     "in_since": "In <names/> since {{when}}",
-    "since": "Since {{when}}",
     "in_not_yet": "In <names/>, not in <left/> yet",
     "in_not_others": "In <names/>, not in the others yet",
     "in_no_longer": "In <names/>, no longer in <left/> since {{when}}",
     "nowhere_yet": "Not in <left/> yet",
-    "not_others": "Not in the others yet",
     "no_longer": "No longer in <left/> since {{when}}",
     "released": "Released in <release>{{tag}}</release>",
-    "merged_into": "Merged into {{branch}}",
     "not_released": "Not released yet",
-    "production": "production"
-  },
-  "step": {
-    "done": "Done:",
-    "now": "Your turn:",
-    "run": "Waited for:",
-    "bad": "Problem:",
-    "todo": "Not done yet:"
+    "production": "production",
+    "to_start": "waits to be deployed",
+    "since": "Since {{when}}",
+    "not_others": "Not in the others yet",
+    "merged_into": "Merged into {{branch}}"
   },
   "charts": {
     "empty": "Nothing in this period",
@@ -404,6 +396,7 @@
     "queue_many": "{{count, number}} jobs · half within {{p50}}, 95% within {{p95}}",
     "queue_other": "{{count, number}} jobs · half within {{p50}}, 95% within {{p95}}"
   },
+  "or": "{{a}} or {{b}}",
   "signature": {
     "verified": "Verified",
     "unverified": "Unverified",
@@ -500,24 +493,19 @@
     "maintainer": "maintainer",
     "owner": "owner"
   },
+  "step": {
+    "done": "Done:",
+    "now": "Your turn:",
+    "run": "Waited for:",
+    "bad": "Problem:",
+    "todo": "Not done yet:"
+  },
   "changes": {
     "breaking": "Breaking",
     "breaking_tip": "What uses it has to change",
     "breaking_n_one": "{{count, number}} breaking",
     "breaking_n_many": "{{count, number}} breaking",
     "breaking_n_other": "{{count, number}} breaking",
-    "commits_one": "{{count, number}} commit",
-    "commits_many": "{{count, number}} commits",
-    "commits_other": "{{count, number}} commits",
-    "commits_breaking_one": "{{count, number}} commit, {{breaking}}",
-    "commits_breaking_many": "{{count, number}} commits, {{breaking}}",
-    "commits_breaking_other": "{{count, number}} commits, {{breaking}}",
-    "since_one": "{{count, number}} commit since {{ref}}",
-    "since_many": "{{count, number}} commits since {{ref}}",
-    "since_other": "{{count, number}} commits since {{ref}}",
-    "since_breaking_one": "{{count, number}} commit since {{ref}}, {{breaking}}",
-    "since_breaking_many": "{{count, number}} commits since {{ref}}, {{breaking}}",
-    "since_breaking_other": "{{count, number}} commits since {{ref}}, {{breaking}}",
     "updates_one": "{{count, number}} dependency update",
     "updates_many": "{{count, number}} dependency updates",
     "updates_other": "{{count, number}} dependency updates",
@@ -532,7 +520,19 @@
     "see_all_other": "And more: see all {{count, number}} commits",
     "see_all_since_one": "And more: see the commit since {{ref}}",
     "see_all_since_many": "And more: see all {{count, number}} commits since {{ref}}",
-    "see_all_since_other": "And more: see all {{count, number}} commits since {{ref}}"
+    "see_all_since_other": "And more: see all {{count, number}} commits since {{ref}}",
+    "commits_one": "{{count, number}} commit",
+    "commits_many": "{{count, number}} commits",
+    "commits_other": "{{count, number}} commits",
+    "commits_breaking_one": "{{count, number}} commit, {{breaking}}",
+    "commits_breaking_many": "{{count, number}} commits, {{breaking}}",
+    "commits_breaking_other": "{{count, number}} commits, {{breaking}}",
+    "since_one": "{{count, number}} commit since {{ref}}",
+    "since_many": "{{count, number}} commits since {{ref}}",
+    "since_other": "{{count, number}} commits since {{ref}}",
+    "since_breaking_one": "{{count, number}} commit since {{ref}}, {{breaking}}",
+    "since_breaking_many": "{{count, number}} commits since {{ref}}, {{breaking}}",
+    "since_breaking_other": "{{count, number}} commits since {{ref}}, {{breaking}}"
   },
   "reason": {
     "draft": "It is a draft",

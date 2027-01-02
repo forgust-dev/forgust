@@ -26,8 +26,8 @@
     "secret_signs": "Signe chaque envoi : {{header}}. Un secret généré ({{prefix}}…) le signe aussi selon Standard Webhooks.",
     "generate_secret": "Générer un secret",
     "off": "Désactivé : son secret a été perdu. Rien n’est envoyé tant qu’il n’en a pas un nouveau.",
-    "new_secret": "Définir un nouveau secret",
     "copy_secret": "Copiez ce secret chez le destinataire maintenant. Il ne sera plus affiché.",
+    "new_secret": "Définir un nouveau secret",
     "save_secret": "Enregistrer et activer",
     "added": "Webhook ajouté",
     "json_signed": "Le contenu JSON de l’événement, tel que GitLab l’envoie. Aussi signé avec les clés de ce serveur (HTTP Message Signatures), publiées à l’adresse {{keys}}.",
@@ -189,12 +189,6 @@
   },
   "ai_review": {
     "description": "Les personnes qui peuvent pousser demandent à un modèle de relire une merge request ; ses commentaires sont publiés par un bot du projet, qui n’approuve jamais.",
-    "unavailable": "Cette instance ne propose pas la relecture par IA.",
-    "enable": "Proposer la relecture par IA sur les merge requests",
-    "sends": "Une relecture envoie les modifications, le titre et la description de la merge request à <endpoint/>.",
-    "sends_model": "Une relecture envoie les modifications, le titre et la description de la merge request à <endpoint/> (modèle <model/>).",
-    "sends_instance": "Une relecture envoie les modifications, le titre et la description de la merge request au service de modèle de l’instance.",
-    "sends_instance_model": "Une relecture envoie les modifications, le titre et la description de la merge request au service de modèle de l’instance (modèle <model/>).",
     "config": "Un fichier <code>.forgust/ai.toml</code> sur la branche cible définit les instructions et la langue du projet pour <code>/review</code>, <code>/describe</code>, <code>/labels</code> et <code>/ask</code>.",
     "auto": {
       "legend": "D’elle-même, à l’ouverture d’une merge request",
@@ -204,7 +198,13 @@
       "apply_labels": "Les appliquer sans demander",
       "review": "Relire les modifications",
       "about": "Une seule fois par merge request ; un brouillon attend d’être prêt. Ce qui n’est pas appliqué est un commentaire, qu’une personne peut appliquer."
-    }
+    },
+    "unavailable": "Cette instance ne propose pas la relecture par IA.",
+    "enable": "Proposer la relecture par IA sur les merge requests",
+    "sends": "Une relecture envoie les modifications, le titre et la description de la merge request à <endpoint/>.",
+    "sends_model": "Une relecture envoie les modifications, le titre et la description de la merge request à <endpoint/> (modèle <model/>).",
+    "sends_instance": "Une relecture envoie les modifications, le titre et la description de la merge request au service de modèle de l’instance.",
+    "sends_instance_model": "Une relecture envoie les modifications, le titre et la description de la merge request au service de modèle de l’instance (modèle <model/>)."
   },
   "general": {
     "visibility_owner": "Seul un propriétaire change qui voit le projet.",
@@ -444,8 +444,8 @@
     "does": {
       "read_api": "Lit l’API",
       "api": "Lit et modifie par l’API",
-      "mcp": "Lit par MCP",
       "code_1": "Récupère le code",
+      "mcp": "Lit par MCP",
       "code_2": "Récupère et pousse le code",
       "code_3": "Récupère et pousse le code, branches protégées comprises",
       "images_1": "Récupère les images et les charts",
@@ -576,32 +576,32 @@
       "python_install": "Remplacez <code>PACKAGE</code> par le nom du paquet."
     },
     "replace_project": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe.",
-    "not_ssh": "pas avec une clé SSH",
     "replace_project_image": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe, en minuscules.",
-    "rotate": "Renouveler",
+    "not_ssh": "pas avec une clé SSH",
     "by_rule": "Selon leur règle",
+    "rotate": "Renouveler",
     "with": "Avec {{name}}",
     "rotate_name": "Renouveler {{name}}",
-    "settings_too": "Paramètres compris",
     "rotate_title": "Renouveler « {{name}} »",
+    "settings_too": "Paramètres compris",
     "rotate_it": "Créer le nouveau secret",
     "rotate_about": "L’accès garde son nom et ses droits, et reçoit un nouveau secret à placer sur la machine.",
     "name_hint": "La machine ou le service. Un accès chacun : vous pourrez en arrêter un sans les autres.",
-    "public_key": "La ligne de son fichier <code>.pub</code>.",
     "rotate_again": "Une machine utilise peut-être encore le secret d’avant, qui doit s’arrêter {{when}}. Si vous renouvelez à nouveau, il s’arrête tout de suite.",
+    "public_key": "La ligne de son fichier <code>.pub</code>.",
     "old_secret": "L’ancien secret",
     "old_secret_hint": "S’il a pu être divulgué, arrêtez-le maintenant.",
+    "overlaps": {
+      "24": "Fonctionne encore 24 heures",
+      "168": "Fonctionne encore 7 jours",
+      "0": "S’arrête maintenant"
+    },
     "term": {
       "days_one": "Dans {{count}} jour",
       "days_many": "Dans {{count}} de jours",
       "days_other": "Dans {{count}} jours",
       "date": "À une date",
       "never": "Jamais"
-    },
-    "overlaps": {
-      "24": "Fonctionne encore 24 heures",
-      "168": "Fonctionne encore 7 jours",
-      "0": "S’arrête maintenant"
     },
     "rotated": {
       "24": "L’ancien secret fonctionne encore 24 heures, ou moins s’il devait expirer avant.",
@@ -611,12 +611,12 @@
     "revoke_name": "Révoquer {{name}}",
     "copy_key": "Copiez cette clé privée maintenant. Elle ne sera plus affichée.",
     "revoke_title": "Révoquer l’accès « {{name}} » ?",
-    "revoke_body": "Ce qui l’utilise perd l’accès immédiatement.",
     "not_served": {
       "given": "Pas encore utilisé",
       "rotated": "Nouveau secret pas encore utilisé",
       "key": "Clé pas encore utilisée"
     },
+    "revoke_body": "Ce qui l’utilise perd l’accès immédiatement.",
     "revoke_access": "Révoquer l’accès",
     "served": {
       "given": "Utilisé {{when}}",

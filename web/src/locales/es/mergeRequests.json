@@ -1,9 +1,11 @@
 {
+  "title": "Merge requests",
   "ready": {
     "workflows_many": "{{count}} de workflows: {{status}}",
     "clash_one": "Fusionarla pone en conflicto a <mrs/>: ambas cambian <files/>",
     "clash_many": "Fusionarla pone en conflicto a <mrs/>: también cambian <files/>",
     "clash_other": "Fusionarla pone en conflicto a <mrs/>: también cambian <files/>",
+    "behind": "{{target}} tiene commits más recientes",
     "title": "Estado para la fusión",
     "pipeline_n": "Pipeline #{{iid}} {{status}}",
     "workflows_one": "{{count}} workflow: {{status}}",
@@ -22,7 +24,6 @@
     "threads_other": "{{count}} hilos abiertos",
     "threads_ok": "Todos los hilos resueltos",
     "no_conflicts": "Sin conflictos con {{target}}",
-    "behind": "{{target}} tiene commits más recientes",
     "rebase_hint": "Coloca los commits de esta merge request encima de {{target}}",
     "rebased": "Rebase hecho sobre {{target}}",
     "rebase": "Hacer rebase",
@@ -42,7 +43,6 @@
     "merged": "Fusionada en {{target}}",
     "merge_now": "Fusionar ahora, sin esperar al pipeline"
   },
-  "title": "Merge requests",
   "new": "Nueva merge request",
   "state": "Estado",
   "merged": "Fusionada",
@@ -71,15 +71,6 @@
     "in_since_many": "{{count, number}} de commits en {{name}} desde {{tag}}, publicada {{when}}.",
     "in_since_other": "{{count, number}} commits en {{name}} desde {{tag}}, publicada {{when}}.",
     "manual": "<where/>: <job>{{job}}</job> es un job manual, se ejecuta cuando alguien lo inicia.",
-    "dismiss": "Descartar",
-    "dismiss_title": "No recordármelo",
-    "until_release": "Hasta la próxima versión",
-    "for_good": "Nunca más en este proyecto",
-    "dismissed": "Recordatorio descartado",
-    "dismissed_back": "Solo para ti. La página Versiones permite recuperarlo.",
-    "run_title": "¿Ejecutar {{name}}?",
-    "run": "Ejecutar {{name}}",
-    "waiting": "Te espera",
     "deploy": "Desplegar {{version}} en {{env}}",
     "start": "Desplegar",
     "deploying": "Desplegando {{version}} en {{env}}",
@@ -103,10 +94,19 @@
     "brings_takes_one": "Esto sustituye {{others}} de {{env}} por este:",
     "brings_takes_many": "Esto sustituye {{others}} de {{env}} por estos {{count, number}}:",
     "brings_takes_other": "Esto sustituye {{others}} de {{env}} por estos {{count, number}}:",
+    "failed_title": "El despliegue de {{version}} en {{env}} falló",
+    "dismiss": "Descartar",
+    "dismiss_title": "No recordármelo",
+    "until_release": "Hasta la próxima versión",
+    "for_good": "Nunca más en este proyecto",
+    "dismissed": "Recordatorio descartado",
+    "dismissed_back": "Solo para ti. La página Versiones permite recuperarlo.",
+    "run_title": "¿Ejecutar {{name}}?",
+    "run": "Ejecutar {{name}}",
+    "waiting": "Te espera",
     "deploy_failed": "El despliegue falló",
     "failed": "Fallido",
     "failed_when": "Falló {{when}}",
-    "failed_title": "El despliegue de {{version}} en {{env}} falló",
     "failed_sub": "<where/>. Consulta su registro o vuelve a ejecutarlo.",
     "failed_why": "<where/>: {{why}}. Consulta su registro o vuelve a ejecutarlo.",
     "again": "Volver a ejecutar",
@@ -148,14 +148,6 @@
     "create": "Crear versión",
     "in": "En {{name}}"
   },
-  "end": {
-    "title": "Tu revisión",
-    "last_one": "Ese era su único archivo",
-    "last_many": "Ese era el último de sus {{count}} de archivos",
-    "last_other": "Ese era el último de sus {{count}} archivos",
-    "since": "Eso era todo lo que cambió desde la última",
-    "approved": "La aprobaste"
-  },
   "assignee": "Persona asignada",
   "assignees": "Personas asignadas",
   "reviewer": "Revisor",
@@ -169,8 +161,6 @@
   "files_many": "{{count, number}} de archivos",
   "files_other": "{{count, number}} archivos",
   "approved_by": "Aprobada por {{who}}",
-  "approved_by_you": "Aprobada por ti",
-  "approved_by_you_and": "Aprobada por ti y {{who}}",
   "ask": "Pedir una revisión a {{who}}",
   "asked": "Revisión solicitada",
   "tabs": {
@@ -186,10 +176,6 @@
     "any_milestone": "Cualquier hito",
     "no_milestone": "Sin hito",
     "search": "Filtrar por título o rama"
-  },
-  "auto": {
-    "canceled": "Fusión automática cancelada",
-    "set_done": "Fusión automática activada"
   },
   "composer": {
     "suggest_hint": "Propón un nuevo contenido para esta línea; quien pueda hacer push a la rama lo aplica con un clic",
@@ -273,18 +259,13 @@
     "closes": "Cierra",
     "closes_hint": "Se cierra cuando se fusiona esta merge request"
   },
-  "ai_labels": {
-    "applied": "Etiquetas aplicadas",
-    "suggested": "Etiquetas sugeridas: {{labels}}",
-    "apply": "Aplicar etiquetas"
-  },
   "describe": {
     "applied": "Descripción aplicada",
-    "suggested": "Título y descripción sugeridos: «{{title}}»",
     "title": "¿Aplicar la descripción sugerida?",
     "body": "El título pasa a ser «{{title}}» y la descripción de la IA sustituye a la actual. La sugerencia permanece en este comentario.",
     "action": "Aplicar",
-    "apply": "Aplicar descripción"
+    "apply": "Aplicar descripción",
+    "suggested": "Título y descripción sugeridos: «{{title}}»"
   },
   "request": {
     "title": "Solicitar cambios",
@@ -300,6 +281,20 @@
     "fast_forward": "Fast-forward",
     "rebase_first": "Primero haz rebase: {{target}} tiene commits nuevos",
     "delete_after": "Eliminar <code>{{branch}}</code> después"
+  },
+  "end": {
+    "title": "Tu revisión",
+    "last_one": "Ese era su único archivo",
+    "last_many": "Ese era el último de sus {{count}} de archivos",
+    "last_other": "Ese era el último de sus {{count}} archivos",
+    "since": "Eso era todo lo que cambió desde la última",
+    "approved": "La aprobaste"
+  },
+  "approved_by_you": "Aprobada por ti",
+  "approved_by_you_and": "Aprobada por ti y {{who}}",
+  "auto": {
+    "canceled": "Fusión automática cancelada",
+    "set_done": "Fusión automática activada"
   },
   "train": {
     "first": "Próxima en fusionarse: primera del merge train de <code>{{target}}</code>.",
@@ -371,6 +366,11 @@
   "and_more_one": "y {{count}} más",
   "and_more_many": "y {{count}} más",
   "and_more_other": "y {{count}} más",
+  "ai_labels": {
+    "applied": "Etiquetas aplicadas",
+    "suggested": "Etiquetas sugeridas: {{labels}}",
+    "apply": "Aplicar etiquetas"
+  },
   "versions": {
     "covered": "cubierta",
     "not_covered": "no cubierta",

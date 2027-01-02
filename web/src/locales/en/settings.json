@@ -32,8 +32,8 @@
     "added": "Webhook added",
     "json_signed": "The event's JSON payload, as GitLab sends it. Also signed with this server's own keys (HTTP Message Signatures), published at {{keys}}.",
     "json": "JSON payload (GitLab's shapes)",
-    "add": "Add a webhook",
     "check_hook_id": "A receiver that relies on this server's keys must also check {{header}}: every project here is signed with the same keys.",
+    "add": "Add a webhook",
     "new": "New webhook",
     "add_webhook": "Add webhook",
     "url": "URL",
@@ -188,14 +188,9 @@
     "reviewer_rules": "Rules under <code>[reviewers]</code> have it ask the code owners of the changed files, then people or groups in turn, when a merge request is ready."
   },
   "ai_review": {
+    "config": "A <code>.forgust/ai.toml</code> on the target branch sets the project's instructions and language for <code>/review</code>, <code>/describe</code>, <code>/labels</code> and <code>/ask</code>.",
     "description": "People who can push ask a model for a review of a merge request; its comments are posted by a bot of the project, which never approves.",
     "unavailable": "This instance does not offer AI review.",
-    "enable": "Offer AI review on merge requests",
-    "sends": "A review sends the merge request's changes, title and description to <endpoint/>.",
-    "sends_model": "A review sends the merge request's changes, title and description to <endpoint/> (model <model/>).",
-    "sends_instance": "A review sends the merge request's changes, title and description to the instance's model endpoint.",
-    "sends_instance_model": "A review sends the merge request's changes, title and description to the instance's model endpoint (model <model/>).",
-    "config": "A <code>.forgust/ai.toml</code> on the target branch sets the project's instructions and language for <code>/review</code>, <code>/describe</code>, <code>/labels</code> and <code>/ask</code>.",
     "auto": {
       "legend": "By itself, when a merge request is opened",
       "describe": "Suggest a title and a description",
@@ -204,7 +199,12 @@
       "apply_labels": "Apply them without asking",
       "review": "Review the changes",
       "about": "Once per merge request; a draft waits until it is ready. What is not applied is a comment, for a person to apply."
-    }
+    },
+    "enable": "Offer AI review on merge requests",
+    "sends": "A review sends the merge request's changes, title and description to <endpoint/>.",
+    "sends_model": "A review sends the merge request's changes, title and description to <endpoint/> (model <model/>).",
+    "sends_instance": "A review sends the merge request's changes, title and description to the instance's model endpoint.",
+    "sends_instance_model": "A review sends the merge request's changes, title and description to the instance's model endpoint (model <model/>)."
   },
   "general": {
     "visibility_owner": "Only an Owner changes who sees the project.",
@@ -454,8 +454,8 @@
       "project_1_settings": "Reads the whole project and its settings",
       "project_2": "Changes the whole project",
       "packages_1": "Installs packages",
-      "packages_2": "Installs and publishes packages",
       "project_3": "Changes the whole project and its settings",
+      "packages_2": "Installs and publishes packages",
       "projects_1": "Reads whole projects",
       "projects_1_settings": "Reads whole projects and their settings",
       "projects_2": "Changes whole projects",
@@ -579,8 +579,8 @@
     "replace_project": "Replace <code>PROJECT</code> with the project's path in the group.",
     "replace_project_image": "Replace <code>PROJECT</code> with the project's path in the group, in lower case.",
     "not_ssh": "not with an SSH key",
-    "by_rule": "Depends on their rule",
     "rotate": "Rotate",
+    "by_rule": "Depends on their rule",
     "rotate_name": "Rotate {{name}}",
     "with": "With {{name}}",
     "settings_too": "Settings included",
@@ -611,12 +611,12 @@
     "revoke_name": "Revoke {{name}}",
     "copy_key": "Copy this private key now. It will not be shown again.",
     "revoke_title": "Revoke the access “{{name}}”?",
-    "revoke_body": "Whatever uses it loses access at once.",
     "not_served": {
       "given": "Not used yet",
       "rotated": "New secret not used yet",
       "key": "Key not used yet"
     },
+    "revoke_body": "Whatever uses it loses access at once.",
     "revoke_access": "Revoke access",
     "served": {
       "given": "Used {{when}}",

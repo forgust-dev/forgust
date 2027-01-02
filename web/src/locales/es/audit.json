@@ -320,13 +320,13 @@
     "deploy_token_created": "<who/> creó el token de despliegue «{{name}}»<in> en <about/></in>",
     "deploy_token_revoked": "<who/> revocó un token de despliegue<in> en <about/></in>",
     "deploy_key_added": "<who/> añadió una clave de despliegue<push> que puede hacer push</push><in> en <about/></in>",
-    "deploy_key_removed": "<who/> quitó una clave de despliegue<in> en <about/></in>",
     "immutable_releases_enabled": "<who/> hizo inmutables las nuevas versiones<in> en <about/></in>",
-    "immutable_releases_disabled": "<who/> dejó de hacer inmutables las nuevas versiones<in> en <about/></in>",
+    "deploy_key_removed": "<who/> quitó una clave de despliegue<in> en <about/></in>",
     "branch_protected": {
       "protected": "<who/> protegió <ref>{{name}}</ref><in> en <about/></in>: {{rule}}",
       "changed": "<who/> cambió la regla de <ref>{{name}}</ref><in> en <about/></in>: {{rule}}"
     },
+    "immutable_releases_disabled": "<who/> dejó de hacer inmutables las nuevas versiones<in> en <about/></in>",
     "branch_unprotected": "<who/> quitó la regla de <ref>{{name}}</ref><in> en <about/></in>",
     "tag_protected": {
       "roles": "<who/> protegió los tags <ref>{{name}}</ref><in> en <about/></in>: creación a partir del rol {{role}}",
@@ -348,11 +348,11 @@
     "webhook_added": "<who/> añadió un webhook a {{url}}<in> en <about/></in>",
     "merged_branches_deleted_other": "<who/> eliminó {{count, number}} ramas fusionadas<in> en <about/></in>",
     "branch_created": "<who/> creó la rama <ref>{{branch}}</ref><in> en <about/></in>",
-    "branch_deleted": "<who/> eliminó la rama <ref>{{branch}}</ref><in> en <about/></in>",
     "change_reverted": {
       "commit": "<who/> revirtió el commit <code>{{sha}}</code> en <ref>{{branch}}</ref><via> con {{ref}}</via><in> en <about/></in>",
       "mr": "<who/> revirtió <mr/> en <ref>{{branch}}</ref><via> con {{ref}}</via><in> en <about/></in>"
     },
+    "branch_deleted": "<who/> eliminó la rama <ref>{{branch}}</ref><in> en <about/></in>",
     "tag_created": "<who/> creó el tag <ref>{{tag}}</ref><in> en <about/></in>",
     "tag_deleted": "<who/> eliminó el tag <ref>{{tag}}</ref><in> en <about/></in>",
     "change_cherry_picked": {
@@ -379,9 +379,9 @@
       "git": "<who/> clonó <about/> u obtuvo sus cambios por {{protocol}}"
     },
     "environment_stopped": "<who/> detuvo el entorno {{environment}}<in> en <about/></in>",
-    "deployed_again": "<who/> desplegó de nuevo <ref>{{version}}</ref> en {{environment}}<in> en <about/></in>",
     "registry_tag_deleted": "<who/> eliminó la imagen {{repository}}:{{tag}}<in> en <about/></in>",
     "registry_repository_deleted": "<who/> eliminó las imágenes de {{repository}}<in> en <about/></in>",
+    "deployed_again": "<who/> desplegó de nuevo <ref>{{version}}</ref> en {{environment}}<in> en <about/></in>",
     "registry_cleanup_policy_changed": "<who/> cambió la limpieza del registro de contenedores<in> en <about/></in>",
     "renovate_enabled": "<who/> activó Renovate<in> en <about/></in>",
     "renovate_disabled": "<who/> desactivó Renovate<in> en <about/></in>",
@@ -420,11 +420,11 @@
     "ai_review_disabled": "<who/> desactivó la revisión por IA<in> en <about/></in>",
     "ai_review_requested": "<who/> preguntó a la IA sobre <mr/><in> en <about/></in>",
     "ai_description_applied": "<who/> usó el título y la descripción de la IA para <mr/><in> en <about/></in>",
-    "ai_labels_applied": "<who/> aplicó las etiquetas de la IA a <mr/><in> en <about/></in>",
-    "ai_review_auto_changed": "<who/> cambió lo que la IA hace por sí sola<in> en <about/></in>",
     "smart_view_enabled": "<who/> activó la Smart View<in> en <about/></in>",
     "smart_view_disabled": "<who/> desactivó la Smart View<in> en <about/></in>",
     "analytics_metrics_enabled": "<who/> añadió las estadísticas de <about/> a las métricas de Prometheus",
+    "ai_labels_applied": "<who/> aplicó las etiquetas de la IA a <mr/><in> en <about/></in>",
+    "ai_review_auto_changed": "<who/> cambió lo que la IA hace por sí sola<in> en <about/></in>",
     "analytics_metrics_disabled": "<who/> quitó las estadísticas de <about/> de las métricas de Prometheus",
     "mcp_tool_call": "<who/> cambió algo mediante un cliente MCP (<code>{{tool}}</code>)<in> en <about/></in>",
     "token_refused": {
