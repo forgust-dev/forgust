@@ -64,8 +64,8 @@
   "no_labels": "Ninguna",
   "mrs": {
     "title": "Merge requests",
-    "others": "Otras merge requests",
     "closes_hint": "Cierra esta incidencia al fusionarse",
+    "others": "Otras merge requests",
     "mentions_hint": "Menciona esta incidencia",
     "closes": "cierra"
   },
@@ -113,8 +113,8 @@
     "name": "Nombre",
     "name_example": "error",
     "description": "Descripción",
-    "name_hint": "Las etiquetas con la misma palabra antes de :: aparecen juntas: priority::high, priority::low.",
     "description_example": "Algo no funciona",
+    "name_hint": "Las etiquetas con la misma palabra antes de :: aparecen juntas: priority::high, priority::low.",
     "color": "Color",
     "hex": "Color hexadecimal",
     "usual": {

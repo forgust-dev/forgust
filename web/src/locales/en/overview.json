@@ -115,8 +115,8 @@
     "pypi": "Add this project's address to the [project.urls] in its pyproject.toml."
   },
   "where": {
-    "pipeline": "Pipeline #{{iid}} {{status}}, {{when}}",
     "status": "Status",
+    "pipeline": "Pipeline #{{iid}} {{status}}, {{when}}",
     "more_broken_one": "And {{count, number}} more broken part",
     "more_broken_many": "And {{count, number}} more broken parts",
     "more_broken_other": "And {{count, number}} more broken parts",
@@ -126,9 +126,9 @@
     "released": "Released {{when}}",
     "files_one": "{{count, number}} file",
     "files_many": "{{count, number}} files",
-    "files_other": "{{count, number}} files",
     "done": "{{done}} of {{total}} done",
     "pushed_image": "Image pushed {{when}}",
+    "files_other": "{{count, number}} files",
     "pushed_chart": "Chart pushed {{when}}",
     "empty": "Nothing in it yet",
     "more_images_one": "{{count, number}} more image",

@@ -39,8 +39,8 @@
   "date": {
     "not_one": "Una fecha que exista, escrita AAAA-MM-DD",
     "too_early": "{{day}} como muy pronto",
-    "previous_month": "Mes anterior",
     "format": "YYYY-MM-DD",
+    "previous_month": "Mes anterior",
     "next_month": "Mes siguiente",
     "calendar": "Calendario",
     "pick": "Elegir una fecha",
@@ -91,6 +91,8 @@
     "backport_off": "canceló el backport a {{target}}",
     "backport_opened": "abrió {{ref}}, el backport a {{target}}",
     "revert_opened": "abrió {{ref}}, que revierte esta",
+    "ai_description": "escribió la descripción ({{model}})",
+    "ai_title": "escribió el título y la descripción ({{model}}): el título era {{was}}",
     "new_commits": "Se han subido commits nuevos",
     "pushed_one": "ha subido {{count}} commit",
     "pushed_many": "ha subido {{count}} de commits",
@@ -106,8 +108,6 @@
     "commits_forced_many": "Se han subido {{count}} de commits (push forzado)",
     "commits_forced_other": "Se han subido {{count}} commits (push forzado)",
     "branch_was_updated": "Se ha actualizado la rama",
-    "ai_description": "escribió la descripción ({{model}})",
-    "ai_title": "escribió el título y la descripción ({{model}}): el título era {{was}}",
     "new_target": "ha cambiado la rama de destino a {{target}}",
     "closed": "cerró",
     "closed_via": "cerró mediante la merge request {{ref}}",
@@ -200,7 +200,6 @@
   "reach": {
     "not_yet": "aún no",
     "rolled_back": "revertido {{when}}",
-    "to_start": "espera su despliegue",
     "queued": "en cola",
     "deploying": "desplegándose",
     "failed": "el despliegue falló",
@@ -216,24 +215,18 @@
     "in_some_other": "en {{count, number}} de ellos",
     "in": "En <names/>",
     "in_since": "En <names/> desde {{when}}",
-    "since": "Desde {{when}}",
     "in_not_yet": "En <names/>, aún no en <left/>",
     "in_not_others": "En <names/>, aún no en los demás",
     "in_no_longer": "En <names/>, ya no en <left/> desde {{when}}",
     "nowhere_yet": "Aún no en <left/>",
-    "not_others": "Aún no en los demás",
     "no_longer": "Ya no en <left/> desde {{when}}",
     "released": "Publicado en <release>{{tag}}</release>",
-    "merged_into": "Fusionado en {{branch}}",
     "not_released": "Aún sin publicar",
-    "production": "producción"
-  },
-  "step": {
-    "done": "Hecho:",
-    "now": "Te toca:",
-    "run": "En espera:",
-    "bad": "Problema:",
-    "todo": "Aún sin hacer:"
+    "production": "producción",
+    "to_start": "espera su despliegue",
+    "since": "Desde {{when}}",
+    "not_others": "Aún no en los demás",
+    "merged_into": "Fusionado en {{branch}}"
   },
   "size": {
     "B": "{{n}} B",
@@ -246,9 +239,9 @@
     "cancel": "Cancelar",
     "save": "Guardar",
     "edit": "Editar",
-    "assign": "Asignar",
     "delete": "Eliminar",
-    "choose": "Elegir"
+    "choose": "Elegir",
+    "assign": "Asignar"
   },
   "changes": {
     "breaking": "Cambios incompatibles",
@@ -256,18 +249,6 @@
     "breaking_n_one": "{{count, number}} incompatible",
     "breaking_n_many": "{{count, number}} incompatibles",
     "breaking_n_other": "{{count, number}} incompatibles",
-    "commits_one": "{{count, number}} commit",
-    "commits_many": "{{count, number}} de commits",
-    "commits_other": "{{count, number}} commits",
-    "commits_breaking_one": "{{count, number}} commit, {{breaking}}",
-    "commits_breaking_many": "{{count, number}} de commits, {{breaking}}",
-    "commits_breaking_other": "{{count, number}} commits, {{breaking}}",
-    "since_one": "{{count, number}} commit desde {{ref}}",
-    "since_many": "{{count, number}} de commits desde {{ref}}",
-    "since_other": "{{count, number}} commits desde {{ref}}",
-    "since_breaking_one": "{{count, number}} commit desde {{ref}}, {{breaking}}",
-    "since_breaking_many": "{{count, number}} de commits desde {{ref}}, {{breaking}}",
-    "since_breaking_other": "{{count, number}} commits desde {{ref}}, {{breaking}}",
     "updates_one": "{{count, number}} actualización de dependencias",
     "updates_many": "{{count, number}} de actualizaciones de dependencias",
     "updates_other": "{{count, number}} actualizaciones de dependencias",
@@ -282,32 +263,21 @@
     "see_all_other": "Y más: ver los {{count, number}} commits",
     "see_all_since_one": "Y más: ver el commit desde {{ref}}",
     "see_all_since_many": "Y más: ver los {{count, number}} de commits desde {{ref}}",
-    "see_all_since_other": "Y más: ver los {{count, number}} commits desde {{ref}}"
-  },
-  "reason": {
-    "draft": "Es un borrador",
-    "after": "!{{iid}} se fusiona primero: una pila se fusiona de abajo arriba",
-    "held": "Puesta en espera: `/unhold` en un comentario la reanuda",
-    "held_by": "Puesta en espera por @{{name}}: `/unhold` en un comentario la reanuda",
-    "branch_gone": "La rama `{{branch}}` ya no existe",
-    "findings_one": "{{count}} hallazgo de seguridad nuevo, crítico o alto, por corregir o descartar",
-    "findings_many": "{{count}} de hallazgos de seguridad nuevos, críticos o altos, por corregir o descartar",
-    "findings_other": "{{count}} hallazgos de seguridad nuevos, críticos o altos, por corregir o descartar",
-    "archived": "Este proyecto está archivado: aquí no se fusiona nada",
-    "mirror": "Este proyecto es una réplica de {{url}}: aquí no se fusiona nada",
-    "quota": "No queda almacenamiento: {{used}} de {{quota}}",
-    "may": {
-      "nobody": "Nadie puede fusionar en `{{branch}}`",
-      "developers": "Los Developers y Maintainers pueden fusionar en `{{branch}}`",
-      "maintainers": "Los Maintainers pueden fusionar en `{{branch}}`",
-      "owners": "Los Owners pueden fusionar en `{{branch}}`",
-      "not_you": "No tienes permiso para fusionar en `{{branch}}`"
-    }
+    "see_all_since_other": "Y más: ver los {{count, number}} commits desde {{ref}}",
+    "commits_many": "{{count, number}} de commits",
+    "commits_breaking_many": "{{count, number}} de commits, {{breaking}}",
+    "since_one": "{{count, number}} commit desde {{ref}}",
+    "since_many": "{{count, number}} de commits desde {{ref}}",
+    "since_other": "{{count, number}} commits desde {{ref}}",
+    "since_breaking_one": "{{count, number}} commit desde {{ref}}, {{breaking}}",
+    "since_breaking_many": "{{count, number}} de commits desde {{ref}}, {{breaking}}",
+    "since_breaking_other": "{{count, number}} commits desde {{ref}}, {{breaking}}",
+    "commits_one": "{{count, number}} commit",
+    "commits_other": "{{count, number}} commits",
+    "commits_breaking_one": "{{count, number}} commit, {{breaking}}",
+    "commits_breaking_other": "{{count, number}} commits, {{breaking}}"
   },
   "outline": "Índice",
-  "see_lines_one": "Ver la línea",
-  "see_lines_many": "Ver los {{count}} de líneas",
-  "see_lines_other": "Ver las {{count}} líneas",
   "bad_diagram": "El diagrama no es válido: {{error}}",
   "editor": {
     "write": "Escribir",
@@ -399,8 +369,14 @@
     "new_since_other": "{{count}} novedades desde tu última visita",
     "new": "Nuevo"
   },
+  "step": {
+    "done": "Hecho:",
+    "now": "Te toca:",
+    "run": "En espera:",
+    "bad": "Problema:",
+    "todo": "Aún sin hacer:"
+  },
   "and": "{{list}} y {{last}}",
-  "or": "{{a}} o {{b}}",
   "diagram": {
     "tools": "Controles del diagrama",
     "view": "Diagrama: arrastra o usa las flechas para mover, + y − para ampliar",
@@ -441,6 +417,26 @@
     "down": "−{{n, number}} pts",
     "no_change": "sin cambios"
   },
+  "reason": {
+    "draft": "Es un borrador",
+    "after": "!{{iid}} se fusiona primero: una pila se fusiona de abajo arriba",
+    "held": "Puesta en espera: `/unhold` en un comentario la reanuda",
+    "held_by": "Puesta en espera por @{{name}}: `/unhold` en un comentario la reanuda",
+    "branch_gone": "La rama `{{branch}}` ya no existe",
+    "findings_one": "{{count}} hallazgo de seguridad nuevo, crítico o alto, por corregir o descartar",
+    "findings_many": "{{count}} de hallazgos de seguridad nuevos, críticos o altos, por corregir o descartar",
+    "findings_other": "{{count}} hallazgos de seguridad nuevos, críticos o altos, por corregir o descartar",
+    "archived": "Este proyecto está archivado: aquí no se fusiona nada",
+    "mirror": "Este proyecto es una réplica de {{url}}: aquí no se fusiona nada",
+    "quota": "No queda almacenamiento: {{used}} de {{quota}}",
+    "may": {
+      "nobody": "Nadie puede fusionar en `{{branch}}`",
+      "developers": "Los Developers y Maintainers pueden fusionar en `{{branch}}`",
+      "maintainers": "Los Maintainers pueden fusionar en `{{branch}}`",
+      "owners": "Los Owners pueden fusionar en `{{branch}}`",
+      "not_you": "No tienes permiso para fusionar en `{{branch}}`"
+    }
+  },
   "charts": {
     "empty": "Nada en este periodo",
     "chart": "Gráfico",
@@ -472,12 +468,15 @@
       "unsupported": "Firmado con un certificado X.509, que Forgust no comprueba."
     }
   },
+  "see_lines_one": "Ver la línea",
   "settings": {
     "leave_title": "¿Salir sin guardar?",
     "leave_body": "Los cambios de esta página aún no se han guardado.",
     "leave": "Salir de la página",
     "saved": "Guardado"
   },
+  "see_lines_many": "Ver los {{count}} de líneas",
+  "see_lines_other": "Ver las {{count}} líneas",
   "secret_field": {
     "reference": "O en el almacén de secretos: {{reference}}"
   },
@@ -553,5 +552,6 @@
     "developer": "developer",
     "maintainer": "maintainer",
     "owner": "owner"
-  }
+  },
+  "or": "{{a}} o {{b}}"
 }

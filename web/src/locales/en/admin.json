@@ -565,11 +565,11 @@
     "image": "Reviewer image",
     "image_hint": "Empty: the one released with this server, which follows each upgrade. Or an image of your own that runs forgust-review with the same contract",
     "options": "Reviewer options",
-    "options_hint": "One NAME=value per line, given to the job as AI_REVIEW_NAME and shown in its variables: no secrets. For example CONTEXT_TOKENS (the model's context, in tokens) or MAX_REQUESTS (the requests a large merge request may take); the <a>reviewer's README</a> lists them.",
     "secrets": "Secret options",
     "secrets_set": "Set: {{names}}. Typing replaces all of them.",
     "secrets_hint": "Like the options, masked in the job: a second key, cloud credentials",
-    "remove_secrets": "Remove the secret options"
+    "remove_secrets": "Remove the secret options",
+    "options_hint": "One NAME=value per line, given to the job as AI_REVIEW_NAME and shown in its variables: no secrets. For example CONTEXT_TOKENS (the model's context, in tokens) or MAX_REQUESTS (the requests a large merge request may take); the <a>reviewer's README</a> lists them."
   },
   "smart_view": {
     "about": "The latest map of each project's default branch and open merge requests, made by the server itself, one commit at a time; nothing leaves the instance. These settings apply over the config file's <code>[smart_view]</code>.",

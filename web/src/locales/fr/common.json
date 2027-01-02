@@ -9,13 +9,13 @@
   "dismiss": "Fermer",
   "undo": "Annuler",
   "just_now": "à l’instant",
+  "date_time": "le {{day}} à {{time}}",
   "not_found": {
     "title": "Page introuvable",
     "text": "Cette page n’existe pas, ou vous n’y avez pas accès."
   },
-  "date_time": "le {{day}} à {{time}}",
-  "day_time": "{{day}} à {{time}}",
   "weekday_time": "{{day}} à {{time}}",
+  "day_time": "{{day}} à {{time}}",
   "back_to_home": "Retour à l’accueil",
   "page_failed": "Cette page n’a pas pu s’afficher",
   "visibility": {
@@ -58,9 +58,9 @@
     "cancel": "Annuler",
     "save": "Enregistrer",
     "edit": "Modifier",
-    "assign": "Assigner",
     "delete": "Supprimer",
-    "choose": "Choisir"
+    "choose": "Choisir",
+    "assign": "Assigner"
   },
   "copy": {
     "copy": "Copier",
@@ -75,9 +75,6 @@
     "command": "Copier la commande pour {{name}}"
   },
   "outline": "Sommaire",
-  "see_lines_one": "Voir la ligne",
-  "see_lines_many": "Voir les {{count}} de lignes",
-  "see_lines_other": "Voir les {{count}} lignes",
   "bad_diagram": "Diagramme non valide : {{error}}",
   "editor": {
     "write": "Écrire",
@@ -93,14 +90,14 @@
     "suggestions": "Suggestions",
     "upload_failed": "échec du téléversement",
     "empty": "Rien à afficher.",
-    "rendering": "Préparation de l’aperçu…",
     "ai": "IA",
+    "rendering": "Préparation de l’aperçu…",
     "unavailable": "Aperçu indisponible."
   },
   "diagram": {
     "tools": "Commandes du diagramme",
-    "view": "Diagramme : glissez ou utilisez les flèches pour déplacer, + et − pour zoomer",
     "name": "Diagramme",
+    "view": "Diagramme : glissez ou utilisez les flèches pour déplacer, + et − pour zoomer",
     "zoom_in": "Zoom avant",
     "close": "Fermer le diagramme",
     "zoom_out": "Zoom arrière",
@@ -111,6 +108,9 @@
     "left": "Déplacer vers la gauche",
     "right": "Déplacer vers la droite"
   },
+  "see_lines_one": "Voir la ligne",
+  "see_lines_many": "Voir les {{count}} de lignes",
+  "see_lines_other": "Voir les {{count}} lignes",
   "date": {
     "previous_month": "Mois précédent",
     "next_month": "Mois suivant",
@@ -238,10 +238,10 @@
     "visible": "a rendu le ticket visible par tous",
     "approved": "a approuvé",
     "unapproved": "a révoqué son approbation",
-    "mentioned_mr": "a mentionné ceci dans la merge request {{ref}}",
     "requested_changes": "a demandé des modifications",
-    "mentioned_issue": "a mentionné ceci dans le ticket {{ref}}",
+    "mentioned_mr": "a mentionné ceci dans la merge request {{ref}}",
     "merged": "a fusionné dans {{target}} ({{sha}})",
+    "mentioned_issue": "a mentionné ceci dans le ticket {{ref}}",
     "suggestion": "a appliqué une suggestion à {{path}} ({{sha}})",
     "auto": "a activé la fusion automatique : fusion dès que toutes les vérifications réussissent",
     "auto_off": "a annulé la fusion automatique",
@@ -291,23 +291,22 @@
     "forced_many": "a poussé {{count}} de commits (push forcé)",
     "forced_other": "a poussé {{count}} commits (push forcé)",
     "branch_updated": "a mis à jour la branche",
-    "commits_pushed_one": "{{count}} commit a été poussé",
     "backport_asked": "a demandé un backport vers {{target}} une fois celle-ci fusionnée",
-    "commits_pushed_many": "{{count}} de commits ont été poussés",
+    "commits_pushed_one": "{{count}} commit a été poussé",
     "backport_off": "a annulé le backport vers {{target}}",
-    "commits_pushed_other": "{{count}} commits ont été poussés",
+    "commits_pushed_many": "{{count}} de commits ont été poussés",
     "backport_opened": "a ouvert {{ref}}, le backport vers {{target}}",
+    "commits_pushed_other": "{{count}} commits ont été poussés",
     "commits_forced_one": "{{count}} commit a été poussé (push forcé)",
     "commits_forced_many": "{{count}} de commits ont été poussés (push forcé)",
     "commits_forced_other": "{{count}} commits ont été poussés (push forcé)",
     "branch_was_updated": "La branche a été mise à jour",
-    "ai_description": "a écrit la description ({{model}})",
-    "ai_title": "a écrit le titre et la description ({{model}}) : le titre était {{was}}",
     "new_target": "a remplacé la branche cible par {{target}}",
-    "revert_opened": "a ouvert {{ref}}, qui annule celle-ci"
+    "revert_opened": "a ouvert {{ref}}, qui annule celle-ci",
+    "ai_description": "a écrit la description ({{model}})",
+    "ai_title": "a écrit le titre et la description ({{model}}) : le titre était {{was}}"
   },
   "and": "{{list}} et {{last}}",
-  "or": "{{a}} ou {{b}}",
   "source": {
     "push": "push",
     "web": "lancé à la main",
@@ -368,24 +367,17 @@
     "in_some_other": "dans {{count, number}} d’entre eux",
     "in": "En <names/>",
     "in_since": "En <names/> depuis {{when}}",
-    "since": "Depuis {{when}}",
     "in_not_yet": "En <names/>, pas encore en <left/>",
     "in_not_others": "En <names/>, pas encore dans les autres",
     "in_no_longer": "En <names/>, n’est plus en <left/> depuis {{when}}",
     "nowhere_yet": "Pas encore en <left/>",
-    "not_others": "Pas encore dans les autres",
     "no_longer": "N’est plus en <left/> depuis {{when}}",
     "released": "Publié dans <release>{{tag}}</release>",
-    "merged_into": "Fusionné dans {{branch}}",
     "not_released": "Pas encore publié",
-    "production": "production"
-  },
-  "step": {
-    "done": "Fait :",
-    "now": "À vous :",
-    "run": "En attente :",
-    "bad": "Problème :",
-    "todo": "Pas encore fait :"
+    "production": "production",
+    "since": "Depuis {{when}}",
+    "not_others": "Pas encore dans les autres",
+    "merged_into": "Fusionné dans {{branch}}"
   },
   "charts": {
     "empty": "Rien sur cette période",
@@ -404,6 +396,7 @@
     "queue_many": "{{count, number}} de jobs · la moitié en moins de {{p50}}, 95 % en moins de {{p95}}",
     "queue_other": "{{count, number}} jobs · la moitié en moins de {{p50}}, 95 % en moins de {{p95}}"
   },
+  "or": "{{a}} ou {{b}}",
   "signature": {
     "verified": "Vérifiée",
     "unverified": "Non vérifiée",
@@ -500,24 +493,19 @@
     "maintainer": "mainteneur",
     "owner": "propriétaire"
   },
+  "step": {
+    "done": "Fait :",
+    "now": "À vous :",
+    "run": "En attente :",
+    "bad": "Problème :",
+    "todo": "Pas encore fait :"
+  },
   "changes": {
     "breaking": "Incompatible",
     "breaking_tip": "Ce qui l’utilise doit changer",
     "breaking_n_one": "{{count, number}} incompatible",
     "breaking_n_many": "{{count, number}} incompatibles",
     "breaking_n_other": "{{count, number}} incompatibles",
-    "commits_one": "{{count, number}} commit",
-    "commits_many": "{{count, number}} de commits",
-    "commits_other": "{{count, number}} commits",
-    "commits_breaking_one": "{{count, number}} commit, {{breaking}}",
-    "commits_breaking_many": "{{count, number}} de commits, {{breaking}}",
-    "commits_breaking_other": "{{count, number}} commits, {{breaking}}",
-    "since_one": "{{count, number}} commit depuis {{ref}}",
-    "since_many": "{{count, number}} de commits depuis {{ref}}",
-    "since_other": "{{count, number}} commits depuis {{ref}}",
-    "since_breaking_one": "{{count, number}} commit depuis {{ref}}, {{breaking}}",
-    "since_breaking_many": "{{count, number}} de commits depuis {{ref}}, {{breaking}}",
-    "since_breaking_other": "{{count, number}} commits depuis {{ref}}, {{breaking}}",
     "updates_one": "{{count, number}} mise à jour de dépendance",
     "updates_many": "{{count, number}} mises à jour de dépendances",
     "updates_other": "{{count, number}} mises à jour de dépendances",
@@ -532,7 +520,19 @@
     "see_all_other": "Et d’autres : voir les {{count, number}} commits",
     "see_all_since_one": "Et d’autres : voir le commit depuis {{ref}}",
     "see_all_since_many": "Et d’autres : voir les {{count, number}} de commits depuis {{ref}}",
-    "see_all_since_other": "Et d’autres : voir les {{count, number}} commits depuis {{ref}}"
+    "see_all_since_other": "Et d’autres : voir les {{count, number}} commits depuis {{ref}}",
+    "commits_one": "{{count, number}} commit",
+    "commits_many": "{{count, number}} de commits",
+    "commits_other": "{{count, number}} commits",
+    "commits_breaking_one": "{{count, number}} commit, {{breaking}}",
+    "commits_breaking_many": "{{count, number}} de commits, {{breaking}}",
+    "commits_breaking_other": "{{count, number}} commits, {{breaking}}",
+    "since_one": "{{count, number}} commit depuis {{ref}}",
+    "since_many": "{{count, number}} de commits depuis {{ref}}",
+    "since_other": "{{count, number}} commits depuis {{ref}}",
+    "since_breaking_one": "{{count, number}} commit depuis {{ref}}, {{breaking}}",
+    "since_breaking_many": "{{count, number}} de commits depuis {{ref}}, {{breaking}}",
+    "since_breaking_other": "{{count, number}} commits depuis {{ref}}, {{breaking}}"
   },
   "reason": {
     "draft": "C’est un brouillon",

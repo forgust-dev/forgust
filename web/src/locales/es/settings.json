@@ -1,12 +1,12 @@
 {
-  "run_now": "Ejecutar ahora",
   "repository": {
     "about": "Ramas y tags protegidos, reglas de push, archivos bloqueados y réplicas."
   },
+  "run_now": "Ejecutar ahora",
+  "example": "p. ej., {{example}}",
   "integrations": {
     "about": "Webhooks para otros servicios, y las estadísticas de este proyecto en las métricas de Prometheus."
   },
-  "example": "p. ej., {{example}}",
   "webhooks": {
     "secret_signs": "Firma cada entrega: {{header}}. Un secreto generado ({{prefix}}…) también la firma según Standard Webhooks.",
     "generate_secret": "Generar un secreto",

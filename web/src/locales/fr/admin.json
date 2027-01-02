@@ -1,9 +1,9 @@
 {
   "words": {
-    "projects": "Projets",
     "projects_count_one": "{{count}} projet",
-    "groups": "Groupes",
+    "projects": "Projets",
     "projects_count_many": "{{count}} de projets",
+    "groups": "Groupes",
     "projects_count_other": "{{count}} projets",
     "users": "Utilisateurs",
     "bots": "Bots",
@@ -346,8 +346,8 @@
     "by_size": "Les plus volumineux",
     "by_name": "Nom, de A à Z",
     "search": "Chemin ou nom",
-    "open_mrs": "MR ouvertes",
     "no_project": "Aucun projet ne correspond à « {{term}} ».",
+    "open_mrs": "MR ouvertes",
     "none_projects": "Aucun projet pour l’instant.",
     "pipelines": "Pipelines (30 j)",
     "last_activity": "Dernière activité",
@@ -565,11 +565,11 @@
     "image": "Image du relecteur",
     "image_hint": "Vide : celle publiée avec ce serveur, qui suit chaque mise à niveau. Ou votre propre image, qui exécute forgust-review avec le même contrat",
     "options": "Options du relecteur",
-    "options_hint": "Une option NOM=valeur par ligne, transmise au job sous la forme AI_REVIEW_NOM et visible dans ses variables : pas de secrets. Par exemple CONTEXT_TOKENS (le contexte du modèle, en tokens) ou MAX_REQUESTS (les requêtes que peut prendre une grosse merge request) ; le <a>README du relecteur</a> les liste.",
     "secrets": "Options secrètes",
     "secrets_set": "Définies : {{names}}. Toute saisie les remplace toutes.",
     "secrets_hint": "Comme les options, masquées dans le job : une seconde clé, des identifiants cloud",
-    "remove_secrets": "Supprimer les options secrètes"
+    "remove_secrets": "Supprimer les options secrètes",
+    "options_hint": "Une option NOM=valeur par ligne, transmise au job sous la forme AI_REVIEW_NOM et visible dans ses variables : pas de secrets. Par exemple CONTEXT_TOKENS (le contexte du modèle, en tokens) ou MAX_REQUESTS (les requêtes que peut prendre une grosse merge request) ; le <a>README du relecteur</a> les liste."
   },
   "smart_view": {
     "about": "La dernière carte de la branche par défaut et des merge requests ouvertes de chaque projet, établie par le serveur lui-même, un commit à la fois ; rien ne quitte l’instance. Ces paramètres priment sur la section <code>[smart_view]</code> du fichier de configuration.",
