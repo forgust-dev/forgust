@@ -1,0 +1,25 @@
+---
+paths:
+  - "web/src/shell/{arrive,heading,live,scroll}.ts"
+  - "web/src/api/query.ts"
+  - "web/src/{lazy,main}.tsx"
+  - "web/src/prefetch.ts"
+  - "web/src/pages/Auth.tsx"
+---
+# From a page to the next
+How these pages work today, so that a change undoes nothing by mistake. It limits nothing: asked to redo one of them, start from what is asked and from the charter (`web.md`)
+
+- Bringing a part of the page into view is `glideTo` (`shell/scroll.ts`), at once for whoever asked for less motion
+- A page opens at its top, however far down the one before was read (`PageTop`, `shell/scroll.ts`, once for all pages: none scrolls to its top by itself); a page's tabs with addresses of their own keep their place (`TABBED` there), as do the files beside their tree and a job beside its pipeline's others (`OWN_PLACE`); Back and an #anchor bring theirs
+- Signing in and out are one change each: the form stays as it is until the page it opens is there (`useEnter`, `pages/Auth.tsx`), and the sign-in card comes whole (`prefetchSignIn`, `prefetch.ts`); each signed-out page is centered in the window by itself, however tall its card (`.auth-center`; on a phone, it starts near the top), and signing up, a longer form (`long`), takes less room in a low window, to show whole without scrolling
+- A picture that was seen once comes with the page (`Photo`, `components/ui.tsx`), not after its letter
+- A page arrives whole (`shell/arrive.ts`): from the click, the page left stays on screen, as it was, until the next one has all it shows, 400 ms at most (`SPINNER_DELAY`); past that it comes with its loaders, a line under the top bar. What was clicked (the menu's entry, a tab, the phone's bar) is lit from the click on. No skeleton, no fade: one change, and nothing pushed down after it
+- `useQuery`, `useQueries` and `useInfiniteQuery` come from `api/query`, never from TanStack itself: that is what makes a page on its way ask as it is drawn, and wait. A query that is slow, that fills a list still closed (a picker's choices: `useBranches(ctx, { later: true })`), or that comes last on the page and moves nothing, says `meta: { later: true }`; what a part of a page asks for once the first answer is here is asked with it (`useAhead`)
+- Read again and not answered (the network, a restart), what is on screen stays, a comment being written with it: only what was refused or never had is said in its place (`readError`, which `Q` follows), and it is asked for once. One notice then says for the whole page that it could not be refreshed, what was just sent perhaps not on it yet (`MissedNotice`, `useMissed`): it asks again every 10 s, or at once by its button, and goes when all is read. Two things say it themselves: a check of how things are now (Health's "Check again"), whose last answer gives way to the error (`checked`), and a list's "More", by its button (`MoreFailed`)
+- A page on its way is drawn again as its answers come, the frame with it: what the frame holds on every page is `memo` and drawn once (`TopActions`, `Banners`), and what answers at the click reads the address by itself (`SideLink`), so that a click draws neither the frame nor the page left
+- The router is React Router's `BrowserRouter`, as it comes: it draws the next page in a transition, behind the one on screen. `useLocation` is where the page on screen is, `useHeading` (`shell/heading.ts`: the browser's own address) where one is going, for what answers at the click (a menu's entry, a tab), and for that alone. What writes the address some time later (a search, once the typing settles) goes through `unlessLeft`: a link may have been clicked meanwhile, which it would undo; it is done after all if the page stays (Back, before the other is here). Nothing a library keeps to itself (`UNSAFE_…`, `unstable_…`): `npm run imports` fails on it, and on a hook taken from the library where the app has its own
+- A page's code that cannot be loaded (`chunk`, `lazy.tsx`) is said in its place and asked for once, not again and again; where it is gone because the server was updated since the tab was opened, the page one goes to is opened from the server, without a word. Its words come with it (`withWords`), added without telling what is on screen, which would all be drawn again for each catalog
+- What happens on the server while a page is on its way reaches it: `useProjectEvents` (`shell/live.ts`) opens the stream for its project as it is drawn, and keeps what is said until the page is there to hear it
+- Only another page is waited for: what changes after the `?` (a filter, the next rows) answers at once, the list keeping its rows
+- Where a page was read is kept by the site (`shell/scroll.ts`): Back, Forward and a reload find it again; from a link a page opens at its top, and a page's tabs keep their place, or come under the top bar once out of view. A list drawn by parts starts there too (`initialOffset: windowStart`)
+- A page's tabs with an address each are `Tabs`, links; those that choose what a list shows are `FilterTabs`
