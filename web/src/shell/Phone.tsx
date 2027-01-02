@@ -166,14 +166,14 @@ function useBarMenu(bar: RefObject<HTMLElement | null>) {
 }
 
 /** An entry that holds several pages, lit while the page is one of them or while its menu is open, and that menu, over
- *  the bar and drawn as it is: its pages in columns, the runs one under the other. `from`: where the entry is along the
- *  bar, for the menu to grow from it. */
+ *  the bar: its pages side by side, drawn as the bar's entries; those of several runs (More's) a name to a line, the
+ *  runs two by two. `from`: where the entry is along the bar, for the menu to grow from it. */
 function BarMenu({ id, item, label, holds, runs, notes, from, menu }: { id: string; item: Pick<Item, "label" | "short" | "icon">; label: string; holds: Item[]; runs: Run[]; notes: Record<string, SideNote>; from: number; menu: ReturnType<typeof useBarMenu> }) {
   const heading = useHeading();
   const open = menu.open === id;
   const note = mostPressing(holds.map((it) => sectionNote(it, notes)));
   const most = Math.max(...runs.map((run) => run.pages.length));
-  const columns = most > 5 ? Math.ceil(most / 2) : runs.length > 1 ? Math.min(most, 4) : most;
+  const columns = most > 5 ? Math.ceil(most / 2) : most;
   return (
     <>
       <button type="button" data-menu={id} className={`bottom-bar-item${holds.some((it) => isCurrent(it, heading)) ? " active" : ""}`} aria-expanded={open} onClick={() => menu.toggle(id)}>
@@ -184,7 +184,7 @@ function BarMenu({ id, item, label, holds, runs, notes, from, menu }: { id: stri
         <span className="bottom-bar-label">{item.short ?? item.label}</span>
         <Said note={note} />
       </button>
-      <div className={`bar-pages${open ? " open" : ""}`} role="group" aria-label={label} inert={!open} style={{ "--columns": columns, "--from": `${from}%` } as CSSProperties}>
+      <div className={`bar-pages${runs.length > 1 ? " more" : ""}${open ? " open" : ""}`} role="group" aria-label={label} inert={!open} style={{ "--columns": columns, "--from": `${from}%` } as CSSProperties}>
         {runs.map((run) => (
           <div key={run.label ?? ""} className="bar-run" role={run.label ? "group" : undefined} aria-label={run.label}>
             {run.label && (
@@ -213,6 +213,7 @@ export function PhoneBar({ items, notes, label }: { items: Item[]; notes: Record
   const rest = items.filter((it) => !shown.includes(it));
   const count = shown.length + (rest.length ? 1 : 0);
   const from = (i: number) => ((i + 0.5) / count) * 100;
+  const several = rest.filter(opensMenu).map((it) => runsOf(it.children!, it.label, it.adds));
   return (
     <nav ref={bar} className="bottom-bar" aria-label={label}>
       {shown.map((it, i) =>
@@ -228,8 +229,8 @@ export function PhoneBar({ items, notes, label }: { items: Item[]; notes: Record
           item={{ label: t("more"), icon: <Ellipsis size={16} aria-hidden /> }}
           label={t("more_in", { name: label })}
           holds={rest}
-          // the sections of one page together, then each of the others' under its name
-          runs={[{ pages: rest.filter((it) => !opensMenu(it)) }, ...rest.filter(opensMenu).flatMap((it) => runsOf(it.children!, it.label, it.adds))]}
+          // the sections of one page together, then the others, each under its name, then what these have under a heading of its own
+          runs={[{ pages: rest.filter((it) => !opensMenu(it)) }, ...several.map(([own]) => own), ...several.flatMap(([, ...headed]) => headed)]}
           notes={notes}
           from={from(count - 1)}
           menu={menu}

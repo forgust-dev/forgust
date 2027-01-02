@@ -3924,6 +3924,44 @@ details[open] > summary:not(.markdown *)::before {
   grid-template-columns: repeat(var(--columns), minmax(min-content, 1fr));
   gap: 2px;
 }
+/* More's, of several sections: an icon and a name to a line, in two columns. First the sections of one page, then the
+   others two by two, each under its name; one left alone has both columns */
+.bar-pages.more {
+  grid-template-columns: repeat(2, minmax(min-content, 1fr));
+  column-gap: 0;
+}
+.more > .bar-run {
+  grid-template-columns: none;
+  align-content: start;
+  column-gap: 0;
+}
+.more > .bar-run:first-child,
+.more > .bar-run:nth-child(even):last-child {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.bar-pages.more .bottom-bar-item {
+  display: grid;
+  grid-template-columns: 20px minmax(min-content, 1fr);
+  align-content: center;
+  align-items: center;
+  gap: 0 12px;
+  min-height: 44px;
+  padding: 4px 12px;
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
+}
+.bar-pages.more .bottom-bar-item:not(.active, .over) svg {
+  color: var(--text-muted);
+}
+.bar-pages.more .bottom-bar-icon:has(~ .bar-note) {
+  grid-row: span 2;
+}
+.bar-pages.more .bar-note {
+  font-size: 12px;
+  -webkit-line-clamp: 3;
+}
 /* a section's name over its pages, in More */
 .bar-run-head {
   display: flex;
@@ -3931,7 +3969,7 @@ details[open] > summary:not(.markdown *)::before {
   align-items: center;
   justify-content: space-between;
   min-height: 32px;
-  padding-left: 10px;
+  padding-left: 12px;
   border-top: 1px solid var(--border);
   color: var(--text-muted);
   font-size: 12px;
@@ -3943,6 +3981,17 @@ details[open] > summary:not(.markdown *)::before {
 .bar-run-head .side-add > .icon-btn {
   width: 32px;
   height: 32px;
+}
+/* the narrowest phones: two columns of the longest words */
+@media (max-width: 340px) {
+  .bar-pages.more .bottom-bar-item {
+    gap: 0 8px;
+    padding: 4px 8px;
+    font-size: 13px;
+  }
+  .bar-run-head {
+    padding-left: 8px;
+  }
 }
 /* what a page's dot is about */
 .bar-note {
@@ -3960,14 +4009,25 @@ details[open] > summary:not(.markdown *)::before {
   --lit: var(--text);
   color: var(--bg);
 }
-/* a phone on its side: two sections to a line */
-@media (max-height: 480px) {
-  .bar-pages:has(> .bar-run + .bar-run) {
-    grid-template-columns: 1fr 1fr;
-    column-gap: 12px;
+/* a phone on its side, where the bar has its whole width (and not half a screen, as low but narrow): the sections of
+   one page in a column, the others beside it */
+@media (max-height: 480px) and (min-width: 544px) {
+  .bar-pages.more {
+    grid-template-columns: repeat(3, minmax(min-content, 1fr));
   }
-  .bar-run:nth-child(2) > .bar-run-head {
+  .more > .bar-run:first-child {
+    grid-row: span 2;
+    grid-column: auto;
+    grid-template-columns: none;
+  }
+  .more > .bar-run:nth-child(even):last-child {
+    grid-column: 2 / -1;
+  }
+  .more > .bar-run:nth-child(-n + 3) > .bar-run-head {
     border-color: transparent;
+  }
+  .bar-pages.more .bottom-bar-item {
+    min-height: 40px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
