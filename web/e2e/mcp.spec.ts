@@ -52,17 +52,26 @@ test("MCP sign-in: the consent page", async ({ page }) => {
   await expect(page.locator(".item", { hasText: "MCP: E2E Assistant" }).first()).toContainText("used by an AI assistant");
 
   // and among their assistants: what it said it is, how it signed in, what it did
+  const version = `${Date.now()}`; // its own at each try: a retry finds the first one's in the list
+  const name = `E2E Assistant ${version}`;
   const mcp = (body: object) => page.request.post("/api/v4/mcp", { headers: { authorization: `Bearer ${token.access_token}` }, data: { jsonrpc: "2.0", id: 2, ...body } });
-  await mcp({ method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", title: "E2E Assistant", version: "1.0" } } });
+  await mcp({ method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", title: "E2E Assistant", version } } });
   await mcp({ method: "tools/call", params: { name: "get_mcp_server_version", arguments: {} } });
+  // the server keeps a call once it has answered it: the page is opened after that
+  await expect
+    .poll(async () => {
+      const { agents } = await (await page.request.get("/api/v1/user/mcp_agents")).json();
+      return agents.find((x: { agent: { client?: string } }) => x.agent.client === name)?.calls.length;
+    })
+    .toBe(1);
   await page.goto("/profile/assistants");
-  const row = page.locator(".mcp-agent", { hasText: "E2E Assistant 1.0" });
+  const row = page.locator(".mcp-agent", { hasText: name });
   await expect(row).toContainText("signed in through the browser");
   await expect(row.locator(".badge", { hasText: "read-only" })).toBeVisible();
   await expect(row.locator(".mcp-calls")).toContainText("get_mcp_server_version");
   // its page: its calls by day, filtered
   await row.getByRole("link", { name: "All its activity" }).click();
-  await expect(page.getByRole("heading", { name: /^E2E Assistant 1\.0/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
   await expect(page.locator(".mcp-calls")).toContainText("get_mcp_server_version");
   await page.getByRole("radio", { name: "Failed" }).click();
   await expect(page.getByText("None among the calls loaded.")).toBeVisible();
