@@ -1,5 +1,5 @@
 // The pages that make what gets a page of its own (an issue, a merge request, a milestone, a release,
-// a project, an organization), and those that edit one: .claude/rules/web.md, "Adding things".
+// a project, an organization), and those that edit one: README.md here, "Adding things".
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";

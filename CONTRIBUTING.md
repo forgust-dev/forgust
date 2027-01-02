@@ -44,9 +44,11 @@ And when you changed:
 - **the API:** `cargo run -p forgust-server -- openapi > web/openapi.json`, then
   `(cd web && npm run gen:api)`; a unit test fails while they are stale;
 - **the UI:** the shapes and colors of the `/-/ui` page (one shape per family, one
-  color per meaning: [`.claude/rules/web.md`](.claude/rules/web.md)); the Playwright tests
-  (`cd web && npm run e2e`), at desktop width and 390 px; if a page in the README
-  changed, its screenshots too (`node deploy/screenshots.mjs`, see the script for the
+  color per meaning: the charter, [`.claude/rules/web.md`](.claude/rules/web.md), and each
+  family in [`web/src/components/README.md`](web/src/components/README.md)); how the page
+  works today (`.claude/rules/web-*.md`, a file per page), kept true by your change; the
+  Playwright tests (`cd web && npm run e2e`), at desktop width and 390 px; if a page in the
+  README changed, its screenshots too (`node deploy/screenshots.mjs`, see the script for the
   demo it needs);
 - **words of the web app, in a new file or one translated already:** the English catalog in
   `web/src/locales/en/`, then `(cd web && npm run locales)`; see
